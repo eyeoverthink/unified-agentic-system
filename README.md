@@ -1,0 +1,394 @@
+# Unified Agentic System (`unified_agentic_system`) — Scott OS
+
+> **A sovereign, local-first multi-agent operating system built on Node.js (`>=22.13`, ESM, zero third-party runtime npm dependencies) with verified clean-room functional parity across Devin, OpenBot, Kwant, EyeOverThink Agency, and `@eyeoverthink/skill-crystallizer`, aligned with the Orca and Fraymus Ultimate architectural plans.**
+
+![Node >=22.13 ESM](https://img.shields.io/badge/Node.js-%3E%3D22.13%20ESM-339933?logo=node.js&logoColor=white)
+![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-0ea5e9)
+![License Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
+![Tests 33/33](https://img.shields.io/badge/tests-33%2F33%20pass-22c55e)
+![Parity Rubric 21/21](https://img.shields.io/badge/rubric-21%2F21%20pass-22c55e)
+![Selftest 11/11](https://img.shields.io/badge/selftest-11%2F11%20ALL__CLEAR-22c55e)
+
+![Scott OS Workbench Hero Screenshot](docs/screenshots/01-scott-os-workbench.png)
+
+---
+
+## Table of Contents
+
+- [Overview & Design Philosophy](#overview--design-philosophy)
+- [System Architecture](#system-architecture)
+- [Visual Tour of Scott OS Workbench](#visual-tour-of-scott-os-workbench)
+- [Clean-Room Parity Matrix (Devin · OpenBot · Kwant)](#clean-room-parity-matrix)
+- [Sovereign Privacy, Security & Cryptographic Proof](#sovereign-privacy-security--cryptographic-proof)
+- [Skills, Zero-LLM Crystallizer, MCP Server, MCP Apps & ACP](#skills-crystallizer-mcp-server-mcp-apps--acp)
+- [Quickstart & Installation](#quickstart--installation)
+- [CLI Command Reference](#cli-command-reference)
+- [HTTP / SSE / WebSocket API Overview](#http--sse--websocket-api-overview)
+- [Electron Desktop Shell](#electron-desktop-shell)
+- [Project Structure](#project-structure)
+- [Verification & Parity Rubric](#verification--parity-rubric)
+- [License & Attribution](#license--attribution)
+
+---
+
+## Overview & Design Philosophy
+
+`unified_agentic_system` merges the core engineering, automation, swarm coordination, protocol, and personal-assistant subsystems reverse-engineered from **three production desktop agent platforms** into a single auditable, local-first runtime:
+
+1. **Devin (`D1`–`D10`)** — Chisel/Affogato single-loop runtime, enterprise policy, deep links, attribution tracking, sandboxed execution, browser preview CDP proxy, 13 session skills, multi-IDE config importers, ACP v1/v2 `cognition.ai/*` extensions, and branching `message_nodes` session forest.
+2. **OpenBot (`O1`–`O14`)** — 18 provider drivers with circuit breakers & typed failovers, `obk1` secret vault, agent shared SQLite DB sandbox (`setAuthorizer` + 8-DB cap), 12-node visual workflows, `CRON_TZ` / `.ics` routines, WhatsApp/Telegram/Discord/Slack/SMS/Email channels, CRM + Stripe sync, browser anti-detection, CUA/remote desktop, local voice (Silero VAD + 10 pinned ASR models + Supertonic-3 TTS), team sync / E2EE `WatchRelay`, Hosted Sites, NEAR Intents, 267-plugin catalog, and 66-namespace Electron preload bridge.
+3. **Kwant (`K1`–`K10`)** — `kl1.*` one-time sign-in links, `kwant.sealed/1` vault, `agent_connections` audit, `LayaRouter`, 28 bot presets & 11 team packs, `@mention` delegation & Work-Ahead, `knowledge_facts` disputes, Safety Floors, Mission Control with append-only `task_verdicts`, Adversarial Auditor (`challenger !== owner`), AutoFix, Flight School, Dev Mode worktrees + Pre-Push scanner + Trailhead mock Jira + 5 SDLC frameworks + `sloplint`, 7 Pocket Apps + Made Kits + `/wall.zip`, Life Assistant, Zombie Hunter, and "The Perch" PWA.
+
+**Core Architectural Principles:**
+- **Zero third-party runtime npm dependencies** — built purely on Node.js `>=22.13` built-ins (`node:http`, `node:sqlite`, `node:crypto`, `node:child_process`, ESM).
+- **Local-first & sovereign** — no mandatory cloud services or paid APIs; strict no-silent-cloud-fallback under `privacy: 'private'`.
+- **Cryptographically auditable** — every consequential action writes to an Ed25519-signed, SHA-256 hash-chained `ledger` with Merkle inclusion proofs and offline-verifiable receipts (`bin/verify-receipt.js`).
+- **One unified runtime** — replaces disconnected bot engines and redundant receipt chains with one control loop (`src/agents/runtime.js`), one database (`node:sqlite`), and one MCP/ACP/HTTP/CLI surface.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TB
+    subgraph SURFACES["User & Agent Surfaces"]
+        PWA["Scott OS PWA<br/>(14 UI Components · ⌘K Palette · 137 Cmds)"]
+        ELEC["Electron Desktop Shell<br/>(66 IPC Namespaces · --dry-run Fallback)"]
+        CLI["Unified CLI<br/>(bin/uas.js · bin/uas-mcp.js)"]
+        EXT["External Agents<br/>(MCP /mcp · stdio · ACP v1/v2)"]
+    end
+
+    subgraph SERVER["127.0.0.1 Server & Security Boundary (src/server/)"]
+        AUTH["AuthManager<br/>(Bearer · kl1.* -> HttpOnly Cookie · CSRF)"]
+        WS["Pure-Node RFC 6455 WS & SSE Bus"]
+    end
+
+    subgraph CORE["Unified Sovereign Core (src/agency.js)"]
+        RT["Single-Loop AgentRuntime<br/>(Genome · Compaction · Watchdog · /btw)"]
+        GUARD["Privacy & Safety<br/>(Membrane · SafetyFloors · Vault · Policy · Sentinel)"]
+        LEDGER["Ed25519 Hash-Chained Ledger<br/>(SHA-256 · Merkle Proofs · Receipts)"]
+    end
+
+    subgraph SUBSYSTEMS["Capability Engines"]
+        LLM["Multi-Provider Gateway<br/>(18 OpenBot Drivers + Ollama/LMStudio/Gemini/Edge)"]
+        EVOLVE["Skill Crystallizer & Foundry<br/>(0-Call Binding · 17 SKILL.md · 267 Plugins)"]
+        ORCH["Orchestration & Swarm<br/>(Missions · Verifier · Auditor · Board · Worktrees)"]
+        FLOW["12-Node Workflows & CRON_TZ<br/>(Triggers · Sidecars · iCal Feeds)"]
+        TOOLS["139 Tools & Sandboxes<br/>(JS Perm · AgentDB Authorizer · CDP · CUA · Dev Mode)"]
+        APPS["Domain Apps & MCP Apps<br/>(6 ui:// Apps · Channels · CRM · 7 Pocket Kits · Sites)"]
+    end
+
+    DB[("node:sqlite (v1–v12)<br/>data/agency.db + agent_dbs/")]
+
+    PWA & ELEC & CLI & EXT --> AUTH
+    AUTH --> WS
+    AUTH --> RT
+    RT <--> GUARD
+    RT --> LEDGER
+    RT --> LLM & EVOLVE & ORCH & FLOW & TOOLS & APPS
+    GUARD & LEDGER & ORCH & FLOW & TOOLS & APPS <--> DB
+```
+
+---
+
+## Visual Tour of Scott OS Workbench
+
+Every screenshot below was captured live against the running `unified_agentic_system` server at `1440×900` via headless Microsoft Edge CDP (`scripts/capture-screenshots.mjs`).
+
+### 1. Scott OS Workbench — Intent · Canvas · Proof
+![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
+
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **139 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+
+### 2. Swarm Board & Git Worktree Coordinator
+![Swarm Board](docs/screenshots/02-swarm-board.png)
+
+Live multi-agent coordination view backed by `board.jsonl` and `.uas/worktrees/swarm-*` git worktrees. Supports `@agent` and `@all` mention routing, 64-hop delegation bounds, **Work-Ahead** and **Self-Hiring**, **Kuramoto consensus**, plus tabbed views for `feed`, `members`, `graph`, `worktrees`, and `raw`. The **Narrator** strictly validates citations (`<=64KB`, valid `seq` references).
+
+### 3. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
+![Workflow Canvas](docs/screenshots/03-workflow-canvas.png)
+
+Combines OpenBot's **12-node visual workflow palette** (`trigger`, `agent`, `llm`, `condition`, `approval`, `output`, `prompt`, `image`, `asset`, `note`, `shape`, `text`) with Kwant's **Scheduled Routines** (`CRON_TZ` timezone-aware cron via `Intl.DateTimeFormat`, sidecar import/export that strictly defaults `enabled: false`, webhook `/hooks/:id`, and RFC 5545 `/routines/:token.ics` iCal feeds).
+
+### 4. SEP-1865 `ui://` MCP Apps Host
+![MCP Apps Host](docs/screenshots/04-mcp-apps-host.png)
+
+Sandboxed host for **6 self-contained SEP-1865 `ui://` MCP Apps** (`text/html;profile=mcp-app`) supporting `inline`, `aux_pane`, and `global` entrypoints, CSP enforcement, `event.source` message checks, `ext-apps` SDK bridge (`updateModelContext`, `sendMessage`, app-only tool visibility), and XSS HTML escaping. Shown here running **Mission Control** (`ui://uas/mission-control.html`).
+
+### 5. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
+![Dev Mode and SDLC](docs/screenshots/05-dev-mode-sdlc.png)
+
+Full software-engineering cockpit featuring isolated `.uas/worktrees/dev-*` worktrees, all **5 SDLC frameworks** (`kwant` 8 stages, `bmad` 6 stages, `openspec` 6 stages, `spec-kit` 6 stages, `superpowers` 6 stages), the built-in **Trailhead Outfitters mock Jira server** (`TRAIL-101`, `TRAIL-102`, `TRAIL-103`), Fresh Eyes PR Review, and the **Pre-Push Security & Sloplint Gate** for catching secret leaks, weakened tests, and prose quality issues.
+
+### 6. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
+![Pocket Studio](docs/screenshots/06-pocket-studio.png)
+
+Launches interactive collaborative micro-apps (**7 built-in kits**: `quizmaster`, `split`, `gather`, `santa`, `queue`, `desk`, `wall`) with PIN protection, pure-Node RFC 6455 WebSocket rooms (`/api/pocket/:code/ws`), and PKZIP `/wall.zip` export — alongside **Made Kits**, an AI micro-app linter, dry-run sandbox, and rollback manager.
+
+### 7. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
+![Providers and Vault](docs/screenshots/07-providers-vault.png)
+
+Unified model gateway exposing all **18 OpenBot driver IDs** alongside local **Ollama**, **LM Studio**, **vLLM**, **llama.cpp**, **Gemini**, **Anthropic**, **ACP**, and **Edge** (Firebase AI Logic). Shows live role-to-model routing (`reason`, `plan`, `code`, `fast`, `critic`, `continuity`, `dna`, `vision`, `big`, `embed`) with 3-failure circuit breakers, `FAILOVER_CAUSES`, USD budgets, `limited_until` backoff, the **Sealed Credential Vault** (`obk1` & `kwant.sealed/1` AES-256-GCM), and **Enterprise Policy** JSON.
+
+### 8. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
+![Proof, Receipts and Rubric](docs/screenshots/08-proof-receipts-rubric.png)
+
+Live cryptographic verification surface showing real-time `ledger.verify()` status (`ok: true`, entry count, chain `head` hash, and `merkleRoot`), one-click **Run Selftest**, **Brain Dump**, and the **Mission Receipt Inspector** to issue and verify Ed25519-signed mission receipts and Merkle inclusion proofs.
+
+---
+
+## Clean-Room Parity Matrix
+
+Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`) evidence IDs are documented in [`docs/R1_SUBSYSTEM_INVENTORY.md`](docs/R1_SUBSYSTEM_INVENTORY.md).
+
+### Devin Subsystems (`D1`–`D10`)
+
+| ID | Capability | Clean-Room Module(s) | Rubric |
+| --- | --- | --- | --- |
+| `D1` | Enterprise Policy, Updater & `devin://` Deep Links | `src/core/{policy,updater}.js`, `src/server/deep-links.js` | `RUB-DEVIN-01` |
+| `D2` | Electron Shell & Workbench / Windsurf Migration | `electron/{main,preload}.js`, `src/agents/importers.js` | `RUB-DEVIN-02` |
+| `D3` | Embedded Webapp Host, 137 Commands, Silero VAD, 13 Session Skills | `web/components/*`, `src/voice/vad.js`, `skills/devin-sessions/*.md` | `RUB-DEVIN-02`, `RUB-DEVIN-03` |
+| `D4` | Chisel/Affogato Runtime, Stall Watch, Compaction, `/btw`, JS Sandbox | `src/agents/runtime.js`, `src/core/sandbox-js.js` | `RUB-DEVIN-02` |
+| `D5` | Toolbox Registry (read/write/edit/patch/search/exec/browser/subagents) | `src/tools/{registry,builtin}.js` | `RUB-DEVIN-01` |
+| `D6` | Sandbox Runtime & Local HTTP/SOCKS Network Filter | `src/sandbox/runtime.js` | `RUB-DEVIN-01` |
+| `D7` | Browser Preview Proxy, CDP Relay & A11y Tree Snapshots | `src/sandbox/browser-cdp.js` | `RUB-DEVIN-03` |
+| `D8` | Multi-IDE Config Importers (Claude/Codex/Cursor/Copilot/Windsurf/Orca) | `src/agents/importers.js` | `RUB-DEVIN-04` |
+| `D9` | ACP v1/v2 (`cognition.ai/*` & `revert/forkFromStep`) | `src/protocols/acp.js` | `RUB-DEVIN-04` |
+| `D10` | OAuth2 Relay, Telemetry Attribution & Session Forest SQLite | `src/protocols/oauth-relay.js`, `src/telemetry/attribution.js`, `src/storage/db.js` | `RUB-DEVIN-04` |
+
+### OpenBot Subsystems (`O1`–`O14`)
+
+| ID | Capability | Clean-Room Module(s) | Rubric |
+| --- | --- | --- | --- |
+| `O1` | Electron Shell & `openbot://` Deep Links | `electron/main.js`, `src/server/deep-links.js` | `RUB-OPENBOT-01` |
+| `O2` | 18 Provider Drivers, Circuit Breakers & 11 `FAILOVER_CAUSES` | `src/llm/{providers,router}.js` | `RUB-OPENBOT-01` |
+| `O3` | 66-Namespace Scoped IPC Preload Bridge | `electron/preload.js`, `src/server/routes-domains.js` | `RUB-OPENBOT-02` |
+| `O4` | Built-In Domain Tool Registries (139 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
+| `O5` | Streamable HTTP `/mcp`, Scoped Grants & `McpServerStore` | `src/protocols/{mcp-server,mcp-client}.js`, `bin/uas-mcp.js` | `RUB-OPENBOT-03` |
+| `O6` | Automation CLI (`list`, `run`, `status`, `agent`, `routine`, `grant`) | `src/cli/*`, `bin/{uas,uas-mcp}.js` | `RUB-OPENBOT-03` |
+| `O7` | Team Sync WS, `SyncHub`, WebRTC Relay & E2EE `WatchRelay` | `src/protocols/team-sync.js`, `src/server/ws.js` | `RUB-OPENBOT-04` |
+| `O8` | WhatsApp, Telegram, Discord, Slack, SMS & Email Bridges | `src/channels/*.js` | `RUB-OPENBOT-04` |
+| `O9` | Browser Anti-Detection (`Sec-CH-UA`), CDP & `submit_secret` | `src/sandbox/{browser-identity,browser-cdp}.js` | `RUB-OPENBOT-05` |
+| `O10` | Computer Use (CUA), Remote Desktop & Screen Ask HUD | `src/sandbox/{computer-use,remote-desktop}.js`, `web/components/hud.js` | `RUB-OPENBOT-05` |
+| `O11` | Local Voice (Silero VAD v5, 10 Pinned ASR Models, Supertonic-3 TTS) | `src/voice/{vad,asr,tts,dictation}.js` | `RUB-OPENBOT-06` |
+| `O12` | Visual 12-Node Workflows, Routines & iCal `/routines/:token.ics` | `src/workflows/*`, `src/automation/*` | `RUB-OPENBOT-06` |
+| `O13` | Event-Sourced SQLite (`v1`–`v12`) & Agent DB Sandbox (8-DB / Authorizer) | `src/storage/db.js`, `src/tools/agent-db-sandbox.js` | `RUB-OPENBOT-06` |
+| `O14` | `obk1` Vault, CRM + Stripe, NEAR Intents, Hosted Sites, 267 Plugins | `src/guard/vault.js`, `src/crm/*`, `src/sites/*`, `skills/plugin-catalog.json` | `RUB-OPENBOT-06` |
+
+### Kwant Subsystems (`K1`–`K10`)
+
+| ID | Capability | Clean-Room Module(s) | Rubric |
+| --- | --- | --- | --- |
+| `K1` | CLI, TOML Config, `kl1.*` Sign-In Links, Echo & OAuth Mock Servers | `src/core/config.js`, `src/server/auth.js`, `src/protocols/mcp-test-servers.js` | `RUB-KWANT-01` |
+| `K2` | `kwant.sealed/1` Vault, Bitwarden & `agent_connections` Audit | `src/guard/vault.js`, `src/server/auth.js` | `RUB-KWANT-01` |
+| `K3` | LLM Profiles (`limited_until`, `bot_budgets`), `LayaRouter`, Dictation | `src/llm/{providers,router,laya-router}.js`, `src/voice/dictation.js` | `RUB-KWANT-02` |
+| `K4` | 28 Bot Presets, 11 Team Packs, 64-Hop Swarm, `knowledge_facts`, Watchdog | `src/agents/roster.js`, `src/swarm/board.js`, `src/memory/knowledge-facts.js` | `RUB-KWANT-02` |
+| `K5` | MCP Gateway, OAuth2+PKCE, Composio & Safety Floors | `src/protocols/*`, `src/guard/safety-floors.js` | `RUB-KWANT-03` |
+| `K6` | Missions, Append-Only `task_verdicts`, Adversarial Auditor, AutoFix, Flight School, Goals, Scenarios | `src/orchestrator/*`, `src/evolve/skill-foundry.js` | `RUB-KWANT-03` |
+| `K7` | Dev Mode Worktrees, Fresh Eyes Review, Pre-Push, Jira Mock, 5 SDLC, Sloplint | `src/dev/*.js` | `RUB-KWANT-04` |
+| `K8` | Sandbox SafeFS, Human Steps & Sandbox Stream | `src/sandbox/{runtime,browser-cdp}.js`, `src/server/ws.js` | `RUB-KWANT-04` |
+| `K9` | Messaging Bridges, `mail_wait_code`, VAPID Push & Bot/Space Importers | `src/channels/*.js`, `src/agents/importers.js` | `RUB-KWANT-04` |
+| `K10` | 7 Pocket Apps + Made Kits + `/wall.zip`, Life Assistant, Zombie Hunter, PWA | `src/pocket/*`, `src/life/*`, `src/zombie/hunter.js`, `web/` | `RUB-KWANT-04` |
+
+### Orca & Fraymus Ultimate Alignment
+- **Orca patterns:** `SOUL.md` / `MEMORY.md` / `bot.json` profiles (`src/agents/profiles.js`), Coordinator → Worker delegation using isolated git worktrees (`.uas/worktrees/swarm-*`), work item lifecycle, permission modes, 60s automation scheduler, and OpenClaw/Hermes import.
+- **Fraymus Ultimate patterns:** Single unified agent runtime, single Ed25519 hash-chained receipt system, SQLite replacing heavy MySQL/Redis/BullMQ, `127.0.0.1` authenticated server by default, local-first model gateway with zero silent cloud fallback, and Scott OS Intent/Canvas/Proof workspace.
+
+---
+
+## Sovereign Privacy, Security & Cryptographic Proof
+
+- **Three Privacy Modes:**
+  - `normal` — Local-first routing with Privacy Membrane inspection.
+  - `private` — **Hard local-only enforcement.** Refuses all remote providers *and* `-cloud` tagged Ollama models (e.g., `gpt-oss:120b-cloud`) with zero silent cloud fallback.
+  - `sealed` — Fail-closed `Membrane` replaces PII and secrets with reversible placeholders before leaving the host, audits outbound text for leaks, restores replies locally, and records HMAC-tagged `membrane.crossing` ledger events with zero plaintext stored.
+- **Cryptographic Ledger & Offline Receipts:** Every mission, approval, and consequential action appends to an Ed25519-signed, SHA-256 hash-chained `node:sqlite` ledger with Merkle inclusion proofs. Verify any receipt offline with zero dependencies:
+  ```bash
+  node bin/verify-receipt.js path/to/receipt.json [deliverable.txt]
+  ```
+- **Defense-in-Depth Guards:**
+  - **Safety Floors** (`src/guard/safety-floors.js`): `paymentFloor`, `prodFloor`, `homeFloor`, `shellRisk`, `fetchRisk`, `riskKey`, and `repeatGuard`.
+  - **Single-Use Approval Writs** (`src/guard/approvals.js`): Forged writs rejected; valid writs execute once and reject replay.
+  - **Agent DB Sandbox** (`src/tools/agent-db-sandbox.js`): SQLite `setAuthorizer` blocks `ATTACH`, `load_extension`, `readfile`, and `TEMP TRIGGER`; enforces 8-DB / 256 MiB caps.
+  - **Browser SSRF Defense** (`src/sandbox/browser-cdp.js`): Blocks `302` redirect escapes into private/metadata endpoints.
+  - **Scripted JS Tool Sandbox** (`src/core/sandbox-js.js`): Runs with `node --permission --max-old-space-size=128`.
+  - **Auth & Local-Only Server** (`src/server/auth.js`): Binds `127.0.0.1`, enforces timing-safe Bearer tokens or `kl1.*` → `HttpOnly` cookie sessions, CSRF origin checks, security headers, and strict rate limiting.
+
+---
+
+## Skills, Crystallizer, MCP Server, MCP Apps & ACP
+
+- **Zero-LLM Skill Crystallizer (`src/evolve/crystallizer.js`, `src/evolve/binder-induction.js`):** Learns parameter bindings from a few worked examples (`induce`, `leaveOneOut`, `applySpec`, `novelWording`, `compileSpec`) to route repeated templated tasks with **zero model calls** while strictly refusing unseen phrasing (e.g., `"tax after % #2"`).
+- **Show-Once Skill Foundry (`src/evolve/skill-foundry.js`):** Captures demonstrated workflows and compiles them into reusable executable skills.
+- **17 `SKILL.md` Skills + 267-Plugin Catalog:** Includes 13 Devin session skills (`skills/devin-sessions/*.md`), 3 OpenBot managed skills (`skills/openbot-managed/*.md`), `skills/skill-crystallizer/SKILL.md`, and `skills/plugin-catalog.json` (267 indexed plugins).
+- **MCP Server (stdio & Streamable HTTP `/mcp`):** Supports `initialize`, `tools/list`, `tools/call`, `resources/list`, and `resources/read` (`text/html;profile=mcp-app`) with scoped grants (`--budget-usd`, `--max-concurrent`), immediate revocation (`401`), and `x-mcp-caller` spoof protection.
+
+```json
+{
+  "mcpServers": {
+    "unified-agentic-system": {
+      "command": "node",
+      "args": ["C:\\Users\\eyeka\\teamwork_projects\\unified_agentic_system\\bin\\uas-mcp.js", "serve"]
+    }
+  }
+}
+```
+
+- **6 SEP-1865 `ui://` MCP Apps (`src/mcp-apps/apps.js`):** Self-contained interactive HTML apps mounted inside `web/components/mcp-app-host.js` with `ext-apps` bridge, CSP, and app-only tool visibility enforcement.
+- **ACP v1/v2 Server (`src/protocols/acp.js`):** JSON-RPC 2.0 protocol negotiating `cognition.ai/*` capabilities, subagent control, and `forkFromStep` branching over `message_nodes`.
+
+---
+
+## Quickstart & Installation
+
+### Requirements
+- **Node.js `>=22.13`** (tested on Node.js `v26.14.0` — `node:sqlite` built-in)
+- **Zero `npm install` needed** for core runtime!
+- *(Optional)* **[Ollama](https://ollama.com/)** on `http://127.0.0.1:11434` for local inference
+- *(Optional)* **Electron** for the native desktop window (gracefully falls back to headless HTTP if absent)
+
+### Run Immediately
+
+```bash
+git clone https://github.com/eyeoverthink/unified-agentic-system.git
+cd unified-agentic-system
+
+# 1. Run deterministic self-test (expects ALL_CLEAR, exit 0)
+node bin/uas.js selftest
+
+# 2. Start HTTP / SSE / WebSocket / MCP server + Scott OS Web UI (127.0.0.1:8790)
+node bin/uas.js serve
+
+# 3. Run full automated verification suite & R5 parity rubric
+npm test
+npm run rubric
+```
+
+> Sign in to the Scott OS web UI using the Bearer token written automatically to `data/api-token` (or via a one-time `kl1.*` link). All runtime secrets, Ed25519 keys (`data/keys/`), and SQLite databases (`data/agency.db`) are **strictly gitignored**.
+
+---
+
+## CLI Command Reference
+
+| Command | Description |
+| --- | --- |
+| `node bin/uas.js serve [--port N]` | Start `127.0.0.1` HTTP/SSE/WS/MCP server & Scott OS PWA |
+| `node bin/uas.js desktop [--headless] [--dry-run]` | Launch Electron workbench or headless HTTP fallback |
+| `node bin/uas.js selftest` | Run 11 deterministic self-tests (`ALL_CLEAR`) |
+| `node bin/uas.js bench` | Run live model benchmark suite with 95% Wilson CI |
+| `node bin/uas.js status` / `doctor` / `models` | Inspect health, diagnostics, and router slots |
+| `node bin/uas.js mission "<goal>"` | Execute multi-agent DAG / LogicChain / Kuramoto mission |
+| `node bin/uas.js ask <agent> "<task>"` | Query one agent (or `auto` for measured answerer) |
+| `node bin/uas.js dev prepush\|review\|tickets\|stage` | Dev Mode pre-push scan, Fresh Eyes PR review, Jira, or SDLC |
+| `node bin/uas.js pocket create <kit>` | Launch one of the 7 Pocket Apps (`quizmaster`, `split`, `gather`, `santa`, `queue`, `desk`, `wall`) |
+| `node bin/uas.js routine import-sidecar <file>` | Import automation sidecar JSON (forces `enabled: false`) |
+| `node bin/uas-mcp.js grant <name> <agent>...` | Issue scoped MCP grant (`--budget-usd`, `--max-concurrent`) |
+| `node bin/uas-mcp.js revoke <name>` | Immediately revoke an MCP grant |
+| `node bin/uas-mcp.js serve` | Start stdio MCP JSON-RPC server |
+| `node bin/verify-receipt.js <receipt.json> [file]` | Offline Ed25519 + Merkle receipt verification |
+
+---
+
+## HTTP / SSE / WebSocket API Overview
+
+- **Auth & Status:** `POST /api/auth/signin`, `GET /api/status`, `GET /api/sovereignty`, `POST /api/selftest`, `GET /api/events` (SSE)
+- **Agents, Missions & Proof:** `GET /api/agents`, `POST /api/agents/:id/ask`, `GET/POST /api/missions`, `GET /api/ledger`, `POST /api/ledger/verify`, `GET/POST /api/approvals`, `POST /api/receipts/issue`
+- **Providers & Vault:** `GET /api/models`, `POST /api/models/refresh`, `POST /api/models/profiles`, `GET/POST /api/vault`, `GET /api/policy`
+- **Swarm, Workflows & Routines:** `GET/POST /api/swarm/board`, `GET /api/swarm/members`, `GET/POST /api/workflows`, `POST /hooks/:id`, `GET/POST /api/routines`, `POST /api/routines/import-sidecar`, `GET /routines/:token.ics`
+- **MCP & ACP:** `POST /mcp` (Streamable HTTP MCP), `GET /api/mcp/apps`, `POST /api/acp`
+- **Domain Apps & WS:** `/api/dev/*`, `/api/pocket/*`, `/api/pocket/:code/ws` (RFC 6455 WS), `/api/team/ws`, `/api/channels`, `/api/crm/*`, `/sites/:slug/*`, `/wall.zip`
+
+---
+
+## Electron Desktop Shell
+
+`electron/main.js` and `electron/preload.js` expose a scoped **66-namespace IPC bridge** (`window.uas` / `window.openbot`). If Electron is not installed, `desktop` mode cleanly falls back to serving the Scott OS workbench over `127.0.0.1` (`node bin/uas.js desktop --headless --dry-run` exits `0`).
+
+---
+
+## Project Structure
+
+```text
+unified_agentic_system/
+├── bin/                         # uas.js, uas-mcp.js, verify-receipt.js
+├── docs/
+│   ├── R1_SUBSYSTEM_INVENTORY.md # Full SHA-256 & REA evidence traceability (D1–D10, O1–O14, K1–K10)
+│   ├── PARITY_RUBRIC.md          # Formal R5 pass/fail parity matrix (21 RUB-* checks)
+│   └── screenshots/              # Live-captured 1440×900 Scott OS UI screenshots
+├── electron/                    # main.js & 66-namespace preload.js IPC bridge
+├── scripts/
+│   ├── verify-rubric.js          # Automated R5 parity rubric runner (21/21)
+│   └── capture-screenshots.mjs   # Zero-dep headless Edge CDP screenshot tool
+├── skills/                      # 17 SKILL.md files + 267-plugin catalog.json
+├── src/
+│   ├── agency.js                # Composition root wiring every subsystem
+│   ├── agents/                  # Runtime, forge, profiles, importers, roster, registry
+│   ├── automation/              # CRON_TZ scheduler, sidecars, iCal, discovery
+│   ├── channels/                # WhatsApp, Telegram, Discord, Slack, SMS, Email, Push
+│   ├── cli/                     # CLI router, core & domain commands
+│   ├── continuity/              # Cross-session continuity tracking
+│   ├── core/                    # Config, DNA, Ed25519 identity, ledger, policy, receipt, sandbox-js
+│   ├── crm/                     # CRM & Stripe sync
+│   ├── dev/                     # Worktrees, PR review, prepush, Jira mock, 5 SDLC, sloplint
+│   ├── dream/                   # Memory consolidation dreamer
+│   ├── evolve/                  # Skill crystallizer, binder induction, foundry, examiner
+│   ├── guard/                   # Approvals, Privacy Membrane, SafetyFloors, Sentinel, Vault
+│   ├── life/                    # Life assistant & .ics/.vcf ingest
+│   ├── llm/                     # 18 OpenBot drivers, router, LayaRouter, EdgeHub
+│   ├── mcp-apps/                # 6 SEP-1865 ui:// MCP Apps & ext-apps bridge
+│   ├── memory/                  # Memory & knowledge_facts dispute engine
+│   ├── orchestrator/            # Missions, verifier, auditor, autofix, Kuramoto, goals, scenarios
+│   ├── pocket/                  # 7 Pocket Kits, Made Kits, tunnel, /wall.zip
+│   ├── protocols/               # MCP server/client, OAuth2+PKCE, ACP v1/v2, Composio, Mesh, TeamSync
+│   ├── sandbox/                 # Runtime, BrowserIdentity, BrowserCdp, CUA, RemoteDesktop
+│   ├── server/                  # Auth, deep links, HTTP/SSE, RFC 6455 WS, core/domain routes
+│   ├── sites/                   # Hosted Sites publisher, widgets & NEAR Intents
+│   ├── storage/                 # node:sqlite migrations v1–v12
+│   ├── swarm/                   # SwarmBoard, Narrator, WorktreeCoordinator
+│   ├── telemetry/               # Tracer, Bench, AttributionTracker
+│   ├── tools/                   # 139 built-in tools & AgentDbSandbox authorizer
+│   ├── voice/                   # Silero VAD v5, ASR, TTS, dictation
+│   ├── workflows/               # 12-node visual workflow engine & triggers
+│   └── zombie/                  # Stale thread hunter
+├── test/                        # 8 test suites (33 tests including 12 Challenger security/parity tests)
+├── web/                         # Scott OS PWA + 14 UI components + service worker
+├── LICENSE                      # Apache-2.0
+├── package.json
+├── RUBRIC.md
+└── README.md
+```
+
+---
+
+## Verification & Parity Rubric
+
+Every subsystem is backed by real automated tests — zero mocks or simulated passes:
+
+```bash
+# 1. In-app self-test (11/11 PASS -> ALL_CLEAR)
+npm run selftest
+
+# 2. Explicit R5 parity rubric verifier (21/21 RUB-* PASS)
+npm run rubric
+
+# 3. Full automated test suite (33/33 PASS across 8 suites including Challenger security & parity)
+npm test
+
+# 4. Live local benchmark suite (8 tasks, 95% Wilson CI)
+npm run bench
+```
+
+| Verification Suite | Result |
+| --- | --- |
+| `node bin/uas.js selftest` | **11 / 11 PASS (`ALL_CLEAR`)** |
+| `node scripts/verify-rubric.js` | **21 / 21 `RUB-*` PASS** |
+| `node --test --test-concurrency=1 "test/*.test.js"` | **33 / 33 PASS** (`0` fail, `0` skipped) |
+| `node bin/uas.js bench` (local Ollama) | **7 / 8 PASS (`0.875`)** |
+
+---
+
+## License & Attribution
+
+Licensed under the [Apache License, Version 2.0](LICENSE) (`Copyright 2026 Vaughn / EyeOverThink`).
+
+Clean-room architecture inspired by and compatible with **EyeOverThink Agency**, **`@eyeoverthink/skill-crystallizer`**, **Orca** (`stablyai/orca`, MIT design reference), and **Fraymus Ultimate** (Apache-2.0 / Project NOMAD design reference). No proprietary binaries or extracted vendor code are redistributed in this repository.

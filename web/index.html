@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#38bdf8">
+  <title>Unified Agentic System — Scott OS</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body data-theme="dark">
+  <div id="perch-hud" class="perch-hud"></div>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">UAS</div>
+        <div>
+          <div class="brand-title">Scott OS</div>
+          <div class="brand-sub">Sovereign Agentic Perch</div>
+        </div>
+      </div>
+
+      <nav id="nav-tabs" class="nav-list" aria-label="Primary Workspace">
+        <button class="nav-btn active" data-tab="scott-os">Intent · Canvas · Proof</button>
+        <button class="nav-btn" data-tab="sessions">Sessions &amp; Plan</button>
+        <button class="nav-btn" data-tab="swarm">Swarm Board</button>
+        <button class="nav-btn" data-tab="workflows">Workflow Canvas</button>
+        <button class="nav-btn" data-tab="mcp-apps">MCP Apps Host</button>
+        <button class="nav-btn" data-tab="dev-mode">Dev Mode &amp; SDLC</button>
+        <button class="nav-btn" data-tab="pocket">Pocket Studio</button>
+        <button class="nav-btn" data-tab="crm-mail">Channels, CRM &amp; Mail</button>
+        <button class="nav-btn" data-tab="providers">Providers &amp; Vault</button>
+        <button class="nav-btn" data-tab="proof">Proof, Receipts &amp; Rubric</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="open-palette-btn" class="btn-secondary">⌘K Command Palette (137)</button>
+        <div id="auth-box" class="auth-box">
+          <input id="api-token-input" type="password" placeholder="API Bearer Token" aria-label="API Bearer Token">
+          <button id="api-token-save" class="btn-primary">Connect</button>
+        </div>
+        <div id="voice-dock-root"></div>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="intent-bar">
+        <div class="intent-row">
+          <select id="intent-agent" aria-label="Agent"></select>
+          <select id="intent-privacy" aria-label="Privacy Mode">
+            <option value="normal">normal (local + membrane)</option>
+            <option value="private">private (local-only strict)</option>
+            <option value="sealed">sealed (PII masked)</option>
+          </select>
+          <input id="intent-input" type="text" placeholder="Enter intent, mission goal, or /command..." aria-label="Intent composer">
+          <button id="intent-ask-btn" class="btn-secondary">Ask Agent</button>
+          <button id="intent-mission-btn" class="btn-primary">Launch Mission</button>
+        </div>
+        <div id="intent-status" class="intent-status">Ready · Zero-stub sovereign runtime</div>
+      </header>
+
+      <section id="view-scott-os" class="tab-view active"></section>
+      <section id="view-sessions" class="tab-view"></section>
+      <section id="view-swarm" class="tab-view"></section>
+      <section id="view-workflows" class="tab-view"></section>
+      <section id="view-mcp-apps" class="tab-view"></section>
+      <section id="view-dev-mode" class="tab-view"></section>
+      <section id="view-pocket" class="tab-view"></section>
+      <section id="view-crm-mail" class="tab-view"></section>
+      <section id="view-providers" class="tab-view"></section>
+      <section id="view-proof" class="tab-view"></section>
+    </main>
+
+    <aside id="aux-drawer" class="aux-drawer">
+      <div class="aux-tabs">
+        <button class="aux-tab active" data-aux="findings">Findings</button>
+        <button class="aux-tab" data-aux="replay">Replay</button>
+        <button class="aux-tab" data-aux="events">Live Bus</button>
+      </div>
+      <div id="findings-root" class="aux-panel active"></div>
+      <div id="replay-root" class="aux-panel"></div>
+      <div id="events-root" class="aux-panel"><div id="event-log" class="event-log"></div></div>
+    </aside>
+  </div>
+
+  <div id="command-palette-root"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

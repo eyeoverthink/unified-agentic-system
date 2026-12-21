@@ -1,0 +1,30 @@
+# Runtime state, secrets, Ed25519 keys, and SQLite databases
+data/
+.uas/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.key.json
+api-token
+mcp-token
+
+# Environment & credentials
+.env
+.env.*
+!.env.example
+
+# Dependencies & build artifacts
+node_modules/
+dist/
+coverage/
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+tmp/
+.tmp/
+.DS_Store
+Thumbs.db

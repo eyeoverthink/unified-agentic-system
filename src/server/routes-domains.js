@@ -1,0 +1,222 @@
+// Domain HTTP Routes (M4 & M5): MCP/OAuth/ACP/Apps/Composio, Sandbox/Browser/CUA/RemoteDesktop/AgentDB,
+// Dev Mode (Worktrees/Prepush/PR/Map/Tickets/Stages/Sloplint), TeamSync, Vault, Voice,
+// Channels, Email, CRM, Pocket Apps (incl. /wall.zip), Life, Zombie, Hosted Sites (/sites/:slug/*), Widgets, NEAR.
+import path from 'node:path';
+
+const SITE_MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+export function registerDomainRoutes({ add, agency, auth, HttpError, need, found }) {
+  const a = agency;
+
+  const handleMcpWithAuth = async ({ req, res, url }) => {
+    const hdr = req.headers.authorization || '';
+    const tok = hdr.startsWith('Bearer ') ? hdr.slice(7).trim() : '';
+    const adminOk = auth.authenticateRequest(req, url).ok;
+    const grant = tok ? a.mcpGrants.authenticate(tok) : null;
+    const grantOk = Boolean(grant && !grant.revoked);
+    if (!adminOk && !grantOk) {
+      throw new HttpError(401, 'unauthorized: valid API token or active MCP grant required');
+    }
+    return a.mcpServer.handleHttp(req, res);
+  };
+
+  // ---------- MCP Server, Grants, OAuth2+PKCE, ACP, Composio, MCP Apps ----------
+  add('GET', '/mcp', handleMcpWithAuth, { public: true });
+  add('POST', '/mcp', handleMcpWithAuth, { public: true });
+  add('DELETE', '/mcp', handleMcpWithAuth, { public: true });
+  add('POST', '/api/mcp/self', handleMcpWithAuth, { public: true });
+  add('POST', '/api/mcp/gateway', handleMcpWithAuth, { public: true });
+
+  add('GET', '/api/mcp/servers', () => a.mcpStore.list());
+  add('POST', '/api/mcp/servers', ({ body }) => a.mcpStore.save(body));
+  add('POST', '/api/mcp/servers/:name/enabled', ({ params, body }) => a.mcpStore.setEnabled(params.name, Boolean(body.enabled)));
+  add('DELETE', '/api/mcp/servers/:name', ({ params }) => ({ removed: a.mcpStore.remove(params.name) }));
+
+  add('GET', '/api/mcp/grants', () => a.mcpGrants.listGrants());
+  add('POST', '/api/mcp/grants', ({ body }) => a.mcpGrants.createGrant({
+    name: need(body.name, 'name required'),
+    agentIds: body.agentIds || ['*'],
+    budgetUsd: body.budgetUsd ?? null,
+    maxConcurrent: body.maxConcurrent ?? 4,
+  }));
+  add('POST', '/api/mcp/grants/:id/revoke', ({ params }) => ({ revoked: a.mcpGrants.revokeGrant(params.id) }));
+
+  add('GET', '/api/mcp/oauth/client.json', () => a.oauthRelay.clientMetadata(), { public: true });
+  add('POST', '/api/mcp/oauth/start', ({ body }) => a.oauthRelay.startAuthorization(body));
+  add('GET', '/api/mcp/oauth/callback', async ({ url }) => {
+    const state = need(url.searchParams.get('state'), 'state required');
+    const code = need(url.searchParams.get('code'), 'code required');
+    const token = await a.oauthRelay.handleCallback({ state, code });
+    return { ok: true, serverName: token.serverName, scope: token.scope };
+  }, { public: true });
+
+  add('GET', '/api/mcp/apps', () => ({
+    resources: a.mcpApps.listResources(),
+    tools: a.mcpApps.listTools({ caller: 'model' }),
+  }));
+  add('GET', '/api/mcp/apps/resource', ({ url }) => a.mcpApps.readResource(need(url.searchParams.get('uri'), 'uri required')));
+  add('POST', '/api/mcp/apps/call', async ({ body }) => a.mcpApps.callTool(
+    need(body.name, 'name required'),
+    body.args || {},
+    { caller: body.caller === 'app' ? 'app' : 'model', agency: a },
+  ));
+
+  add('GET', '/api/mcp/composio/connectors', ({ url }) => a.composio.listConnectors({ category: url.searchParams.get('category') }));
+  add('GET', '/api/mcp/composio/actions', ({ url }) => a.composio.searchActions(url.searchParams.get('q') || ''));
+  add('POST', '/api/mcp/composio/execute', async ({ body }) => a.composio.executeAction(need(body.action, 'action required'), body.params || {}));
+
+  add('POST', '/api/acp', async ({ body }) => a.acp.handle(body));
+
+  // ---------- Sandbox, Browser, CUA, Remote Desktop, AgentDB ----------
+  add('GET', '/api/sandbox/roots', () => a.sandbox.getWorkspaceRoots());
+  add('POST', '/api/sandbox/exec', async ({ body }) => a.sandbox.exec(need(body.command, 'command required'), body));
+  add('GET', '/api/browser/tabs', () => a.browser.tabs());
+  add('POST', '/api/browser/open', async ({ body }) => a.browser.open(body || {}));
+  add('POST', '/api/browser/navigate', async ({ body }) => a.browser.navigate(body.tabId || null, need(body.url, 'url required'), body));
+  add('GET', '/api/browser/snapshot', async ({ url }) => a.browser.snapshot(url.searchParams.get('tabId') || null, { diff: url.searchParams.get('diff') === '1' }));
+  add('POST', '/api/browser/click', async ({ body }) => a.browser.click(body.tabId || null, need(body.ref, 'ref required'), body));
+  add('POST', '/api/browser/type', async ({ body }) => a.browser.type(body.tabId || null, need(body.ref, 'ref required'), String(body.text ?? '')));
+  add('POST', '/api/browser/submit-secret', async ({ body }) => a.browser.submitSecret(body.tabId || null, body));
+  add('GET', '/api/cua/sources', () => a.cua.listCaptureSources());
+  add('POST', '/api/cua/act', async ({ body }) => a.cua.act(body));
+  add('GET', '/api/remote-desktop/sessions', () => a.remoteDesktop.listSessions());
+  add('POST', '/api/remote-desktop/sessions', ({ body }) => a.remoteDesktop.createSession(body || {}));
+  add('GET', '/api/agent-db/dbs', () => a.agentDb.listDbs());
+  add('GET', '/api/agent-db/:db/tables', ({ params }) => a.agentDb.listTables(params.db));
+  add('POST', '/api/agent-db/:db/query', ({ params, body }) => a.agentDb.queryData(params.db, need(body.sql, 'sql required'), body.params || [], { agentId: body.agentId || 'operator' }));
+  add('POST', '/api/agent-db/:db/execute', ({ params, body }) => a.agentDb.executeData(params.db, need(body.sql, 'sql required'), body.params || [], { agentId: body.agentId || 'operator' }));
+
+  // ---------- Dev Mode ----------
+  add('GET', '/api/dev/worktrees', () => a.dev.worktrees.list());
+  add('POST', '/api/dev/worktrees', ({ body }) => a.dev.worktrees.create(body || {}));
+  add('DELETE', '/api/dev/worktrees/:id', ({ params }) => ({ removed: a.dev.worktrees.remove(params.id) }));
+  add('POST', '/api/dev/prepush', ({ body }) => a.dev.prepush.scan(body || {}));
+  add('POST', '/api/dev/pr-review', ({ body }) => a.dev.prReview.analyze(need(body.diff, 'diff required'), body));
+  add('POST', '/api/dev/project-map', ({ body }) => a.dev.projectMap.scan(body.repoDir || a.cfg.workspaceDir, body));
+  add('GET', '/api/dev/tickets', async ({ url }) => a.dev.tickets.searchJql(url.searchParams.get('jql') || ''));
+  add('POST', '/api/dev/tickets/:key/brief', async ({ params }) => a.dev.tickets.draftBrief(params.key));
+  add('POST', '/api/dev/tickets/:key/pickup', async ({ params, body }) => a.dev.tickets.pickupTicket(params.key, body || {}));
+  add('GET', '/api/dev/stages', () => a.dev.stageEngine.listFrameworks());
+  add('POST', '/api/dev/stages/start', ({ body }) => a.dev.stageEngine.start(need(body.framework, 'framework required'), body));
+  add('POST', '/api/dev/stages/:runId/advance', ({ params, body }) => a.dev.stageEngine.advance(params.runId, body.artifacts || {}));
+  add('POST', '/api/dev/sloplint', ({ body }) => a.dev.sloplint.lint(need(body.text, 'text required'), body));
+
+  // ---------- Team Sync, Watch Relay, Instance Transfer ----------
+  add('GET', '/api/team/snapshot/:collection', ({ params }) => a.teamSync.syncHub.snapshot(params.collection));
+  add('POST', '/api/team/delta', ({ body }) => a.teamSync.syncHub.applyDelta(need(body.collection, 'collection required'), body.deltas || []));
+  add('POST', '/api/team/export-instance', ({ body }) => a.teamSync.exportInstance(need(body.payload, 'payload required'), need(body.passphrase, 'passphrase required')));
+  add('POST', '/api/team/import-instance', ({ body }) => a.teamSync.importInstance(need(body.bundle, 'bundle required'), need(body.passphrase, 'passphrase required')));
+  add('POST', '/api/team/watch/pair', ({ body }) => a.teamSync.watchRelay.pairDevice(body.label || 'watch'));
+
+  // ---------- Vault ----------
+  add('GET', '/api/vault', ({ url }) => a.vault.list({ source: url.searchParams.get('source'), kind: url.searchParams.get('kind') }));
+  add('POST', '/api/vault', ({ body }) => a.vault.set(body));
+  add('DELETE', '/api/vault/:id', ({ params }) => ({ deleted: a.vault.delete(params.id) }));
+  add('POST', '/api/vault/submit-secret', ({ body }) => a.vault.submitSecretPayload(need(body.idOrOrigin, 'idOrOrigin required'), need(body.targetUrl, 'targetUrl required'), body));
+
+  // ---------- Voice ----------
+  add('GET', '/api/voice/asr/models', () => a.voice.asr.listModels());
+  add('GET', '/api/voice/tts/models', () => a.voice.tts.listModels());
+  add('POST', '/api/voice/tts', async ({ body }) => a.voice.tts.synthesize(need(body.text, 'text required'), body));
+  add('POST', '/api/voice/roundtrip', async ({ body }) => a.voice.dictation.loopbackRoundtrip(need(body.text, 'text required'), body));
+
+  // ---------- Channels & Email ----------
+  add('GET', '/api/channels', ({ url }) => a.channels.listPlaces({ kind: url.searchParams.get('kind') }));
+  add('GET', '/api/channels/:id/history', ({ params, url }) => a.channels.channelHistory(params.id, { limit: +url.searchParams.get('limit') || 50 }));
+  add('POST', '/api/channels/post', async ({ body }) => a.channels.post(body));
+  add('POST', '/api/channels/assign', async ({ body }) => a.channels.channelAssign(body));
+  add('POST', '/api/channels/reply', ({ body }) => a.channels.channelReply(body));
+
+  add('GET', '/api/email/mailboxes', () => a.email.listMailboxes());
+  add('GET', '/api/email/messages', ({ url }) => a.email.findEmails({ mailboxId: url.searchParams.get('mailboxId'), folder: url.searchParams.get('folder'), query: url.searchParams.get('q') || '' }));
+  add('POST', '/api/email/send', async ({ body }) => a.email.sendEmail(body));
+
+  // ---------- CRM ----------
+  add('GET', '/api/crm/customers', ({ url }) => a.crm.findCustomers({ query: url.searchParams.get('q') || '', status: url.searchParams.get('status'), limit: +url.searchParams.get('limit') || 50 }));
+  add('POST', '/api/crm/customers', ({ body }) => a.crm.upsertCustomer(body));
+  add('GET', '/api/crm/customers/:id', ({ params }) => found(a.crm.getCustomer(params.id), 'customer'));
+  add('GET', '/api/crm/payments', ({ url }) => a.crm.listPayments({ customerId: url.searchParams.get('customerId') }));
+  add('GET', '/api/crm/proposals', ({ url }) => a.crm.listProposals({ status: url.searchParams.get('status') }));
+  add('POST', '/api/crm/proposals', ({ body }) => a.crm.propose(body));
+  add('POST', '/api/crm/proposals/:id', ({ params, body }) => a.crm.decideProposal(params.id, Boolean(body.approve), body.actor || 'operator'));
+  add('POST', '/api/crm/stripe-sync', async () => a.stripeSync.syncOnce());
+
+  // ---------- Pocket Apps & Made Kits ----------
+  add('GET', '/api/pocket', () => a.pocket.listApps());
+  add('POST', '/api/pocket', ({ body }) => a.pocketKits.create(need(body.kit, 'kit required'), body));
+  add('GET', '/api/pocket/made', () => a.madeKits.list());
+  add('POST', '/api/pocket/made', ({ body }) => a.madeKits.create(body));
+  add('POST', '/api/pocket/made/lint', ({ body }) => a.madeKits.lint(need(body.code, 'code required')));
+  add('GET', '/api/pocket/:code', ({ params, req, url }) => {
+    const app = found(a.pocket.getApp(params.code), 'pocket app');
+    const hasAuthHeader = Boolean(req.headers.authorization);
+    const guestToken = url.searchParams.get('guestToken');
+    const adminOk = auth.authenticateRequest(req, url).ok;
+    const guestOk = guestToken ? a.pocket.verifyGuestToken(params.code, guestToken).ok : false;
+    if (hasAuthHeader && !adminOk) throw new HttpError(401, 'invalid authorization token');
+    if (guestToken !== null && !guestOk) throw new HttpError(401, 'invalid guest token');
+    const pinParam = url.searchParams.get('pin');
+    const pinOk = pinParam !== null && a.pocket.verifyPin(params.code, pinParam);
+    const authed = adminOk || guestOk || (app.hasPin ? pinOk : true);
+    if (!authed) throw new HttpError(401, 'Pocket PIN required');
+    return app;
+  }, { public: true });
+  add('POST', '/api/pocket/:code/act', ({ params, body }) => a.pocketKits.act(params.code, need(body.action, 'action required'), body.actor || 'guest'));
+  add('GET', '/api/pocket/:code/qr.svg', ({ params, req, res }) => {
+    const host = req.headers.host || `${a.cfg.host}:${a.cfg.port}`;
+    const svg = a.pocket.qrSvg(params.code, `http://${host}`);
+    res.writeHead(200, { 'content-type': 'image/svg+xml' });
+    res.end(svg);
+  });
+  add('GET', '/api/pocket/:code/wall.zip', ({ params, res }) => {
+    const zip = a.pocket.exportWallZip(params.code);
+    res.writeHead(200, {
+      'content-type': 'application/zip',
+      'content-disposition': `attachment; filename="wall-${params.code}.zip"`,
+      'content-length': zip.length,
+    });
+    res.end(zip);
+  });
+
+  // ---------- Life, Zombie, Hosted Sites, Widgets, NEAR Intents ----------
+  add('GET', '/api/life/moments', ({ url }) => a.life.listMoments({ kind: url.searchParams.get('kind'), status: url.searchParams.get('status') || 'active' }));
+  add('POST', '/api/life/ingest', ({ body }) => a.life.ingest(body));
+  add('GET', '/api/life/receipts', () => a.life.listReceipts());
+  add('POST', '/api/life/undo/:id', ({ params }) => a.life.undo(params.id));
+
+  add('GET', '/api/zombie/cases', ({ url }) => a.zombie.listCases({ status: url.searchParams.get('status') }));
+  add('POST', '/api/zombie/scan', async ({ body }) => a.zombie.scan(body || {}));
+  add('POST', '/api/zombie/cases/:id/decide', ({ params, body }) => a.zombie.decide(params.id, need(body.action, 'action required'), body));
+
+  add('GET', '/api/sites', ({ url }) => a.sites.list({ includeExpired: url.searchParams.get('all') === '1' }));
+  add('POST', '/api/sites', ({ body }) => a.sites.publish(body));
+  add('DELETE', '/api/sites/:slug', ({ params }) => ({ deleted: a.sites.delete(params.slug) }));
+  add('GET', '/sites/:slug/*', ({ params, url, res }) => {
+    const prefix = `/sites/${encodeURIComponent(params.slug)}/`;
+    const rel = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : 'index.html';
+    const file = a.sites.resolveFile(params.slug, rel || 'index.html');
+    if (!file || !file.ok) throw new HttpError(file?.status || 404, file?.error || 'site or file not found');
+    res.writeHead(200, { 'content-type': file.contentType || SITE_MIME[path.extname(rel || 'index.html').toLowerCase()] || 'text/plain; charset=utf-8' });
+    res.end(file.body);
+  }, { public: true });
+  add('GET', '/sites/:slug', ({ params, res }) => {
+    const file = a.sites.resolveFile(params.slug, 'index.html');
+    if (!file || !file.ok) throw new HttpError(file?.status || 404, file?.error || 'site not found');
+    res.writeHead(200, { 'content-type': file.contentType || 'text/html; charset=utf-8' });
+    res.end(file.body);
+  }, { public: true });
+
+  add('GET', '/api/widgets', () => a.widgets.list());
+  add('POST', '/api/widgets', ({ body }) => a.widgets.save(body));
+  add('GET', '/api/near/intents', () => a.nearIntents.listIntents());
+  add('POST', '/api/near/intents', ({ body }) => a.nearIntents.createIntent(body));
+  add('POST', '/api/near/intents/:id/approve', ({ params, body }) => a.nearIntents.approveAndSettle(params.id, body || {}));
+}

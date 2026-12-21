@@ -1,0 +1,35 @@
+{
+  "name": "unified-agentic-system",
+  "version": "1.0.0",
+  "description": "Sovereign unified agentic system powered by eyeoverthink-agency with clean-room functional parity across Devin, OpenBot, and Kwant.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "bin": {
+    "uas": "bin/uas.js",
+    "uas-mcp": "bin/uas-mcp.js",
+    "verify-receipt": "bin/verify-receipt.js"
+  },
+  "main": "src/agency.js",
+  "scripts": {
+    "start": "node bin/uas.js serve",
+    "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
+    "selftest": "node bin/uas.js selftest",
+    "bench": "node bin/uas.js bench",
+    "rubric": "node scripts/verify-rubric.js",
+    "mcp": "node bin/uas-mcp.js serve"
+  },
+  "keywords": [
+    "agents",
+    "multi-agent",
+    "ollama",
+    "local-first",
+    "mcp",
+    "acp",
+    "ed25519",
+    "sqlite",
+    "privacy-membrane"
+  ]
+}

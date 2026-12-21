@@ -1,0 +1,2409 @@
+{
+  "version": 1,
+  "count": 267,
+  "plugins": [
+    {
+      "slug": "github",
+      "name": "GitHub",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "cbe86c60d9a9451b8f018a2524021db35673222f5a80e63c4b93b0b6c5217d43"
+    },
+    {
+      "slug": "linear",
+      "name": "Linear",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "5c949886aac5a984a18e34794844b79d7c9e0cb128542ba40b1a715792e8ddcf"
+    },
+    {
+      "slug": "notion",
+      "name": "Notion",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "b759dc2191914ee5db29b4ffcc7006a293b5973f9decf88df11cbeb088faa802"
+    },
+    {
+      "slug": "figma",
+      "name": "Figma",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "d99bbe1d74944d4eecac738807a623d80820f5de08489ebcedfcb374918098d2"
+    },
+    {
+      "slug": "canva",
+      "name": "Canva",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "03706d28a746bd4971d6e26ddb1133b5aa79c940f2e02a9b983c7fc07f78e862"
+    },
+    {
+      "slug": "sentry",
+      "name": "Sentry",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "83ab1a481434ced45ddcfd074f790a96a1f16069102bf7c2563dc8f6a8829a9b"
+    },
+    {
+      "slug": "stripe",
+      "name": "Stripe",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "2707281c631e42d99bce3f532b7348a632397caebc641c28208387ebda35936f"
+    },
+    {
+      "slug": "computer-use",
+      "name": "Computer Use",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "9ab65b317332aa5c7b39b5ff04aa5ba8dce6534e8dc74fb49208b94170ca4d0f"
+    },
+    {
+      "slug": "memory",
+      "name": "Memory Graph",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "b0a70f04ff173f9368ddd0a524b6c0f4ed5a9c714a8a5f93e92f620facb4740b"
+    },
+    {
+      "slug": "gmail",
+      "name": "Gmail",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "b79d76867681f426e0d527a6b330be72be455e49f7bf2801e5685cc15bac9f56"
+    },
+    {
+      "slug": "google-calendar",
+      "name": "Google Calendar",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "8a69861098c7a6c4b99a3db84049484c70ab1ff7a26487744126b4838aea07ec"
+    },
+    {
+      "slug": "google-drive",
+      "name": "Google Drive",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "3621749f8a6f28ae41794b95625b80e1537c9ed48691cf4815543de22e412873"
+    },
+    {
+      "slug": "slack",
+      "name": "Slack",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "7f87655b22fc37f8e1f32465c5d95f73a27e4a14f809d328e10304a4e962130a"
+    },
+    {
+      "slug": "jira",
+      "name": "Jira",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "ed5aedd8af802240f8b33fd5b8aa0d58bd33f06ab1905f73f16edbd5d1f3b375"
+    },
+    {
+      "slug": "confluence",
+      "name": "Confluence",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "838c8e3e98af1c87798a52db8392641802a6b2cc64694d05bbb18e39626208ad"
+    },
+    {
+      "slug": "hubspot",
+      "name": "HubSpot",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "8c2f1263c94cc13f95a4b8a3f5ef6903bc81afc14037f4b055f94914823df909"
+    },
+    {
+      "slug": "salesforce",
+      "name": "Salesforce",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "8ecec704a510ea7f4c03d8c1ee5c00765b98a4d7c4f9d70deafe5b20c4bc28cf"
+    },
+    {
+      "slug": "airtable",
+      "name": "Airtable",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "44c67588fbdebb909645862bc468a3fd759bc2a4ecc1d0f2bd14ab923f7a650d"
+    },
+    {
+      "slug": "supabase",
+      "name": "Supabase",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "665eab8ecb16c4cc3eac9d5640a2d686e97aaf271e6e7af5da7d59144f354a67"
+    },
+    {
+      "slug": "home-assistant",
+      "name": "Home Assistant",
+      "category": "Smart Home & IoT",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "ad465acff473f95701b56560e31179ecd3e5ebe79dfb07e67f25b0e7ce9f77b9"
+    },
+    {
+      "slug": "twilio",
+      "name": "Twilio SMS",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "eb9108ee0d2cc5129e7e739f10d931c889e785fc5976407d5fb03275f4dd620c"
+    },
+    {
+      "slug": "discord",
+      "name": "Discord",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "9443c03646fd0ae96022cfa781820d7a087757e2d9f80633b03c1ef4d56f2a5b"
+    },
+    {
+      "slug": "telegram",
+      "name": "Telegram",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "0a73b54fb6f609789b89c6148f93800e277563c237d1ff1603d43331c72e226a"
+    },
+    {
+      "slug": "whatsapp",
+      "name": "WhatsApp",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "0fc4a6b88925a0966e8ec6f732e52e993cecd1eefdb0bbba91b0d6b82f367eb3"
+    },
+    {
+      "slug": "1password",
+      "name": "1Password Vault",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "2df96a1d5f5408b7cd788121a0675e24fd99a148ec4d61ae4881ddf5e6ccc345"
+    },
+    {
+      "slug": "bitwarden",
+      "name": "Bitwarden Vault",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "035cdf042a6037c1004a761151eeb5371a7876217891438bdd1badc371b237bc"
+    },
+    {
+      "slug": "proton-pass",
+      "name": "Proton Pass",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "de00ee63e24b6282de5c044adbf574a26356c5383d1bfd9ab76f1d047175de67"
+    },
+    {
+      "slug": "playwright",
+      "name": "Playwright Browser",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "73cf9dca73e0f69a1e7086e67af5b8d46bbcc58d6ffb0486e73e5cbc216608ea"
+    },
+    {
+      "slug": "postgresql",
+      "name": "PostgreSQL",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "bc854fc53a03b099c8ee8ffe4e1f101a2051a6708c22e052e1b4199b0a6d905a"
+    },
+    {
+      "slug": "sqlite",
+      "name": "SQLite Sandbox",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "3f4079f6209ee49045f882c021c89c10cdb99bd91a0f7b6a0816af6d953378cd"
+    },
+    {
+      "slug": "vercel",
+      "name": "Vercel",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "9924f7bc259bce0788a4fdc1767d2853417970e0d27004a245905c24b81de63d"
+    },
+    {
+      "slug": "cloudflare",
+      "name": "Cloudflare",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "fa21c979bdd282617976a426588b04c4a89cae515b9f9b03591a8c03f19e1478"
+    },
+    {
+      "slug": "aws-s3",
+      "name": "AWS S3",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "5905d7bb108a64e1a935e249481903490215535a92650d6bb46613cddf51017b"
+    },
+    {
+      "slug": "docker",
+      "name": "Docker Engine",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "6c46486642d82726c709e0fa7e9e53e25d4bdc91dd136a245c8eae3245e9d265"
+    },
+    {
+      "slug": "kubernetes",
+      "name": "Kubernetes",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "stdio",
+      "detailSha256": "bdae0dd48c12210e5e279aaf523c17ad10f22b03098208040916a42dbf6c5367"
+    },
+    {
+      "slug": "datadog",
+      "name": "Datadog",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "3cee68bad2b84d82028e9cdaaae9bd07123d2beb7cb297532f7aff67e88d6438"
+    },
+    {
+      "slug": "pagerduty",
+      "name": "PagerDuty",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "73bb9646e4ad7440a2ddf9ca9475a764305011835251861ee839586dcf9ee775"
+    },
+    {
+      "slug": "zendesk",
+      "name": "Zendesk",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "ecb5010997a3e38e27b2dac439b070615de306ac788438f352b273962c4cccd4"
+    },
+    {
+      "slug": "intercom",
+      "name": "Intercom",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "1cb6771025e6f6ddea3874bc95842ba7904247d0bb82884c20709163dc374198"
+    },
+    {
+      "slug": "shopify",
+      "name": "Shopify",
+      "category": "E-Commerce",
+      "version": "1.0.0",
+      "featured": true,
+      "transport": "http",
+      "detailSha256": "6025b511f8528db38e0ed99841e5be942db5d5349b8e2bda4f59ee720448d5bf"
+    },
+    {
+      "slug": "gitlab",
+      "name": "GitLab",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "4abdc727ef018f104fa6afc553f23d3f1453fc2394b6016293db6c5219b601a0"
+    },
+    {
+      "slug": "bitbucket",
+      "name": "Bitbucket",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "5ae8519e844f91861fbc2156ad6c8757236ed287ac8b67996a463bf85cb8cd4d"
+    },
+    {
+      "slug": "gitea",
+      "name": "Gitea",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "ffbe44db29179e676bcddb924eefc923709c9dbab4f14c3be778585e3e282663"
+    },
+    {
+      "slug": "forgejo",
+      "name": "Forgejo",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "3ff4ea13f9905f9dbda19125c40d2f5c12f0fb123e86c36481800416e8cff146"
+    },
+    {
+      "slug": "circleci",
+      "name": "CircleCI",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "73566c9903c9c73c5c8d9586043479bfe677a963044e1790f47656577e7e943a"
+    },
+    {
+      "slug": "github-actions",
+      "name": "GitHub Actions",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "76793e3b1ea0efab1c5d506d836a72237087ac94795d45031ad905a6b70f81b9"
+    },
+    {
+      "slug": "buildkite",
+      "name": "Buildkite",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "ab0a1411a5e78a47c145341a968887b23639fa34005830775a9f6041cca2e617"
+    },
+    {
+      "slug": "jenkins",
+      "name": "Jenkins",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "10a10534eb4f856bac371bd0f9a225d7fda105c64dced777476b40f0ad264f06"
+    },
+    {
+      "slug": "sonarqube",
+      "name": "SonarQube",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "3608a8c84fe678bd1008419c3068c67e3d35db8a6b7e695a6fe01ab980de8882"
+    },
+    {
+      "slug": "snyk",
+      "name": "Snyk",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "f95e56a74a96322e53efb1698e4c9159fe9a4cbb5da57a3891f32da44ad17236"
+    },
+    {
+      "slug": "dependabot",
+      "name": "Dependabot",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "92c66f957934ebfbddd6280dfba9bba1134d8024cb41ac417943912282ed70ad"
+    },
+    {
+      "slug": "semgrep",
+      "name": "Semgrep",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "2c28dd7a2f5c573649cd39741cd62746a39ac9b7721835ea0eb22d809e637681"
+    },
+    {
+      "slug": "gitleaks",
+      "name": "Gitleaks",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "41ae4e13ec8671acf3dbe908e4b9d7d4c1335ded4877b1b03914491c66e459ee"
+    },
+    {
+      "slug": "trivy",
+      "name": "Trivy",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "d88ec5fe6ac4a356b1b1f736f4716f2610f2c4dae369a03a46f07a32d3311a60"
+    },
+    {
+      "slug": "vault-hashicorp",
+      "name": "HashiCorp Vault",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "6d11adae4ea247db619a1cf795c243a7094ba8829f6bd6fe923fbff5121bbb46"
+    },
+    {
+      "slug": "okta",
+      "name": "Okta",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "1fdb63bbf8afe1b5fb63c1dc2f106d68e2cb22e3ea08ad770a8cde947036d7d2"
+    },
+    {
+      "slug": "auth0",
+      "name": "Auth0",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "b50feef428d743029105126e7ad7834b9ee47c7c0462b9fc8699e15fb88c6fc1"
+    },
+    {
+      "slug": "clerk",
+      "name": "Clerk Auth",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "a2dff08b47e8994b206a5a50db7b5bb12d25eb4d7a9d560f4350dca989ccbd6c"
+    },
+    {
+      "slug": "tailscale",
+      "name": "Tailscale",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "1a7315b122f3e31d2e8a3e19336a6f7405942b11cc181744aac470f9cc2e00f4"
+    },
+    {
+      "slug": "wireguard",
+      "name": "WireGuard",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "971fd247a19cef36e932d6621828ac98653d404a70ef579f6fec869c06c419f6"
+    },
+    {
+      "slug": "nginx",
+      "name": "NGINX",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "94c47fcf375a5faf7ff72236d6ad60b3bab569b7f2185cd2d0aa48aa52ac11f9"
+    },
+    {
+      "slug": "caddy",
+      "name": "Caddy",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "2d0a4ea42608a73a67714f77bb091a7b358571872e23de1eebe0726cf7575750"
+    },
+    {
+      "slug": "traefik",
+      "name": "Traefik",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "554a76bfb3e18ca8c64483e6766f3011b361b34a5872f034a4d9e4785a0eb748"
+    },
+    {
+      "slug": "terraform",
+      "name": "Terraform",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "9275eb4fda1b9621d4060e67f7b39e85acd9feed54a981c5a79bf5188e01e634"
+    },
+    {
+      "slug": "pulumi",
+      "name": "Pulumi",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "04b43757f691b689e874bb5835a4e868141fa118559225414283e8c6140f0376"
+    },
+    {
+      "slug": "ansible",
+      "name": "Ansible",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "4a112190a296246bf555179fdc59b32dcea98fa0f5e8efea9243a128277bfb0e"
+    },
+    {
+      "slug": "packer",
+      "name": "Packer",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "4fb607c1a941be80c5c11ec16e83521a1c842c83709dd6ff23c2caa21cca2c7a"
+    },
+    {
+      "slug": "nomad",
+      "name": "HashiCorp Nomad",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "2994f8c968459c5357d94f275fcb413b94e1f7d65406905afa13adc76cb2179f"
+    },
+    {
+      "slug": "consul",
+      "name": "HashiCorp Consul",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "487f90f2d145311637f2b23dfee74f45361a639bf286992e6389bc5e15263b81"
+    },
+    {
+      "slug": "fly-io",
+      "name": "Fly.io",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "58d8a103a8958a2b0f8083be1a442e8061ed8b436d31009366ebc97de899cbbd"
+    },
+    {
+      "slug": "render",
+      "name": "Render",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "78a429e1df2cc45110f78610379fd70ba7aa8c8de1c43d2fb7c82e2c107b0df6"
+    },
+    {
+      "slug": "railway",
+      "name": "Railway",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "b43befc6fa5bedbfd87ef84b29cb38eff4fca8a983c127a31dd8aabb5d30f765"
+    },
+    {
+      "slug": "netlify",
+      "name": "Netlify",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "cfa937b4977640800c84144fa16e4d6ec6dd349961070e5a83e1f500c537fb34"
+    },
+    {
+      "slug": "heroku",
+      "name": "Heroku",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "f9d5c866c2a732243ef7071aa9b11619093d4de5a8ab597008be3c0b40e4c0e2"
+    },
+    {
+      "slug": "digitalocean",
+      "name": "DigitalOcean",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "015bb03e9272bceb216821734ae60fa6b1876bb04b7506f83ff3e1917f0f97c6"
+    },
+    {
+      "slug": "linode",
+      "name": "Akamai Linode",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "b5ec5cb9a5f668bbbc17ba2ea851fe804bdf90e1a5f31e4e1410d0086da5b464"
+    },
+    {
+      "slug": "hetzner",
+      "name": "Hetzner Cloud",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "8a29936681d01d429b85bc1d890633f69f2f3da75c288a734dadbf57dbc6c3f4"
+    },
+    {
+      "slug": "aws-ec2",
+      "name": "AWS EC2",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "2d0fb2d9d48f8d1fff9c5326c72501f63023dc97aee431d6d9aa01d5575114a2"
+    },
+    {
+      "slug": "aws-lambda",
+      "name": "AWS Lambda",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "b930addbe33f9e405e632b2818763812697980762cd4a0a08567a3efe6b0a739"
+    },
+    {
+      "slug": "aws-rds",
+      "name": "AWS RDS",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "5348881d66eff98210edd331300725824a2ca65ca6d1349584089533ab629b65"
+    },
+    {
+      "slug": "aws-iam",
+      "name": "AWS IAM",
+      "category": "Security & Auth",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "f8c994491fb510557cd37bcee2f958a725564130195b8f366c20ac17f8aac170"
+    },
+    {
+      "slug": "aws-cloudwatch",
+      "name": "AWS CloudWatch",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "280c0c3cd653af97f2846475e7e4b303041c7907126119f514d73ce363214468"
+    },
+    {
+      "slug": "gcp-compute",
+      "name": "GCP Compute",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "a86f0662463965c98277d76a52deeeb4e0b23c6f4b89a8a02a2bde1d7ec4f47a"
+    },
+    {
+      "slug": "gcp-run",
+      "name": "Google Cloud Run",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "30f8fc17078569955ea74f11d5479c3843cfa8d886ee57206700403d31f92e01"
+    },
+    {
+      "slug": "gcp-bigquery",
+      "name": "BigQuery",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "a9bb36fbc9475933eb16f9ecc44cd4ca34a48c99deec4843a0ec3a26cfa82406"
+    },
+    {
+      "slug": "azure-devops",
+      "name": "Azure DevOps",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "4d43709c13d11f2d7edb991365c2ceeccbc39de2890b420b341f874d45fc9c2e"
+    },
+    {
+      "slug": "azure-aks",
+      "name": "Azure AKS",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "f7d5bbe40e2e565cd4bf41d1f8c1d7cc915f9b32360af927702b73c65f889903"
+    },
+    {
+      "slug": "redis",
+      "name": "Redis",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "f8210a734b90e81cfbb9eb3df189b85839e8313abfc621e86d3521243d9bf9b0"
+    },
+    {
+      "slug": "mongodb",
+      "name": "MongoDB",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "cce5db699e291449f3d2f0d35befacedab4b92f8a9b592ef4b89055db676e640"
+    },
+    {
+      "slug": "mysql",
+      "name": "MySQL",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "de95bc1027e3941ea1055cc19c87c43451fad69cdb3192c1271f1c930a2a3127"
+    },
+    {
+      "slug": "clickhouse",
+      "name": "ClickHouse",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "938068052eee637059ce3dc5aecaee21442c95d97779389a3496a0906647ad05"
+    },
+    {
+      "slug": "duckdb",
+      "name": "DuckDB",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "7be35d6ba38fa17f58fa6697a79599f48020278690543ec7a2c8397fc4e4c89c"
+    },
+    {
+      "slug": "snowflake",
+      "name": "Snowflake",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "aba2c0ce91bcf05e6383798fa02bd76eee2062588b72fdf3fb146686641262e8"
+    },
+    {
+      "slug": "databricks",
+      "name": "Databricks",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "3b6998079a32787881a29a5758109cbd53e6ce572a6e1b959a59d37c220468b4"
+    },
+    {
+      "slug": "dbt",
+      "name": "dbt Core",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "c51a987e6d4c58caf2c7cc7702021d58f937aec5d779997c84dee1de4fb7a076"
+    },
+    {
+      "slug": "metabase",
+      "name": "Metabase",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "d6cfcdb530d36e3695bd8e38728302b078925acc3c562c0db650277f7c8fddbf"
+    },
+    {
+      "slug": "grafana",
+      "name": "Grafana",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "9f1aa448bf585227272987e6cea5a905803b3509ead9588c4fd6d0e922677a33"
+    },
+    {
+      "slug": "prometheus",
+      "name": "Prometheus",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "eae9962e9f97dd2513231b67bcdf57f250737dd5ef18e237db2b3f62be65b77b"
+    },
+    {
+      "slug": "opensearch",
+      "name": "OpenSearch",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "1885ede0b966001660de69269a38609cf526a06b3847f52a2fa6f47060f452d4"
+    },
+    {
+      "slug": "elasticsearch",
+      "name": "Elasticsearch",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "21dea5936e4c47ff43b74707c4000903b994cd7c399a1bb393dd6161bcc0b523"
+    },
+    {
+      "slug": "algolia",
+      "name": "Algolia",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "044b76390bc9fa351cd43b88318a0d6ad02e1db298175d8657e38d4fb9b473f8"
+    },
+    {
+      "slug": "pinecone",
+      "name": "Pinecone",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "57f1f70956711b1c1d7b3a38aebd636cafe4c03ae1977907853c763d962fb0e6"
+    },
+    {
+      "slug": "qdrant",
+      "name": "Qdrant",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "844a18fe180d0665654778ae586ca7ffa2ec385df00bf1499fb0d3cb99f29c8c"
+    },
+    {
+      "slug": "weaviate",
+      "name": "Weaviate",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "59bbfa936b76a9ea3c6e75556283f4a0f8cf2f9199449f98ece676d656fcfad4"
+    },
+    {
+      "slug": "chroma",
+      "name": "ChromaDB",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "1d710a2b255b56a79fe83b2a9edad5cb3df2f295688d6920da56a1c4c746564f"
+    },
+    {
+      "slug": "milvus",
+      "name": "Milvus",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "caee13c0428ab5d173ad19c8cf9d24579b31de8d4b42d85ddabb37295663d9f9"
+    },
+    {
+      "slug": "lancedb",
+      "name": "LanceDB",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "ea969f676e792790b6c40675c9f9096049136ff4563c99e6ed2f57734e28483c"
+    },
+    {
+      "slug": "ollama",
+      "name": "Ollama Local",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "c223aefa7a4783fb4f6125028cbde17404893a086e0330b9d6c8aef4e5e25085"
+    },
+    {
+      "slug": "huggingface",
+      "name": "Hugging Face",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "cb9dbab6044d7b546a13cab145ec4118965afb26ec470cbae1cc4049e2aa65d8"
+    },
+    {
+      "slug": "replicate",
+      "name": "Replicate",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "93f5687e70a8c1f385d3a2a01678723d50d57c4c022e4b84eafbd961b67fa9d8"
+    },
+    {
+      "slug": "modal",
+      "name": "Modal Labs",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "880cf2be2c614a34b7825bfbdf97f2507c2b221fdfbefd30532b8baa74c0c64d"
+    },
+    {
+      "slug": "weights-biases",
+      "name": "Weights & Biases",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "857b10b2b2b5cb40b7270c42f1222107569c2500d7e942c07f5af2e0a4cb5c0b"
+    },
+    {
+      "slug": "langsmith",
+      "name": "LangSmith",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "b7c85d74192f169afbdd10a1e4150c24dca76ac0cf3a064649f2195f21659971"
+    },
+    {
+      "slug": "helicone",
+      "name": "Helicone",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "63e5b8efcf65ab7bce23088a8194213b2ffcdf5fbe392c28424e3543dec15beb"
+    },
+    {
+      "slug": "posthog",
+      "name": "PostHog",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "4cefefbfce90e3edf0175277fa1ad1b5f8ea83500c9830f720896e4b286831b9"
+    },
+    {
+      "slug": "mixpanel",
+      "name": "Mixpanel",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "6f788d7e0e66c032cff7dc60a606b866706e9d464c4ee52c5f2d1281c1fdc3a6"
+    },
+    {
+      "slug": "amplitude",
+      "name": "Amplitude",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "de7e5971a4406b6cb7c0ca0be4c98892822d89057c45fd9731b69e85942da02d"
+    },
+    {
+      "slug": "segment",
+      "name": "Twilio Segment",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "86374b538c4e9cc978ba7674bf1b6663a3b1a54c1f3923c57a581feab665b362"
+    },
+    {
+      "slug": "google-analytics",
+      "name": "Google Analytics",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "f1bb26b1ab0aca62c486280dcaf8f0b3bfab067aff3eb1432e2f38bc50637052"
+    },
+    {
+      "slug": "plausible",
+      "name": "Plausible Analytics",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "228449618359d6205b53ddc524bcd5d7fd637189b7b9bc17fede586348b42d49"
+    },
+    {
+      "slug": "asana",
+      "name": "Asana",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "76ada5b51d4b27bcd908db57c49ee661228a9b1debb648b18ac2dde6cd0f31c9"
+    },
+    {
+      "slug": "trello",
+      "name": "Trello",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "541d179194f70076ef6c2dcbc64d73326f46295ec999d2776db95bc1e96212b8"
+    },
+    {
+      "slug": "monday",
+      "name": "Monday.com",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "4209278c48bf3d91ebc65fe898ee28547b008d37cc1c7fe253163705a023c748"
+    },
+    {
+      "slug": "clickup",
+      "name": "ClickUp",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "03f8ff38d570a17804ce27dd894b4d079b618b8f0b270196593fae0a6e50e685"
+    },
+    {
+      "slug": "todoist",
+      "name": "Todoist",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "7390107b42c465e69e16f5dc9d2816594078da6b6e9b60d8904ee7a90da62fe4"
+    },
+    {
+      "slug": "ticktick",
+      "name": "TickTick",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "51ed69a89a8b40f41d0551d3e1a0132e9554806fdcf33f082119893777c0560a"
+    },
+    {
+      "slug": "obsidian",
+      "name": "Obsidian Vault",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "6c4aeec257b3e35c7200d0bfbb798372b26ee70f69c8b84a45bff1d6190362cd"
+    },
+    {
+      "slug": "roam",
+      "name": "Roam Research",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "225482b45684d78623480e62394fea6ee0a0e3cf88d93b7c00de66ffa6111d00"
+    },
+    {
+      "slug": "logseq",
+      "name": "Logseq",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "bab45046b42aabadf305d8b38bff0cbe6d02de97e4dd35f1f1f1439d0293ee10"
+    },
+    {
+      "slug": "coda",
+      "name": "Coda",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "88db1f52ec2c61c122c5761694b3bd3f0775fcd7c7c81d0bc069ebd8fee2bed5"
+    },
+    {
+      "slug": "craft",
+      "name": "Craft Docs",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "dbd219641650ca9c88646980bed8c291ab263464d3c139d89d19f6146a3dad0b"
+    },
+    {
+      "slug": "dropbox",
+      "name": "Dropbox",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "ef0a487764366a3e42d588d054950dc444b9913e8219d5092f6cda05076c202b"
+    },
+    {
+      "slug": "box",
+      "name": "Box Storage",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "2d7cde1faa460d59062f02118a6d86ec8dd046eac5112f7f278ac6e1d326424f"
+    },
+    {
+      "slug": "onedrive",
+      "name": "OneDrive",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "1e4566c4711c89b47de237ab9675ec9078bb06cdcd131318b0bb5807bf690404"
+    },
+    {
+      "slug": "google-sheets",
+      "name": "Google Sheets",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "51cd6c23b4bd5599f0e91b2499a19946c22e75d4155e4504ebfb8089a5015dbd"
+    },
+    {
+      "slug": "google-docs",
+      "name": "Google Docs",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "a5b08a4af83e145476b04603a886b31bc9200f11bde93b4f1757f7f945e3a0f3"
+    },
+    {
+      "slug": "google-slides",
+      "name": "Google Slides",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "23e463c52c5c1add3a35cec1a2295b731a32463899b29cdaa16690f729bd0f45"
+    },
+    {
+      "slug": "microsoft-teams",
+      "name": "Microsoft Teams",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "0ca95dba10b7fb92177bb139c3b3d1e526090a3c350adec61f93ed8f672a9176"
+    },
+    {
+      "slug": "zoom",
+      "name": "Zoom",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "7a13c0f17fdd5b5a3535201b2aa8a3f629d9c4f5ccb2816bb0c2f43d598152ec"
+    },
+    {
+      "slug": "google-meet",
+      "name": "Google Meet",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "c7a930ff51fb8028705160fa36c34b34a76188d5bcb00ae1b2b9063665a027d6"
+    },
+    {
+      "slug": "loom",
+      "name": "Loom",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "c8b06f48a087b03722378f64c006091ec53f602de65825ae664c8ad540f218c6"
+    },
+    {
+      "slug": "calendly",
+      "name": "Calendly",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "765a1ead7df0945e9ada85cb0122c0b67b520edae082cf221236a49a143e7107"
+    },
+    {
+      "slug": "cal-com",
+      "name": "Cal.com",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "53efdc1f78ffaef77ce3f8def70017de9ffe7e14b354e422b2c62cf50ebdeeb4"
+    },
+    {
+      "slug": "mailchimp",
+      "name": "Mailchimp",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "c533bbaa45f44718f0549e8e80a212f45307ee5a3dfeee382305dca72fc12a63"
+    },
+    {
+      "slug": "sendgrid",
+      "name": "SendGrid",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "cb68d302cab31151c1da427fed1f497842f7e8a73a12b8b4da2ae48426aac919"
+    },
+    {
+      "slug": "postmark",
+      "name": "Postmark",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "9d0bfd65fec9e9d593642809c5aab1aa9670e63f688579d09afa864eeef97e4c"
+    },
+    {
+      "slug": "resend",
+      "name": "Resend",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "feaaed9a3ffbff38cd3483c25b341101f61be921b9d62979235d2af5757437e4"
+    },
+    {
+      "slug": "mailgun",
+      "name": "Mailgun",
+      "category": "Communication",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "f0bc256eecc14102c6b3f78b0ab85a0af6efde71dfc57e29a17d42e1fd08e667"
+    },
+    {
+      "slug": "convertkit",
+      "name": "Kit (ConvertKit)",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "d2912f958f94919eca5aca9b6788a9ccd7fc422433410d783bb5d947c1df7fb3"
+    },
+    {
+      "slug": "klaviyo",
+      "name": "Klaviyo",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "a1aa10b51cf87cc11a4113e6951e9efa545c014d104c23a0d9a4bea6dda84f96"
+    },
+    {
+      "slug": "pipedrive",
+      "name": "Pipedrive",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "9fa0b44728247d34ec7393cc09e6fdaff85b6214b0a7790f947024c9dc9c4906"
+    },
+    {
+      "slug": "zoho-crm",
+      "name": "Zoho CRM",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "90b70c8ab86241496b7e86b331b0afa8ae85e4c52efea0987b5d98b8c7fed8d5"
+    },
+    {
+      "slug": "attio",
+      "name": "Attio",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "9373f51f33355083bf2692f02635202b989ed4891d55111ba331b058bd22b7f4"
+    },
+    {
+      "slug": "apollo",
+      "name": "Apollo.io",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "92d78c9dd4f94c2f8ca2c5768226f918abbbe204798b3d91647ea487bad0b078"
+    },
+    {
+      "slug": "clearbit",
+      "name": "Clearbit",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "0eadb95e9a4aa97b48dd1767ddda74181b75df3ebcae2bc6255775dfcac87d9b"
+    },
+    {
+      "slug": "gong",
+      "name": "Gong",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "4381b000a50c836ab029f14d0399c54aedb8765179c2b4cf635fc802de285640"
+    },
+    {
+      "slug": "outreach",
+      "name": "Outreach",
+      "category": "CRM & Sales",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "a9155a41dc42b1b4c39bcbe6ecc5950fd2792def5da7d1a2733fd1b570df1306"
+    },
+    {
+      "slug": "docusign",
+      "name": "DocuSign",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "8c876425e82d397a777fc0179cfb000bc20d1d1140baeb755d0fb745b909bb6d"
+    },
+    {
+      "slug": "pandadoc",
+      "name": "PandaDoc",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "8155b10415bf160bd8f99fcf965cd130eff94d87491ab6f25e2c01b7ad87cb53"
+    },
+    {
+      "slug": "quickbooks",
+      "name": "QuickBooks",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "b95ed76d3c056eb760b670597b07214355f56d898eb9fd898c7b9678f9ccd969"
+    },
+    {
+      "slug": "xero",
+      "name": "Xero",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "92fc28df4703aadae9135c619c0501b95050057190928ccb5990acabbdef91c6"
+    },
+    {
+      "slug": "wave",
+      "name": "Wave Accounting",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "9e3547cde9bcbc2c0b0c46d38aef513035ab0d20340f461fe8e9f68b43202c29"
+    },
+    {
+      "slug": "brex",
+      "name": "Brex",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "9e6b313a45cc783e824a887522cbc440c783a935873237be13126ec5f105cda9"
+    },
+    {
+      "slug": "ramp",
+      "name": "Ramp",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "583b8801e5e1b4283e048465076208837c661d0f4ba97d219d6c581a179ebead"
+    },
+    {
+      "slug": "mercury",
+      "name": "Mercury Banking",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "680cabd1d95fd77b684ebd67df7ea8dac2128e863dfd0517726968740902465b"
+    },
+    {
+      "slug": "plaid",
+      "name": "Plaid",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "01a204b23aa37cff3a397222c299b1381a67f1c7c8cf5e6f108ea0e3411c5e95"
+    },
+    {
+      "slug": "paypal",
+      "name": "PayPal",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "3cdb3cb82dd2e7a4d4dfd5408646b4097699e1e201796f513f21557ae6f085e7"
+    },
+    {
+      "slug": "square",
+      "name": "Square",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "e2457a71119c456e4538b1a4929fd3fcde2d23c5591ceb1990c3f69007b89593"
+    },
+    {
+      "slug": "wise",
+      "name": "Wise Transfers",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "940e1b296441f4fc34c7fc6917de7fc1b7b2be9199816613b6946f3d130de8fa"
+    },
+    {
+      "slug": "paddle",
+      "name": "Paddle",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "4c717e27e19c213da7f8cfa3dc22b459821b100bf1f050f1b05b4aab8b971eee"
+    },
+    {
+      "slug": "lemon-squeezy",
+      "name": "Lemon Squeezy",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "7b5511721be3a6ae9d71c2cd0a47315f55d693d3b5f123bdeca5e4dbda32584b"
+    },
+    {
+      "slug": "chargebee",
+      "name": "Chargebee",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "f1aa72346d5edd9df765781d63629ec57a994f524921072da59790e921939e73"
+    },
+    {
+      "slug": "recurly",
+      "name": "Recurly",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "2ef21f8b358eaeb16e09f9ffd1f558319fab75877755eec80feb33b5ffb73283"
+    },
+    {
+      "slug": "woocommerce",
+      "name": "WooCommerce",
+      "category": "E-Commerce",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "7f21338eab83f1e8826e770cb57dce29dec93cd50ac9f34948dbe1765b9dc8ea"
+    },
+    {
+      "slug": "magento",
+      "name": "Magento",
+      "category": "E-Commerce",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "87d9276d80d3b2fd9d59252de928b1c6bc943ba9ce460bff6e9d21eab0e4ce7f"
+    },
+    {
+      "slug": "bigcommerce",
+      "name": "BigCommerce",
+      "category": "E-Commerce",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "a6d4b940b4ff6230349d83cff37b53a0bb86ea237e5d3dcb540fa5c17795b9cd"
+    },
+    {
+      "slug": "etsy",
+      "name": "Etsy Seller",
+      "category": "E-Commerce",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "f039701b6be5e457d09c93e8f0d33f23d365c0bc6c064f9456b807c1cc88c9ea"
+    },
+    {
+      "slug": "ebay",
+      "name": "eBay",
+      "category": "E-Commerce",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "36ed8272fdb1302ef50fbab4481ee1e6064ef1154caa4964ccb9e02dd46bfd26"
+    },
+    {
+      "slug": "amazon-sp",
+      "name": "Amazon Selling Partner",
+      "category": "E-Commerce",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "cf24b225b956c1b548435fa9d5749952075cc90f88ad7a3aae5f0ce07968e85d"
+    },
+    {
+      "slug": "shipstation",
+      "name": "ShipStation",
+      "category": "E-Commerce",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "089564389247b0169f118a4eb502af6f3127430dcec8efdc88b6599ecb7dc720"
+    },
+    {
+      "slug": "easypost",
+      "name": "EasyPost",
+      "category": "E-Commerce",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "eddb817b31bc11d25fe286af64ff5f0a7c50aeb09206b202a209dac6d4fc8ee7"
+    },
+    {
+      "slug": "freshdesk",
+      "name": "Freshdesk",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "bd53859fbc19c5fffc9f379208e64772fd88354bf20c2758e9a1cc5eaf8c5ec3"
+    },
+    {
+      "slug": "helpscout",
+      "name": "Help Scout",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "76e796d43e8097cdf3c9a32b8eaac67982fe0d388de03692952b3f5edbfa224e"
+    },
+    {
+      "slug": "front",
+      "name": "Front",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "855aad0365ed321d3bc36518eb05b6fcb5bfc9e8d4a6b16361e54357ae3d31a6"
+    },
+    {
+      "slug": "crisp",
+      "name": "Crisp Chat",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "bbcbdbb80845872e545e97de62979abe584341a2e8c8393fabcb567a736d771d"
+    },
+    {
+      "slug": "statuspage",
+      "name": "Atlassian Statuspage",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "f70ac2a7be26db40f60f7f206bcecdf2741a4013e250dfc162e7a34f773c6e32"
+    },
+    {
+      "slug": "opsgenie",
+      "name": "Opsgenie",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "714a0c9dc9aeb150762d9b24661d7f5845d02488a52bea334bae16d62ef712b7"
+    },
+    {
+      "slug": "victorops",
+      "name": "Splunk On-Call",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "2d556f780f979888c47c0717018b23ce0e6a340762f5bc63c527f953f006673a"
+    },
+    {
+      "slug": "greenhouse",
+      "name": "Greenhouse ATS",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "d7eb79cf5a8c932b912f84430519bdd2e2bc43911babaf90ce74d6de1da18ed3"
+    },
+    {
+      "slug": "lever",
+      "name": "Lever ATS",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "3334625a4ca69a4bc1aabc33d0bf5260e0f875ac7b62a22144d759f79e4eb2eb"
+    },
+    {
+      "slug": "ashby",
+      "name": "Ashby",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "8fbdbbbb375f780dcdbf0dcb7143d584f6543ce1a194173d30af9c9e16ad0d29"
+    },
+    {
+      "slug": "rippling",
+      "name": "Rippling",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "7db7a8137c8d1a1d799f6448fadba6532083ed2ee30a43c26afdf3d063cb5cab"
+    },
+    {
+      "slug": "gusto",
+      "name": "Gusto",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "d6da9bb0643169c2512693d3b1e1ab1bca555399dc7da9e6df9f0fda787e16a2"
+    },
+    {
+      "slug": "deel",
+      "name": "Deel",
+      "category": "Finance & Billing",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "b9bf3259a2a4f106d9204b29770f6b46587a8b2557072398b5c4eb03956c4bd1"
+    },
+    {
+      "slug": "workday",
+      "name": "Workday",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "99c5e1917a0ba4c282bf5c6791e8a430215cba055f8dfe2c253f400df1673941"
+    },
+    {
+      "slug": "bamboohr",
+      "name": "BambooHR",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "870222cd7cd5938f44bd7592658ddd7ec935109803747a69cd5fdfd177f2f4a8"
+    },
+    {
+      "slug": "miro",
+      "name": "Miro",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "cbd82c6bb587c3c99bd5faf632542702bbabd3f6e4a6e1787eb8366163b06d0b"
+    },
+    {
+      "slug": "figjam",
+      "name": "FigJam",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "7dba3ab1a63a6fde3f1f1690feabec7275640eab7f8881d8c45262783a863436"
+    },
+    {
+      "slug": "excalidraw",
+      "name": "Excalidraw",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "089bfa54c44163b81957bef6d63c303c8b83c03b898881ff8606011f281f55a0"
+    },
+    {
+      "slug": "sketch",
+      "name": "Sketch",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "a6cc65b0ea0ff370c81b5fdb657ecf3aa1730cc2f24adeffea5bfaf010c77368"
+    },
+    {
+      "slug": "adobe-cc",
+      "name": "Adobe Creative Cloud",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "4601bf3ea4ce1208f5a090687aff341a9411d29d4bc76f43085dc57b198e54f3"
+    },
+    {
+      "slug": "cloudinary",
+      "name": "Cloudinary",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "4e37531ab820a0fbe576652bf495653859e5a92c55c3c3f8d433f442f441979e"
+    },
+    {
+      "slug": "mux",
+      "name": "Mux Video",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "43b7143b9e3fcf2a42ceccb379a892c9ae3ee157786240a26006ac5c6ada5f4c"
+    },
+    {
+      "slug": "vimeo",
+      "name": "Vimeo",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "5cc90cc27641272ba411510431c7d85aaa67011fe39e481bd304f5e0f656cfe3"
+    },
+    {
+      "slug": "youtube",
+      "name": "YouTube Studio",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "d509a766d03d76c7e303e79b20f8405a996d6c4666c8167db4edb183d7c5af5d"
+    },
+    {
+      "slug": "twitch",
+      "name": "Twitch",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "c9fb123448981876a95505e81d5da65a98c60efc835f2d8e8126e34ba2004a9d"
+    },
+    {
+      "slug": "spotify",
+      "name": "Spotify",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "b4a20a560c5bf5bb3840cddf1c1824d63c31987b8b77c76de0f2aa60cdff0caf"
+    },
+    {
+      "slug": "soundcloud",
+      "name": "SoundCloud",
+      "category": "Design & Media",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "3b0f41f6eba5519adf285f8e36b632c77c3332fa335e21c3f3a29c5df193c458"
+    },
+    {
+      "slug": "elevenlabs",
+      "name": "ElevenLabs",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "518c2fc443d8c7c7c548761a1ecceb44338d82241e61c12fb29ab61a45c3443a"
+    },
+    {
+      "slug": "deepgram",
+      "name": "Deepgram",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "b982a5795e71963005692506d8fbc5940809386c0e8271aeab6638381a965d2c"
+    },
+    {
+      "slug": "assemblyai",
+      "name": "AssemblyAI",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "e2b901ad879be6f6bcce604ac4139932341289850b61591a4f946d37994e8d49"
+    },
+    {
+      "slug": "whisper-local",
+      "name": "Whisper Local",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "fc5ba2a609b0370278c342e108c301ec2940198bd00c3105e55c6253227332a2"
+    },
+    {
+      "slug": "puppeteer",
+      "name": "Puppeteer",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "0dd86e41dbc8c1e07deac9511cdbda0a544d927dc1974e3ea1ab5ff69f9c8423"
+    },
+    {
+      "slug": "selenium",
+      "name": "Selenium Grid",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "fee1559992530199e20b2613706762381c6ed93f556ebe824ac65636d5a227b0"
+    },
+    {
+      "slug": "cypress",
+      "name": "Cypress",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "935ae9fc869c549a7a4db80a733cd1d5c4ed59b97612733d8b84908f00f76e37"
+    },
+    {
+      "slug": "vitest",
+      "name": "Vitest Runner",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "6ec59fd2fbdf74bac81afcd9f90ced46889ee1116a0898753278e56faec0aa65"
+    },
+    {
+      "slug": "jest",
+      "name": "Jest Runner",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "79beb55cf19b632094fef1f7ca07b72669c79f4b85efe493054d7060f610c84e"
+    },
+    {
+      "slug": "biome",
+      "name": "Biome Linter",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "d4b6a798b728dee34d43ac6cfdc7c65c8d7a0814f887af25424147714db9e95f"
+    },
+    {
+      "slug": "eslint",
+      "name": "ESLint",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "152add91f8d25d1035646552f4008bfd3a7509c00ad4edd06f4636e9314cc378"
+    },
+    {
+      "slug": "prettier",
+      "name": "Prettier",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "3fadd9e554f7ba84dee865cbcec7a74a15cbb956d3aa9b4791833eadb2c81cc9"
+    },
+    {
+      "slug": "tsc",
+      "name": "TypeScript Compiler",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "7a5b0e64554a6b35017a790f9d42680279c3a24fefdbbc7f58d710c5ffdbe558"
+    },
+    {
+      "slug": "cargo",
+      "name": "Rust Cargo",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "40b62d7e035106e19470205e8343481ccc895401e3e7a2b89787d764607cc37f"
+    },
+    {
+      "slug": "uv",
+      "name": "Python uv",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "a8d74af8d96da7df59d26869bb8ac65f10b8243ab5797ca85f019d92f7a78a4c"
+    },
+    {
+      "slug": "pip",
+      "name": "Python pip",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "561eec4eb87ad45d7b2037b1eb47b9533cc7010e76c36702cff2738f8a65e9a9"
+    },
+    {
+      "slug": "npm",
+      "name": "npm Registry",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "e19d39f62b7758677b828a8fe8dbc01f8f2ba939623b9b5f42e75424921617e1"
+    },
+    {
+      "slug": "yarn",
+      "name": "Yarn",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "1cec5555f29df2890e86c71ca612b03712920e41d3c0defea2fe6ba701b9cc0c"
+    },
+    {
+      "slug": "pnpm",
+      "name": "pnpm",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "dbc239af4e53325268a4e4a23085f6f8427dba292a1573a5421100275b7c4ff8"
+    },
+    {
+      "slug": "maven",
+      "name": "Apache Maven",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "0478d229bf2b54aff271009e7f41bc4af40d37ee40c525b2ee4c192abd0f3b63"
+    },
+    {
+      "slug": "gradle",
+      "name": "Gradle",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "b025b7f08ee75b3dea6d6e90431a30519cefe5c032822bec041ed647bdf3cfda"
+    },
+    {
+      "slug": "bazel",
+      "name": "Bazel",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "956dbfe9ab0b214eae72ac44eb160a70a14fbf1220ab578b7e6e6579053e33ee"
+    },
+    {
+      "slug": "philips-hue",
+      "name": "Philips Hue",
+      "category": "Smart Home & IoT",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "5e4613f927a567441c6bdec087537c325ccf15ea4f9126a741990c9129abcdba"
+    },
+    {
+      "slug": "nest",
+      "name": "Google Nest",
+      "category": "Smart Home & IoT",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "9074b7e6318ef2cdf3098d4f29bfcbb3f3e12b29c9d5227ff2084ccf52237eb9"
+    },
+    {
+      "slug": "ecobee",
+      "name": "ecobee",
+      "category": "Smart Home & IoT",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "be688d2239255cda53d19f1be0251b2823c92b9ea7fdd6c3ffb60e1c5e235e43"
+    },
+    {
+      "slug": "ring",
+      "name": "Ring Security",
+      "category": "Smart Home & IoT",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "c38d6ba891736f6659b65bc756946619f7de15751eb47c99872a4dc04d7989b9"
+    },
+    {
+      "slug": "sonos",
+      "name": "Sonos",
+      "category": "Smart Home & IoT",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "e2cecd47373a3bbefe7f073a171de4536f72b50076d951c793e210a0e870399b"
+    },
+    {
+      "slug": "mqtt",
+      "name": "MQTT Broker",
+      "category": "Smart Home & IoT",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "13263bddafd90d74d9e5aa37ce5a7a30e72de8a82069c5b09af63310416dbebb"
+    },
+    {
+      "slug": "zigbee2mqtt",
+      "name": "Zigbee2MQTT",
+      "category": "Smart Home & IoT",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "a329e5b01ac942740a2c54acdfbeef304502a6c51dce6230adf2225ea3b93e1f"
+    },
+    {
+      "slug": "esphome",
+      "name": "ESPHome",
+      "category": "Smart Home & IoT",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "316545ff13d8ca19fc04ff180ce5ad65c9f9f8e59e8e12db2e029266e70e6163"
+    },
+    {
+      "slug": "matter",
+      "name": "Matter Bridge",
+      "category": "Smart Home & IoT",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "http",
+      "detailSha256": "d44759415b58560398b35e0c13b9571f84c22fa003ffcfbd4a9dc402a83674b7"
+    },
+    {
+      "slug": "mcp-filesystem",
+      "name": "MCP Filesystem",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "52e1772b13379580b6eb70350f2b2c631d7eba71be2f5e8f3f7a2264331af56e"
+    },
+    {
+      "slug": "mcp-git",
+      "name": "MCP Git",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "383e94265db15f902f5ba607373f4760dfbd58e9f8ecf2d3e1084c1bf8af606c"
+    },
+    {
+      "slug": "mcp-fetch",
+      "name": "MCP Web Fetch",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "69b572184519e5c9ce54b88faaa1d5dc696ad324d37df3ddec4ce6c2683077fc"
+    },
+    {
+      "slug": "mcp-sqlite",
+      "name": "MCP SQLite",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "c298f9c5bc16f07acffa92b7d62563ac2a8190fbca47f564f8d93f9f5cc84cff"
+    },
+    {
+      "slug": "mcp-postgres",
+      "name": "MCP Postgres",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "56b1f99b453fed4e0e715f7984f8645bcf2a3a6a34f1eba819b76ab3f8d8441e"
+    },
+    {
+      "slug": "mcp-puppeteer",
+      "name": "MCP Puppeteer",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "073f7fea93da19e406cc6f4a511d2f04bdece41283ec7cfc8d8a52c1673c1185"
+    },
+    {
+      "slug": "mcp-brave-search",
+      "name": "MCP Brave Search",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "0af11207088374f6693b023e7a6942034bf5a84bfcedbf743d354517190afe39"
+    },
+    {
+      "slug": "mcp-exa",
+      "name": "MCP Exa Search",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "147fdc71bb4532838e6f1f6700163d572d0661775ff88aa682ca37714e28a5ad"
+    },
+    {
+      "slug": "mcp-tavily",
+      "name": "MCP Tavily",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "0277839392da40ac0c078679b513e26cd2122d92db38ea759b78733755832fe9"
+    },
+    {
+      "slug": "mcp-firecrawl",
+      "name": "MCP Firecrawl",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "546ab742bee6d6a5425ffbc866fa12b8c210cf812d64e10256b867375609c92c"
+    },
+    {
+      "slug": "mcp-browserbase",
+      "name": "MCP Browserbase",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "e016237e95884453ec9819d612a815de9f9f3e8892042d114dc3bbf7298e2c06"
+    },
+    {
+      "slug": "mcp-e2b",
+      "name": "MCP E2B Sandbox",
+      "category": "AI & Agents",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "58b7e7ffdcbe2ea7f585b3f58576731104f3abaccb63726bdbb09950e8c207b0"
+    },
+    {
+      "slug": "mcp-daytona",
+      "name": "MCP Daytona",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "05ce43e8fca0af19bf0d8b2b7e14082b25ba5be8a08f50224b33594302d2baed"
+    },
+    {
+      "slug": "mcp-modal",
+      "name": "MCP Modal",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "887f6a8ff040e8568f49446e67821d47f7fa2ba8e7880b5eda52225162f86897"
+    },
+    {
+      "slug": "mcp-neon",
+      "name": "MCP Neon Postgres",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "37ac127c46054227ca104ca40b424d51ebff255c60398d6e5be928b67405fcf3"
+    },
+    {
+      "slug": "mcp-turso",
+      "name": "MCP Turso libSQL",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "e6c16daa7654d629aa83e5d0db406f58759fb7dd17baceb5feef98b727cb6e77"
+    },
+    {
+      "slug": "mcp-upstash",
+      "name": "MCP Upstash Redis",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "07c4d25126c3d7389ff083b8e082010743b9cb54de2f7b09eba5803d689728cb"
+    },
+    {
+      "slug": "mcp-axiom",
+      "name": "MCP Axiom Logs",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "00753ffa9fca9c9335ca4a48235e5eb48cc14d8263ef44e8134655bba3fd3859"
+    },
+    {
+      "slug": "mcp-honeycomb",
+      "name": "MCP Honeycomb",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "06b8aa7404dd6ed7a7cedeb505697b9b6b70e0cf975e98010dafa358a6482e37"
+    },
+    {
+      "slug": "mcp-newrelic",
+      "name": "MCP New Relic",
+      "category": "Cloud & Infra",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "2ffa4b6d24c1905b6eeb5df7634d7fdff64c5b00633814f70639a72a0c7abd39"
+    },
+    {
+      "slug": "mcp-launchdarkly",
+      "name": "MCP LaunchDarkly",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "95819c6eb9d33f8e592f1cdf8fa0682eec7ef544af25c06c40491735c1db516b"
+    },
+    {
+      "slug": "mcp-statsig",
+      "name": "MCP Statsig",
+      "category": "Data & Analytics",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "fef84bce3c3407cb0b157ead9ae702712ef227ab9fd565a02954dc544e01396a"
+    },
+    {
+      "slug": "mcp-checkly",
+      "name": "MCP Checkly",
+      "category": "Support & Ops",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "26f63fae192e509b6e9fec26f30305dd24591880046ddc392ee544f53964682a"
+    },
+    {
+      "slug": "mcp-browserstack",
+      "name": "MCP BrowserStack",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "6242c2b781d49e7a8c8aafbf2f550ee3f46f8fd80ab5ca1a0f4acb12ae16fe6f"
+    },
+    {
+      "slug": "mcp-sauce",
+      "name": "MCP Sauce Labs",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "5389e752eca98aa107589260c59c88a5a7e430156f89638f9da19f5ee31f3660"
+    },
+    {
+      "slug": "mcp-k6",
+      "name": "MCP Grafana k6",
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "ee55dc572e02b7dfe112dac4b92d8d80eea951a269a6608b8cc749e102a5f783"
+    },
+    {
+      "slug": "mcp-zapier",
+      "name": "MCP Zapier",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "979d6de17e9b80013d4422ae0854cdb280c0bdb53c72bb5e4e266b69cb1f14f9"
+    },
+    {
+      "slug": "mcp-make",
+      "name": "MCP Make.com",
+      "category": "Productivity",
+      "version": "1.0.0",
+      "featured": false,
+      "transport": "stdio",
+      "detailSha256": "900162202e4aa3a0969b03bca7205254d099dd5336f44840c433b9ba62c99856"
+    }
+  ]
+}

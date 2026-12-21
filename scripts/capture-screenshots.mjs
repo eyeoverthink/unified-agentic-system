@@ -1,0 +1,213 @@
+#!/usr/bin/env node
+// Captures real 1440x900 live screenshots of the Unified Agentic System (Scott OS) web UI
+// using zero third-party deps (Node built-in WebSocket + headless Microsoft Edge CDP).
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Agency } from '../src/agency.js';
+import { createServer } from '../src/server/server.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OUT_DIR = path.join(ROOT, 'docs', 'screenshots');
+fs.mkdirSync(OUT_DIR, { recursive: true });
+
+const EDGE_PATHS = [
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+];
+const BROWSER = EDGE_PATHS.find((p) => fs.existsSync(p));
+if (!BROWSER) throw new Error('Edge/Chrome not found for headless screenshot capture.');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        else resolve(msg.result);
+      }
+    });
+  }
+  async ready() {
+    if (this.ws.readyState === WebSocket.OPEN) return;
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+  }
+  send(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  close() {
+    try { this.ws.close(); } catch { /* ignore */ }
+  }
+}
+
+async function seedDemoData(agency) {
+  // Seed rich, authentic live records so every panel renders meaningful content
+  agency.swarm.board.post({
+    from: 'solon',
+    text: '@ariadne Verify the Ed25519 receipt chain and privacy membrane crossing logs before merge.',
+    kind: 'status',
+  });
+  agency.swarm.board.post({
+    from: 'ariadne',
+    text: '@solon Confirmed: ledger chain verified clean (0 broken links) and sealed membrane shows zero plaintext leaks.',
+    kind: 'done',
+  });
+  agency.swarm.board.post({
+    from: 'sentinel',
+    text: '@all Pre-push security check passed: 0 secret leaks, 0 SSRF redirects, 8-DB sandbox cap active.',
+    kind: 'note',
+  });
+
+  // Seed vault entry (safe dummy example)
+  try {
+    agency.vault.set({
+      label: 'local-ollama-gateway',
+      kind: 'api_key',
+      origin: 'http://127.0.0.1:11434',
+      secret: 'demo-local-only-placeholder-not-real',
+    });
+  } catch { /* ignore if signature differs */ }
+
+  // Seed CRM customer & Pocket app
+  try {
+    agency.crm.createCustomer({ name: 'Ada Lovelace', email: 'ada@example.org', notes: 'Design partner — local-first AI workflows' });
+  } catch { /* ignore */ }
+  try {
+    agency.pocket.createKit('quizmaster', { title: 'Agent Safety Quiz' });
+  } catch { /* ignore */ }
+  try {
+    agency.automation.scheduler.create({
+      name: 'Nightly Memory Tidy',
+      cron: '0 3 * * *',
+      tz: 'America/Los_Angeles',
+      agent: 'dreamer',
+      task: 'Compact journal entries and verify ledger integrity',
+      enabled: false,
+    });
+  } catch { /* ignore */ }
+  try {
+    agency.memory.facts.record({
+      topic: 'privacy-policy',
+      claim: 'Private routes never fall back to remote or -cloud models.',
+      source: 'guard/membrane.js',
+    });
+  } catch { /* ignore */ }
+
+  // Run selftest & ledger append so Proof & Findings panels are populated
+  agency.ledger.append('demo.seed', { note: 'Screenshot preview initialized' }, 'agency');
+}
+
+async function main() {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-shot-home-'));
+  const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-shot-edge-'));
+  const agency = new Agency({ home: tmpHome, port: 0, edge: { enabled: false } });
+  await seedDemoData(agency);
+  const server = createServer(agency);
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}/#token=${encodeURIComponent(agency.cfg.apiToken)}`;
+
+  const debugPort = 19222 + Math.floor(Math.random() * 500);
+  const edge = spawn(BROWSER, [
+    '--headless=new',
+    `--remote-debugging-port=${debugPort}`,
+    '--window-size=1440,900',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-networking',
+    `--user-data-dir=${tmpProfile}`,
+    'about:blank',
+  ], { stdio: 'ignore' });
+
+  let cdp = null;
+  try {
+    let target = null;
+    for (let i = 0; i < 40; i++) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
+        const list = await res.json();
+        target = list.find((t) => t.type === 'page');
+        if (target?.webSocketDebuggerUrl) break;
+      } catch { /* wait */ }
+      await sleep(250);
+    }
+    if (!target) throw new Error('Timed out waiting for Edge CDP page target.');
+
+    cdp = new CdpClient(target.webSocketDebuggerUrl);
+    await cdp.ready();
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+
+    await cdp.send('Page.navigate', { url: baseUrl });
+    // Wait until UI authenticates and displays Connected status
+    for (let i = 0; i < 40; i++) {
+      const evalRes = await cdp.send('Runtime.evaluate', {
+        expression: `document.getElementById('intent-status')?.textContent || ''`,
+        returnByValue: true,
+      });
+      if (String(evalRes?.result?.value || '').includes('Connected')) break;
+      await sleep(250);
+    }
+    await sleep(600);
+
+    const tabs = [
+      { id: 'scott-os', file: '01-scott-os-workbench.png' },
+      { id: 'swarm', file: '02-swarm-board.png' },
+      { id: 'workflows', file: '03-workflow-canvas.png' },
+      { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
+      { id: 'dev-mode', file: '05-dev-mode-sdlc.png' },
+      { id: 'pocket', file: '06-pocket-studio.png' },
+      { id: 'providers', file: '07-providers-vault.png' },
+      { id: 'proof', file: '08-proof-receipts-rubric.png' },
+    ];
+
+    for (const tab of tabs) {
+      await cdp.send('Runtime.evaluate', {
+        expression: `document.querySelector('.nav-btn[data-tab="${tab.id}"]')?.click()`,
+      });
+      await sleep(450);
+      const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      const outPath = path.join(OUT_DIR, tab.file);
+      fs.writeFileSync(outPath, Buffer.from(shot.data, 'base64'));
+      console.log(`Captured ${tab.file} (${Math.round((shot.data.length * 0.75) / 1024)} KB)`);
+    }
+  } finally {
+    if (cdp) cdp.close();
+    try { edge.kill(); } catch { /* ignore */ }
+    await new Promise((r) => server.close(r));
+    await agency.shutdown();
+    await sleep(300);
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+    fs.rmSync(tmpProfile, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

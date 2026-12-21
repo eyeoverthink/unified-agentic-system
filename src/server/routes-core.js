@@ -1,0 +1,423 @@
+// Core HTTP Routes: Public, Auth/Connections, Status/Models/Policy, Agents/Evolution/Skills/Foundry,
+// Missions/Verifier/Auditor/FlightSchool/Goals/Scenarios, Swarm/Workflows/Routines, Memory/Facts/Ledger/DNA/Membrane.
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { issueReceipt } from '../core/receipt.js';
+import { verifyReceipt } from '../core/receipt-verify.js';
+import { encodeDna, decodeDna, encodeCodon, decodeCodon, gcContent, dnaHypervector } from '../core/dna.js';
+import { edgeDoctor } from '../llm/edge-doctor.js';
+import { NODE_TYPES } from '../workflows/engine.js';
+import { dispatchDeepLink, parseDeepLink } from './deep-links.js';
+import { newId } from '../core/util.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, hookLimit, meshLimit }) {
+  const a = agency;
+
+  // ---------- Public ----------
+  add('GET', '/health', () => ({ ok: true, name: a.cfg.name, version: '1.0.0' }), { public: true });
+
+  add('GET', '/.well-known/agent.json', () => ({
+    name: a.cfg.name,
+    description: 'Sovereign Unified Agentic System (EyeOverThink Agency + Devin + OpenBot + Kwant).',
+    version: '1.0.0',
+    protocol: 'eyeoverthink-mesh/1',
+    identity: a.mesh.identity(),
+    skills: a.agents.list().map((x) => ({ id: x.id, name: x.name, description: x.description })),
+    endpoints: {
+      mesh: '/mesh/inbox',
+      identity: '/mesh/identity',
+      hooks: '/hooks/{workflowId}',
+      mcp: '/mcp',
+      acp: '/api/acp',
+      routinesIcs: '/routines/{token}.ics',
+    },
+  }), { public: true });
+
+  add('GET', '/mesh/identity', () => a.mesh.identity(), { public: true });
+  add('POST', '/mesh/inbox', async ({ body }) => a.mesh.receive(body), { public: true, limit: meshLimit });
+
+  add('POST', '/hooks/:id', async ({ params, body, req }) => {
+    if (!a.workflows.checkKey(params.id, req.headers['x-agency-key'])) {
+      throw new HttpError(401, 'invalid workflow key');
+    }
+    return a.workflows.run(params.id, body || {});
+  }, { public: true, limit: hookLimit });
+
+  add('GET', '/routines/:token.ics', ({ params, res }) => {
+    const token = String(params.token || '');
+    const secret = a.store.kvGet('ical:feed_secret') || a.cfg.apiToken;
+    const verified = a.automation.ical.verifyFeedToken(token, secret);
+    if (!verified && token !== 'default') throw new HttpError(401, 'invalid iCal feed token');
+    const routines = a.automation.scheduler.list();
+    const ics = a.automation.ical.generateIcalFeed(routines, { calendarName: `${a.cfg.name} Routines` });
+    res.writeHead(200, { 'content-type': 'text/calendar; charset=utf-8' });
+    res.end(ics);
+  }, { public: true });
+
+  // ---------- Auth & One-Time kl1.* Signin ----------
+  add('GET', '/api/auth/status', ({ req, url }) => auth.authenticateRequest(req, url), { public: true });
+
+  add('POST', '/api/auth/signin', ({ body, res }) => {
+    const token = need(body.token, 'token required');
+    const result = auth.redeemSigninToken(token);
+    if (!result.ok) throw new HttpError(401, result.reason);
+    res.setHeader('set-cookie', result.cookie);
+    return { ok: true, sessionId: result.sessionId, expiresAt: result.expiresAt };
+  }, { public: true });
+
+  add('POST', '/api/auth/device', ({ body }) => auth.createDeviceRequest({ label: body.label || 'browser' }), { public: true });
+
+  add('POST', '/api/auth/signin-link', ({ body, req }) => {
+    const host = req.headers.host || `${a.cfg.host}:${a.cfg.port}`;
+    return auth.createSigninLink({ baseUrl: body.baseUrl || `http://${host}`, ttlMs: body.ttlMs, label: body.label });
+  });
+
+  add('GET', '/api/signin/requests', () => auth.listSigninRequests());
+  add('POST', '/api/signin/requests/:id/approve', ({ params }) => found(auth.decideSigninRequest(params.id, true), 'signin request'));
+  add('POST', '/api/signin/requests/:id/deny', ({ params }) => found(auth.decideSigninRequest(params.id, false), 'signin request'));
+  add('GET', '/api/signin/sessions', () => auth.listSessions());
+  add('DELETE', '/api/signin/sessions/:id', ({ params }) => ({ revoked: auth.revokeSession(params.id) }));
+
+  // External Agent Connections (`agent_connections`)
+  add('GET', '/api/agent-connections', () => auth.listAgentConnections());
+  add('POST', '/api/agent-connections', ({ body }) => auth.createAgentConnection({
+    name: need(body.name, 'name required'),
+    spaces: body.spaces || ['default'],
+    bots: body.bots || ['*'],
+  }));
+  add('DELETE', '/api/agent-connections/:id', ({ params }) => ({ deleted: auth.deleteAgentConnection(params.id) }));
+  add('GET', '/api/agent-connections/calls', ({ url }) => auth.listAgentConnectionCalls(url.searchParams.get('connectionId'), +url.searchParams.get('limit') || 100));
+  add('POST', '/api/v1/connect', ({ body, req }) => {
+    const hdr = req.headers.authorization || '';
+    const tok = hdr.startsWith('Bearer ') ? hdr.slice(7).trim() : body.token;
+    const chk = auth.authenticateAgentConnection(tok, {
+      spaceId: body.spaceId || 'default',
+      botId: body.botId || null,
+      method: body.method || 'connect',
+    });
+    if (!chk.ok) throw new HttpError(403, chk.reason);
+    return chk;
+  }, { public: true });
+
+  // Deep Links
+  add('POST', '/api/deep-link/parse', ({ body }) => parseDeepLink(need(body.uri, 'uri required')));
+  add('POST', '/api/deep-link/dispatch', async ({ body }) => dispatchDeepLink(a, need(body.uri, 'uri required')));
+
+  // ---------- Core Status, Models, Laya, Policy, Updater ----------
+  add('GET', '/api/status', () => a.status());
+  add('GET', '/api/models', () => a.router.status());
+  add('POST', '/api/models/refresh', async () => { await a.router.refresh(); return a.router.status(); });
+  add('GET', '/api/models/drivers', () => a.router.driverSpecs());
+  add('GET', '/api/models/profiles', ({ url }) => a.router.listProfiles({ enabledOnly: url.searchParams.get('enabled') === '1' }));
+  add('POST', '/api/models/profiles', ({ body }) => a.router.registerDriver(need(body.driver, 'driver required'), body));
+  add('GET', '/api/models/profiles/:id/usage', ({ params }) => found(a.router.getProfile(params.id), 'profile'));
+  add('POST', '/api/models/profiles/:id/limit', ({ params, body }) => {
+    a.router.setProfileLimitedUntil(params.id, Date.now() + (Number(body.ms) || 60000));
+    return a.router.getProfile(params.id);
+  });
+  add('POST', '/api/laya/route', ({ body }) => a.laya.route(need(body.message, 'message required'), { threadId: body.threadId || null }));
+  add('POST', '/api/laya/correct', ({ body }) => a.laya.addRouteExample({
+    text: need(body.text, 'text required'),
+    agentId: need(body.agentId, 'agentId required'),
+    threadId: body.threadId || null,
+  }));
+
+  add('GET', '/api/tools', () => a.tools.catalog());
+  add('POST', '/api/tools/:name/call', async ({ params, body }) => a.tools.call(params.name, body.args || {}, { agentId: body.agentId || 'operator', privacy: body.privacy || 'normal', writ: body.writ || null }));
+  add('GET', '/api/config', () => ({
+    name: a.cfg.name,
+    host: a.cfg.host,
+    port: a.cfg.port,
+    models: a.cfg.models,
+    limits: a.cfg.limits,
+    security: a.cfg.security,
+    dream: a.cfg.dream,
+    edge: a.cfg.edge,
+    home: a.cfg.home,
+    workspace: a.cfg.workspaceDir,
+  }));
+
+  add('GET', '/api/policy', () => a.policy.getPolicy());
+  add('POST', '/api/policy', ({ body }) => a.policy.updatePolicy(body, { persist: Boolean(body.persist) }));
+  add('POST', '/api/policy/mode', ({ body }) => ({ permissionMode: a.policy.setPermissionMode(need(body.mode, 'mode required')) }));
+  add('GET', '/api/policy/audit', ({ url }) => a.policy.auditLog(+url.searchParams.get('limit') || 100));
+
+  add('GET', '/api/updater/status', () => a.updater.status());
+  add('POST', '/api/updater/check', async ({ body }) => a.updater.checkForUpdates(body || {}));
+
+  // ---------- Agents, Presets, Team Packs, Profiles, Importers, Evolution, Exams, Forge ----------
+  add('GET', '/api/agents', ({ url }) => a.agents.list({ includeDisabled: url.searchParams.get('all') === '1' }));
+  add('GET', '/api/agents/presets', () => a.agents.listPresets());
+  add('GET', '/api/agents/team-packs', () => a.agents.listTeamPacks());
+  add('POST', '/api/agents/team-packs/:id/apply', ({ params }) => a.agents.applyTeamPack(params.id, new Set(a.tools.names())));
+  add('GET', '/api/agents/profiles', () => a.profiles.listProfiles());
+  add('POST', '/api/agents/profiles', ({ body }) => a.profiles.writeProfile(need(body.name, 'name required'), body));
+  add('POST', '/api/agents/import-workspace', ({ body }) => a.importers.importWorkspace(body.workspaceDir || a.cfg.workspaceDir, body));
+  add('POST', '/api/spaces/export-move', ({ body }) => a.importers.exportSpaceMove(body || {}));
+  add('POST', '/api/spaces/import-move', ({ body }) => a.importers.importSpaceMove(need(body.bundle, 'bundle required'), body));
+  add('POST', '/api/cloud-setup/blueprint', ({ body }) => a.importers.buildCloudSetupBlueprint(body.workspaceDir || a.cfg.workspaceDir, body));
+
+  add('GET', '/api/agents/pick', ({ url }) => a.pickAnswerer(need(url.searchParams.get('task'), 'task required')));
+  add('GET', '/api/agents/:id', ({ params }) => found(a.agents.get(params.id), 'agent'));
+  add('POST', '/api/agents', ({ body }) => a.agents.upsert({ ...body, source: 'custom' }));
+  add('POST', '/api/agents/:id/enabled', ({ params, body }) => a.agents.setEnabled(params.id, Boolean(body.enabled)));
+  add('DELETE', '/api/agents/:id', ({ params }) => ({ removed: a.agents.remove(params.id) }));
+  add('POST', '/api/agents/:id/ask', async ({ params, body }) => a.ask(params.id, need(body.task, 'task required'), { privacy: body.privacy, sessionId: body.sessionId }));
+  add('POST', '/api/agents/:id/btw', async ({ params, body }) => a.runtime.btw(body.sessionId || body.context || '', need(body.question, 'question required'), { agentId: params.id, privacy: body.privacy || 'normal' }));
+
+  const evoOpts = (body) => ({
+    population: body.population || 4,
+    repeats: body.repeats || 2,
+    generations: body.generations || 1,
+    confirm: body.confirm !== false,
+    patience: body.patience ?? 2,
+    adaptive: body.adaptive !== false,
+    holdout: body.holdout !== false,
+    holdoutRepeats: body.holdoutRepeats || 3,
+    alpha: body.alpha ?? 0.1,
+    maxConfirmRounds: body.maxConfirmRounds || 3,
+  });
+  add('POST', '/api/agents/:id/evolve', ({ params, body }) => a.evolution.start(params.id, evoOpts(body)));
+  add('POST', '/api/evolution/fleet', ({ body }) => a.evolution.start(need(Array.isArray(body.agents) && body.agents.length ? body.agents : null, 'agents[] required'), evoOpts(body)));
+  add('POST', '/api/evolution/calibrate', ({ body }) => a.evolution.start(need(Array.isArray(body.agents) && body.agents.length ? body.agents : null, 'agents[] required'), { kind: 'calibrate', repeats: body.repeats || 3 }));
+  add('POST', '/api/exams', ({ body }) => a.evolution.start(need(Array.isArray(body.agents) && body.agents.length ? body.agents : null, 'agents[] required'), { kind: 'exam', count: body.count || 6, repeats: body.repeats || 3 }));
+  add('GET', '/api/agents/:id/exams', ({ params }) => a.examiner.list(params.id).map(({ program, ...r }) => ({ ...r, hasProgram: Boolean(program) })));
+  add('GET', '/api/agents/:id/calibration', ({ params }) => a.evolution.calibration(params.id));
+  add('GET', '/api/evolution/jobs', () => a.evolution.listJobs());
+  add('GET', '/api/evolution/active', () => (a.evolution.active ? a.evolution.job(a.evolution.active) : null));
+  add('GET', '/api/agents/:id/lineage', ({ params }) => a.evolution.lineage(params.id));
+  add('GET', '/api/evolution/jobs/:id', ({ params }) => found(a.evolution.job(params.id), 'evolution job'));
+  add('POST', '/api/evolution/jobs/:id/cancel', ({ params }) => ({ cancelled: a.evolution.cancel(params.id) }));
+  add('GET', '/api/agents/:id/evolution', ({ params }) => a.evolution.history(params.id));
+  add('GET', '/api/agents/:id/organism', ({ params }) => a.agents.exportOrganism(params.id, a.memory.playbook(params.id, 10).map((p) => p.content)));
+  add('POST', '/api/organisms/import', ({ body }) => a.agents.importOrganism(need(body.plasmid, 'plasmid required')));
+  add('POST', '/api/agents/import-manifests', ({ body }) => a.agents.importManifests(need(body.dirs, 'dirs required'), new Set(a.tools.names())));
+  add('POST', '/api/forge', async ({ body }) => a.forge.create(need(body.description, 'description required')));
+  add('POST', '/api/forge/roster', async ({ body }) => a.forge.roster({ business: need(body.business, 'business required'), model: body.model, goal: need(body.goal, 'goal required'), count: body.count, commit: Boolean(body.commit) }));
+
+  // ---------- Crystallized Skills & Show-Once Foundry ----------
+  add('GET', '/api/skills', () => ({
+    stats: a.crystallizer.stats(),
+    skills: a.crystallizer.list().map((s) => ({ ...s, code: undefined, codeLines: s.code.split('\n').length })),
+    localSkills: a.crystallizer.listLocalSkills(),
+    binders: a.crystallizer.binders().map((b) => ({ ...b, verification: { ...b.verification, rows: undefined } })),
+    gaps: a.crystallizer.gaps(),
+    chains: a.crystallizer.chains().slice(-30),
+    recordings: a.skillFoundry.listRecordings(),
+  }));
+  add('GET', '/api/skills/lineage', () => a.crystallizer.lineage());
+  add('GET', '/api/skills/:name/plasmid', ({ params }) => a.crystallizer.exportSkill(params.name, a.keyring.get('agency')));
+  add('POST', '/api/skills/import', async ({ body }) => a.crystallizer.importSkill(need(body.plasmid, 'plasmid required'), { trustSigner: body.trustSigner || null }));
+  add('POST', '/api/skills/compose', async ({ body }) => a.crystallizer.composeChain(need(body.signature, 'signature required')));
+  add('POST', '/api/skills/:name/learn-gap', async ({ params }) => a.crystallizer.learnGap(params.name));
+  add('POST', '/api/skills/:name/learn-binder', async ({ params }) => a.crystallizer.learnBinder(params.name));
+  add('POST', '/api/skills/:name/audit-wording', async ({ params }) => ({ rows: await a.crystallizer.auditWording(params.name, (t, id) => a.crystallizer.agentAnswer(t, id)) }));
+  add('POST', '/api/skills/:name/retire-binder', ({ params }) => ({ retired: a.crystallizer.retireBinder(params.name) }));
+  add('GET', '/api/skills/:name', ({ params }) => found(a.crystallizer.list().find((s) => s.name === params.name) || a.crystallizer.readLocalSkill(params.name), 'skill'));
+  add('POST', '/api/skills/crystallize', async ({ body }) => a.crystallizer.crystallize(body.missionId ? a.crystallizer.missionSource(body.missionId) : { kind: 'text', ref: 'operator', text: need(body.text, 'missionId or text required') }));
+  add('POST', '/api/skills/:name/invoke', async ({ params, body }) => ({ result: await a.crystallizer.invoke(params.name, body.input ?? {}) }));
+  add('POST', '/api/skills/:name/retire', ({ params }) => ({ retired: a.crystallizer.retire(params.name) }));
+
+  add('GET', '/api/foundry/recordings', () => a.skillFoundry.listRecordings());
+  add('POST', '/api/foundry/recordings', ({ body }) => a.skillFoundry.startRecording({ name: need(body.name, 'name required'), description: body.description, agentId: body.agentId }));
+  add('POST', '/api/foundry/recordings/:id/step', ({ params, body }) => a.skillFoundry.recordStep(params.id, body));
+  add('POST', '/api/foundry/recordings/:id/compile', async ({ params, body }) => a.skillFoundry.compileRecording(params.id, body || {}));
+
+  // ---------- Missions, Verifier, Auditor, AutoFix, Flight School, Goals, Parallel Scenarios ----------
+  add('GET', '/api/missions', ({ url }) => a.missions.list({ limit: +url.searchParams.get('limit') || 50, status: url.searchParams.get('status') }));
+  add('POST', '/api/missions', ({ body }) => a.missions.create(need(body.goal, 'goal required'), body));
+  add('GET', '/api/missions/:id/receipt', ({ params, url }) => issueReceipt(a, params.id, { includeGoal: url.searchParams.get('goal') === '1' }));
+  add('POST', '/api/receipts/verify', async ({ body }) => verifyReceipt(need(body.receipt, 'receipt required'), { deliverable: body.deliverable ?? null }));
+  add('GET', '/api/missions/:id', ({ params }) => found(a.missions.get(params.id), 'mission'));
+  add('POST', '/api/missions/:id/cancel', ({ params }) => a.missions.cancel(params.id));
+  add('GET', '/api/missions/:id/trace', ({ params }) => a.tracer.trace(params.id));
+  add('GET', '/api/traces/:id', ({ params }) => a.tracer.trace(params.id));
+
+  add('GET', '/api/tasks/:id/contract', ({ params }) => a.verifier.getContract(params.id));
+  add('POST', '/api/tasks/:id/contract', ({ params, body }) => a.verifier.setContract(params.id, body || {}));
+  add('POST', '/api/tasks/:id/verify', async ({ params, body }) => a.verifier.verifyTask(params.id, body || {}));
+  add('GET', '/api/tasks/:id/verdicts', ({ params }) => a.verifier.listVerdicts(params.id));
+  add('GET', '/api/tasks/:id/checks', ({ params }) => a.verifier.listChecks(params.id));
+  add('GET', '/api/tasks/:id/checkpoints', ({ params }) => a.missions.getTaskCheckpoints(params.id));
+  add('POST', '/api/tasks/:id/checkpoints', ({ params, body }) => a.missions.saveTaskCheckpoint(params.id, body.label || 'checkpoint', body.snapshot || {}, body.gitRef || null));
+  add('GET', '/api/tasks/:id/autofix', ({ params }) => a.autofix.attempts(params.id));
+
+  add('GET', '/api/audits', ({ url }) => a.auditor.list({ taskId: url.searchParams.get('taskId'), missionId: url.searchParams.get('missionId'), status: url.searchParams.get('status') }));
+  add('POST', '/api/audits/:id/rebuttal', ({ params, body }) => a.auditor.submitRebuttal(params.id, need(body.rebuttal, 'rebuttal required'), body));
+  add('POST', '/api/audits/:id/resolve', ({ params, body }) => a.auditor.resolve(params.id, body || {}));
+
+  add('GET', '/api/flight-school/policies', ({ url }) => a.flightSchool.listPolicies(url.searchParams.get('agentId')));
+  add('POST', '/api/flight-school/tier', ({ body }) => a.flightSchool.setTier(need(body.agentId, 'agentId required'), body.taskClass || 'general', need(body.tier, 'tier required'), body.reason || 'api'));
+  add('GET', '/api/flight-school/proposals', ({ url }) => a.flightSchool.listProposals(url.searchParams.get('status')));
+  add('POST', '/api/flight-school/proposals/:id', ({ params, body }) => a.flightSchool.decideProposal(params.id, Boolean(body.approve), body.by || 'operator'));
+  add('GET', '/api/flight-school/events', ({ url }) => a.flightSchool.listEvents(url.searchParams.get('agentId')));
+
+  add('GET', '/api/goals', () => a.goals.list());
+  add('POST', '/api/goals', ({ body }) => a.goals.create(body));
+  add('POST', '/api/goals/:id/evaluate', async ({ params, body }) => a.goals.evaluate(params.id, body || {}));
+  add('DELETE', '/api/goals/:id', ({ params }) => ({ deleted: a.goals.delete(params.id) }));
+
+  add('GET', '/api/parallel-scenarios', () => a.parallelScenarios.listScenarios());
+  add('POST', '/api/parallel-scenarios', ({ body }) => a.parallelScenarios.createScenario(body));
+  add('POST', '/api/parallel-scenarios/:id/run', async ({ params, body }) => a.parallelScenarios.runScenario(params.id, body || {}));
+  add('GET', '/api/parallel-scenarios/:id/runs', ({ params }) => a.parallelScenarios.listRuns(params.id));
+
+  // ---------- Swarm Board, Narrator, Worktrees ----------
+  add('GET', '/api/swarm/board', ({ url }) => a.swarm.board.readMessages({ channel: url.searchParams.get('channel'), sinceSeq: +url.searchParams.get('sinceSeq') || 0, limit: +url.searchParams.get('limit') || 200 }));
+  add('POST', '/api/swarm/board', ({ body }) => a.swarm.board.post(body));
+  add('GET', '/api/swarm/members', () => a.swarm.board.listMembers());
+  add('POST', '/api/swarm/members', ({ body }) => a.swarm.board.registerMember(need(body.name, 'name required'), body));
+  add('GET', '/api/swarm/channels', () => a.swarm.board.channels());
+  add('POST', '/api/swarm/channels', ({ body }) => a.swarm.board.createChannel(need(body.name, 'name required'), body));
+  add('GET', '/api/swarm/hires', () => a.swarm.board.listHireProposals());
+  add('POST', '/api/swarm/hires', ({ body }) => a.swarm.board.proposeHire(body));
+  add('POST', '/api/swarm/hires/:id', ({ params, body }) => a.swarm.board.decideHire(params.id, Boolean(body.approve), body));
+  add('POST', '/api/swarm/narrator/view', ({ body }) => a.swarm.narrator.writeView(body));
+  add('GET', '/api/swarm/worktrees', async () => a.swarm.worktrees.list());
+  add('POST', '/api/swarm/worktrees', async ({ body }) => a.swarm.worktrees.create(body.name || '', body));
+  add('DELETE', '/api/swarm/worktrees/:id', async ({ params }) => a.swarm.worktrees.remove(params.id));
+
+  // ---------- Workflows, Routines, Discovery ----------
+  add('GET', '/api/workflow-node-types', () => NODE_TYPES);
+  add('GET', '/api/workflows', () => a.workflows.list());
+  add('POST', '/api/workflows', ({ body }) => a.workflows.save({ id: body.id, name: need(body.name, 'name required'), description: body.description, def: need(body.def, 'def required') }));
+  add('GET', '/api/workflows/:id', ({ params }) => found(a.workflows.get(params.id), 'workflow'));
+  add('DELETE', '/api/workflows/:id', ({ params }) => { a.workflows.remove(params.id); return { removed: params.id }; });
+  add('POST', '/api/workflows/:id/run', async ({ params, body }) => a.workflows.run(params.id, body.input || {}));
+  add('POST', '/api/workflows/:id/deploy', ({ params }) => a.workflows.deploy(params.id));
+  add('POST', '/api/workflows/:id/undeploy', ({ params }) => { a.workflows.undeploy(params.id); return { undeployed: params.id }; });
+  add('GET', '/api/workflows/:id/runs', ({ params }) => a.workflows.runs(params.id));
+  add('GET', '/api/workflow-runs/:id', ({ params }) => found(a.workflows.getRun(params.id), 'run'));
+  add('POST', '/api/workflow-runs/:id/answer', ({ params, body }) => a.workflows.answerRun(params.id, body.answer, { approved: body.approved !== false, by: body.by || 'operator' }));
+
+  add('GET', '/api/routines', () => a.automation.scheduler.list());
+  add('POST', '/api/routines', ({ body }) => a.automation.scheduler.create(body));
+  add('GET', '/api/routines/feed-url', () => {
+    const secret = a.store.kvGet('ical:feed_secret') || a.cfg.apiToken;
+    const token = a.automation.ical.createFeedToken(secret);
+    return { token, path: `/routines/${token}.ics` };
+  });
+  add('POST', '/api/routines/import-sidecar', ({ body }) => a.automation.sidecar.importSidecar(
+    need(body.sidecar, 'sidecar required'),
+    { scheduler: a.automation.scheduler, sidecarId: body.sidecarId || null, agentId: body.agentId || 'lumen' },
+  ));
+  add('GET', '/api/routines/:id', ({ params }) => found(a.automation.scheduler.get(params.id), 'routine'));
+  add('PATCH', '/api/routines/:id', ({ params, body }) => a.automation.scheduler.update(params.id, body));
+  add('DELETE', '/api/routines/:id', ({ params }) => { a.automation.scheduler.delete(params.id); return { deleted: true }; });
+  add('POST', '/api/routines/:id/run', async ({ params, body }) => a.automation.scheduler.runRoutine(params.id, body || {}));
+  add('GET', '/api/routines/:id/runs', ({ params }) => a.automation.scheduler.runs(params.id));
+  add('GET', '/api/automation/suggestions', () => a.automation.discovery.listSuggestions());
+  add('POST', '/api/automation/discover', () => a.automation.discovery.discover());
+
+  // ---------- Approvals, Memory, Facts, Watchdog, Ledger, Intelligence, Membrane, DNA ----------
+  add('GET', '/api/approvals', ({ url }) => a.approvals.list(url.searchParams.get('status') || 'pending'));
+  add('POST', '/api/approvals/:id', ({ params, body }) => a.approvals.decide(params.id, Boolean(body.approve), 'dashboard'));
+
+  add('GET', '/api/memory', ({ url }) => a.memory.list({ kind: url.searchParams.get('kind'), q: url.searchParams.get('q'), limit: +url.searchParams.get('limit') || 50, offset: +url.searchParams.get('offset') || 0 }));
+  add('POST', '/api/memory', async ({ body }) => a.memory.write({ content: need(body.content, 'content required'), kind: body.kind || 'fact', tags: body.tags, importance: body.importance, source: 'dashboard' }));
+  add('GET', '/api/memory/search', async ({ url }) => a.memory.recall(need(url.searchParams.get('q'), 'q required'), { k: +url.searchParams.get('k') || 8 }));
+  add('GET', '/api/memory/graph', ({ url }) => a.memory.graph(+url.searchParams.get('limit') || 300));
+  add('GET', '/api/memory/stats', () => a.memory.stats());
+  add('GET', '/api/memory/:id/verify', ({ params }) => a.memory.verify(params.id));
+  add('POST', '/api/memory/:id/archive', ({ params }) => { a.memory.archive(params.id); return { archived: params.id }; });
+
+  add('GET', '/api/facts', ({ url }) => a.knowledgeFacts.query({ scope: url.searchParams.get('scope'), subject: url.searchParams.get('subject'), status: url.searchParams.get('status') }));
+  add('POST', '/api/facts', ({ body }) => a.knowledgeFacts.propose(body));
+  add('POST', '/api/facts/:id/confirm', ({ params }) => a.knowledgeFacts.confirm(params.id));
+  add('POST', '/api/facts/:id/reject', ({ params }) => a.knowledgeFacts.reject(params.id));
+  add('GET', '/api/facts/disputes', ({ url }) => a.knowledgeFacts.listDisputes(url.searchParams.get('status') || 'open'));
+  add('POST', '/api/facts/disputes/:id/resolve', ({ params, body }) => a.knowledgeFacts.resolveDispute(params.id, body));
+
+  add('GET', '/api/watchdog/findings', ({ url }) => a.sentinel.list({ acknowledged: url.searchParams.has('ack') ? url.searchParams.get('ack') === '1' : null }));
+  add('POST', '/api/watchdog/evaluate', ({ body }) => a.sentinel.evaluate(body));
+  add('POST', '/api/watchdog/findings/:id/ack', ({ params }) => ({ ok: a.sentinel.acknowledge(params.id) }));
+
+  add('GET', '/api/ledger', ({ url }) => a.ledger.list({ limit: +url.searchParams.get('limit') || 100, before: url.searchParams.get('before') ? +url.searchParams.get('before') : null, kind: url.searchParams.get('kind') }));
+  add('GET', '/api/ledger/verify', () => a.ledger.verify());
+  add('GET', '/api/ledger/proof/:seq', ({ params }) => a.ledger.proof(+params.seq));
+
+  add('GET', '/api/dreams', () => a.dreamer.list());
+  add('POST', '/api/dreams/run', async ({ body }) => a.dreamer.cycle({ force: body.force !== false }));
+  add('GET', '/api/bench', () => a.bench.history());
+  add('POST', '/api/bench', async ({ body }) => a.bench.run(body.suite || 'core', { only: body.only }));
+  add('GET', '/api/telemetry/stats', () => a.tracer.stats());
+  add('GET', '/api/attribution/summary', ({ url }) => a.attribution.summary({ commitSha: url.searchParams.get('commitSha') }));
+  add('POST', '/api/selftest', async () => a.continuity.selftest());
+  add('POST', '/api/continuity/export', () => a.continuity.brainDump());
+  add('POST', '/api/continuity/snapshot', () => a.continuity.snapshot());
+
+  add('GET', '/api/autonomy', () => ({ enabled: a.store.kvGet('autonomy:enabled', a.cfg.autonomy.enabled), goals: a.goalsLegacy() }));
+  add('POST', '/api/autonomy', ({ body }) => { a.store.kvSet('autonomy:enabled', Boolean(body.enabled)); a.ledger.append('autonomy.toggle', { enabled: Boolean(body.enabled) }, 'operator'); return { enabled: Boolean(body.enabled) }; });
+  add('POST', '/api/autonomy/goals', ({ body }) => a.addGoal(need(body.goal, 'goal required'), body.everyHours));
+  add('DELETE', '/api/autonomy/goals/:id', ({ params }) => { a.removeGoal(params.id); return { removed: params.id }; });
+  add('POST', '/api/autonomy/tick', async () => ({ mission: await a.autonomyTick() }));
+
+  add('GET', '/api/mesh/peers', () => a.mesh.peers());
+  add('POST', '/api/mesh/peers', async ({ body }) => a.mesh.addPeer(need(body.url, 'url required'), body.name));
+  add('GET', '/api/mesh/peers/:id/skills', async ({ params }) => ({ skills: await a.mesh.catalog(params.id, { fresh: true }) }));
+  add('POST', '/api/mesh/peers/:id/skills/request', async ({ params, body }) => a.mesh.requestSkill(params.id, need(body.name, 'name required')));
+  add('POST', '/api/mesh/peers/:id/skills/offer', async ({ params, body }) => a.mesh.offerSkill(params.id, need(body.name, 'name required')));
+  add('POST', '/api/mesh/peers/:id/trust', ({ params, body }) => { a.mesh.setTrust(params.id, body.trust); return { ok: true }; });
+  add('GET', '/api/mesh/inbox', () => a.mesh.inbox());
+
+  add('POST', '/api/dna/encode', ({ body }) => {
+    const text = String(need(body.text, 'text required'));
+    const strand = body.format === 'codon' ? encodeCodon(text) : encodeDna(text);
+    return { format: body.format || 'dna', strand, length: strand.length, gc: gcContent(strand), hypervector: dnaHypervector(strand).slice(0, 64) };
+  });
+  add('POST', '/api/dna/decode', ({ body }) => ({ text: (body.format === 'codon' ? decodeCodon(body.strand) : decodeDna(body.strand)).toString('utf8') }));
+
+  add('GET', '/api/edge', () => a.edge.snapshot());
+  add('POST', '/api/edge/register', ({ body }) => a.edge.register(body));
+  add('POST', '/api/edge/heartbeat', ({ body }) => ({ ok: a.edge.heartbeat(body.id, body) }));
+  add('GET', '/api/edge/claim', async ({ url }) => a.edge.claim(url.searchParams.get('worker'), 25000));
+  add('POST', '/api/edge/result', ({ body }) => ({ ok: a.edge.complete(body.worker, body.job, body) }));
+  add('POST', '/api/edge/attest', ({ body }) => ({ entry: a.edge.attest({ ...body, origin: 'playground', job: null, missionId: null, worker: null }) }));
+  add('GET', '/api/edge/doctor', () => edgeDoctor({ root: ROOT }));
+
+  const sealSessions = new Map();
+  const sweep = () => { const cut = Date.now() - 15 * 60 * 1000; for (const [k, v] of sealSessions) if (v.at < cut) sealSessions.delete(k); };
+  const mask = (v) => (v.length <= 4 ? '•'.repeat(v.length) : `${v.slice(0, 2)}${'•'.repeat(Math.min(8, v.length - 4))}${v.slice(-2)}`);
+  const sealView = (s) => ({ ner: s.ner, withheld: { ...s.session.counts }, total: s.session.size, items: s.session.values().map((v) => ({ type: v.type, placeholder: s.session.placeholder(v.type, v.value), preview: mask(v.value), tag: a.membrane.tag(v.value) })) });
+  add('POST', '/api/membrane/preview', async ({ body }) => {
+    const r = await a.membrane.sealMessages([{ role: 'user', content: need(body.text, 'text required') }], { useNer: body.ner !== false, strict: false });
+    return { sealed: r.messages.at(-1).content, ...sealView(r) };
+  });
+  add('POST', '/api/membrane/seal', async ({ body }) => {
+    sweep();
+    const r = await a.membrane.sealMessages(Array.isArray(body.messages) ? body.messages : [{ role: 'user', content: need(body.text, 'text or messages required') }], { useNer: body.ner !== false });
+    const id = newId('seal');
+    sealSessions.set(id, { ...r, at: Date.now() });
+    return { sessionId: id, messages: r.messages, ...sealView(r) };
+  });
+  add('POST', '/api/membrane/unseal', ({ body }) => {
+    const s = found(sealSessions.get(body.sessionId), 'seal session');
+    sealSessions.delete(body.sessionId);
+    a.membrane.record({ session: s.session, payload: s.payload, provider: String(body.provider || 'firebase-ai-logic').slice(0, 40), model: String(body.model || '').slice(0, 60), origin: 'playground' });
+    return { text: s.session.unseal(String(body.text ?? '')) };
+  });
+  add('GET', '/api/membrane/terms', () => a.membrane.terms());
+  add('POST', '/api/membrane/terms', ({ body }) => a.membrane.setTerms(Array.isArray(body.terms) ? body.terms : []));
+  add('GET', '/api/membrane/crossings', ({ url }) => a.ledger.list({ limit: Math.min(100, +url.searchParams.get('limit') || 30), kind: 'membrane.crossing' }));
+  add('GET', '/api/sovereignty', () => {
+    const count = (kind) => a.store.get('SELECT COUNT(*) AS n FROM ledger WHERE kind = ?', kind).n;
+    const fire = a.store.all("SELECT data FROM ledger WHERE kind = 'edge.inference'").map((r) => JSON.parse(r.data));
+    const cross = a.store.all("SELECT data FROM ledger WHERE kind = 'membrane.crossing'").map((r) => JSON.parse(r.data));
+    const withheld = {};
+    for (const c of cross) for (const [k, v] of Object.entries(c.withheld || {})) withheld[k] = (withheld[k] || 0) + v;
+    const byModel = a.router.usage.byModel;
+    const local = Object.entries(byModel).filter(([k]) => k.startsWith('ollama:') && !k.endsWith('-cloud')).reduce((s, [, v]) => s + v.calls, 0);
+    return {
+      ledger: a.store.get('SELECT COUNT(*) AS n FROM ledger').n,
+      agents: a.agents.list().map((x) => ({ id: x.id, name: x.name, genome: x.genome, modelRole: x.modelRole })),
+      firebase: { total: fire.length, inCloud: fire.filter((f) => f.inferenceSource === 'IN_CLOUD').length, onDevice: fire.filter((f) => f.inferenceSource === 'ON_DEVICE').length, overflow: fire.filter((f) => f.origin === 'agency-job').length },
+      membrane: { crossings: cross.length, withheld, valuesWithheld: cross.reduce((s, c) => s + (c.total || 0), 0), egressBlocked: count('membrane.egress_blocked') },
+      session: { localCalls: local, overflow: a.router.usage.edgeOverflow || 0, calls: a.router.usage.calls },
+      gpu: { active: a.router.gpu.active, queued: a.router.gpu.queue.length },
+      edgeWorkers: a.edge.liveWorkers().length,
+      receipts: count('receipt.issue'),
+    };
+  });
+}

@@ -1,0 +1,426 @@
+// Scott OS Unified Web Workbench (`app.js`)
+import { renderScottOs } from './components/scott-os.js';
+import { renderMcpAppHost } from './components/mcp-app-host.js';
+import { renderSwarmBoard } from './components/swarm-board.js';
+import { renderWorkflowCanvas } from './components/workflow-canvas.js';
+import { renderDevMode } from './components/dev-mode.js';
+import { renderPocketStudio } from './components/pocket-studio.js';
+import { renderCrmMail } from './components/crm-mail.js';
+import { renderVoiceDock } from './components/voice-dock.js';
+import { renderHud } from './components/hud.js';
+import { mountDevinSessionPane } from './components/session-pane.js';
+import { mountPlanView } from './components/plan-view.js';
+import { mountQuickInputPalette, COMMANDS } from './components/command-palette.js';
+import { renderReplayPlayer } from './components/replay-player.js';
+import { renderFindingsPanel } from './components/findings-panel.js';
+
+const state = {
+  token: localStorage.getItem('uas_api_token') || '',
+  activeTab: 'scott-os',
+  status: null,
+  agents: [],
+  missions: [],
+  models: null,
+  drivers: [],
+  skills: null,
+  ledger: null,
+  sovereignty: null,
+  mcpApps: null,
+  swarmBoard: [],
+  swarmMembers: [],
+  swarmWorktrees: [],
+  workflows: [],
+  routines: [],
+  devWorktrees: [],
+  devTickets: [],
+  devFrameworks: [],
+  pocketApps: [],
+  madeKits: [],
+  crmCustomers: [],
+  crmProposals: [],
+  channels: [],
+  emails: [],
+  approvals: [],
+  watchdogFindings: [],
+  factDisputes: [],
+  vault: [],
+  policy: null,
+  events: [],
+  acpSessions: [],
+  acpSteps: [],
+  lastReceipt: null,
+  lastSelftest: null,
+};
+
+async function api(url, opts = {}) {
+  const headers = { 'content-type': 'application/json', ...(opts.headers || {}) };
+  if (state.token) headers.authorization = `Bearer ${state.token}`;
+  const res = await fetch(url, { ...opts, headers, credentials: 'same-origin' });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function setStatus(msg) {
+  const el = document.getElementById('intent-status');
+  if (el) el.textContent = msg;
+}
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
+  renderActiveTab();
+}
+
+function renderProvidersView(container) {
+  const models = state.models || {};
+  const drivers = state.drivers || [];
+  const vault = state.vault || [];
+  const policy = state.policy || {};
+
+  container.innerHTML = `
+    <div class="grid-2">
+      <div class="card">
+        <h3>Local &amp; Cloud Provider Configuration</h3>
+        <div style="font-size:12px;color:var(--color-muted);margin-bottom:8px">
+          18 OpenBot Drivers + Local Ollama / LM Studio / vLLM / llama.cpp / ACP / Edge
+        </div>
+        <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+          <select id="prov-driver">
+            ${drivers.map((d) => `<option value="${d.id}">${d.id} (${d.protocol})</option>`).join('')}
+          </select>
+          <input id="prov-endpoint" placeholder="Endpoint URL (e.g. http://127.0.0.1:1234/v1)" style="flex:1">
+          <button id="prov-add-btn" class="btn-primary">Register Driver</button>
+          <button id="prov-refresh-btn" class="btn-secondary">Refresh</button>
+        </div>
+        <pre>${JSON.stringify(models.roles || {}, null, 2)}</pre>
+      </div>
+
+      <div class="card">
+        <h3>Sealed Credential Vault &amp; Enterprise Policy</h3>
+        <div style="display:flex;gap:6px;margin-bottom:8px">
+          <input id="vlt-label" placeholder="Label" style="width:110px">
+          <input id="vlt-origin" placeholder="Origin URL" style="flex:1">
+          <input id="vlt-secret" type="password" placeholder="Secret" style="width:110px">
+          <button id="vlt-save-btn" class="btn-primary">Seal</button>
+        </div>
+        <div style="margin-bottom:8px">
+          ${vault.map((v) => `<div class="event-item">${v.label} · ${v.kind} · ${v.origin || '-'} (${v.kdf_algo})</div>`).join('') || '<div class="event-item">Vault empty.</div>'}
+        </div>
+        <pre>${JSON.stringify(policy, null, 2)}</pre>
+      </div>
+    </div>
+  `;
+
+  container.querySelector('#prov-refresh-btn')?.addEventListener('click', async () => {
+    state.models = await api('/api/models/refresh', { method: 'POST', body: '{}' });
+    renderProvidersView(container);
+  });
+  container.querySelector('#prov-add-btn')?.addEventListener('click', async () => {
+    const driver = container.querySelector('#prov-driver').value;
+    const endpoint = container.querySelector('#prov-endpoint').value.trim();
+    await api('/api/models/profiles', { method: 'POST', body: JSON.stringify({ driver, endpoint }) });
+    state.models = await api('/api/models');
+    renderProvidersView(container);
+  });
+  container.querySelector('#vlt-save-btn')?.addEventListener('click', async () => {
+    const label = container.querySelector('#vlt-label').value.trim() || 'secret';
+    const origin = container.querySelector('#vlt-origin').value.trim() || null;
+    const secret = container.querySelector('#vlt-secret').value;
+    if (!secret) return;
+    await api('/api/vault', { method: 'POST', body: JSON.stringify({ label, origin, secret }) });
+    state.vault = await api('/api/vault');
+    renderProvidersView(container);
+  });
+}
+
+function renderProofView(container) {
+  container.innerHTML = `
+    <div class="grid-2">
+      <div class="card">
+        <h3>Cryptographic Ledger &amp; Selftest</h3>
+        <div style="display:flex;gap:8px;margin-bottom:8px">
+          <button id="proof-verify-ledger" class="btn-primary">Verify Ledger</button>
+          <button id="proof-run-selftest" class="btn-secondary">Run Selftest</button>
+          <button id="proof-export-dump" class="btn-secondary">Brain Dump</button>
+        </div>
+        <pre>${JSON.stringify(state.lastSelftest || state.ledger || {}, null, 2)}</pre>
+      </div>
+
+      <div class="card">
+        <h3>Mission Receipt Inspector</h3>
+        <div style="display:flex;gap:6px;margin-bottom:8px">
+          <input id="receipt-mission-id" placeholder="Mission ID (ms_...)" style="flex:1">
+          <button id="receipt-issue-btn" class="btn-primary">Issue &amp; Verify</button>
+        </div>
+        <pre>${JSON.stringify(state.lastReceipt || { note: 'Select a completed mission or enter mission ID.' }, null, 2)}</pre>
+      </div>
+    </div>
+  `;
+
+  container.querySelector('#proof-verify-ledger')?.addEventListener('click', async () => {
+    state.ledger = await api('/api/ledger/verify');
+    renderProofView(container);
+  });
+  container.querySelector('#proof-run-selftest')?.addEventListener('click', async () => {
+    state.lastSelftest = await api('/api/selftest', { method: 'POST', body: '{}' });
+    renderProofView(container);
+  });
+  container.querySelector('#proof-export-dump')?.addEventListener('click', async () => {
+    state.lastSelftest = await api('/api/continuity/export', { method: 'POST', body: '{}' });
+    renderProofView(container);
+  });
+  container.querySelector('#receipt-issue-btn')?.addEventListener('click', async () => {
+    const id = container.querySelector('#receipt-mission-id').value.trim();
+    if (!id) return;
+    const receipt = await api(`/api/missions/${encodeURIComponent(id)}/receipt`);
+    const verified = await api('/api/receipts/verify', { method: 'POST', body: JSON.stringify({ receipt }) });
+    state.lastReceipt = { verified, statement: receipt.statement };
+    renderProofView(container);
+  });
+}
+
+function renderActiveTab() {
+  const map = {
+    'scott-os': () => renderScottOs(document.getElementById('view-scott-os'), {
+      state,
+      api,
+      onVerifyReceipt: async (id) => {
+        const receipt = await api(`/api/missions/${encodeURIComponent(id)}/receipt`);
+        const verified = await api('/api/receipts/verify', { method: 'POST', body: JSON.stringify({ receipt }) });
+        state.lastReceipt = { verified, statement: receipt.statement };
+        switchTab('proof');
+      },
+    }),
+    sessions: () => {
+      const pane = document.getElementById('view-sessions');
+      mountDevinSessionPane(pane, { state, api });
+      const planMount = pane.querySelector('#plan-view-mount');
+      if (planMount) mountPlanView(planMount, { plan: state.activePlan });
+    },
+    swarm: () => renderSwarmBoard(document.getElementById('view-swarm'), { state, api, onRefresh: refreshAll }),
+    workflows: () => renderWorkflowCanvas(document.getElementById('view-workflows'), { state, api, onRefresh: refreshAll }),
+    'mcp-apps': () => renderMcpAppHost(document.getElementById('view-mcp-apps'), {
+      state,
+      api,
+      onUiMessage: (p) => setStatus(`MCP App message: ${JSON.stringify(p)}`),
+    }),
+    'dev-mode': () => renderDevMode(document.getElementById('view-dev-mode'), { state, api, onRefresh: refreshAll }),
+    pocket: () => renderPocketStudio(document.getElementById('view-pocket'), { state, api, onRefresh: refreshAll }),
+    'crm-mail': () => renderCrmMail(document.getElementById('view-crm-mail'), { state, api, onRefresh: refreshAll }),
+    providers: () => renderProvidersView(document.getElementById('view-providers')),
+    proof: () => renderProofView(document.getElementById('view-proof')),
+  };
+  map[state.activeTab]?.();
+}
+
+function renderChrome() {
+  renderHud(document.getElementById('perch-hud'), {
+    state,
+    onToggleTheme: () => {
+      document.body.dataset.theme = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
+    },
+    onScreenAsk: () => {
+      const input = document.getElementById('intent-input');
+      input?.focus();
+      setStatus('Screen Ask ready — describe what you see or capture via CUA');
+    },
+  });
+  renderFindingsPanel(document.getElementById('findings-root'), { state, api, onRefresh: refreshAll });
+  renderReplayPlayer(document.getElementById('replay-root'), { events: state.events });
+}
+
+async function refreshAll() {
+  try {
+    const authStatus = await api('/api/auth/status');
+    if (!authStatus?.ok && !state.token) {
+      setStatus('Enter API Bearer token or open a kl1.* signin link to authenticate.');
+      renderChrome();
+      renderActiveTab();
+      return;
+    }
+    const safe = (p, fb) => p.catch(() => fb);
+    const [
+      status, agents, missions, models, drivers, skills, ledger, sov, mcpApps,
+      board, members, wt, workflows, routines, devWt, devTickets, devFw,
+      pocketApps, madeKits, crmCust, crmProps, channels, emails, approvals,
+      wd, disputes, vault, policy,
+    ] = await Promise.all([
+      safe(api('/api/status'), null),
+      safe(api('/api/agents'), []),
+      safe(api('/api/missions'), []),
+      safe(api('/api/models'), null),
+      safe(api('/api/models/drivers'), []),
+      safe(api('/api/skills'), null),
+      safe(api('/api/ledger/verify'), null),
+      safe(api('/api/sovereignty'), null),
+      safe(api('/api/mcp/apps'), null),
+      safe(api('/api/swarm/board'), []),
+      safe(api('/api/swarm/members'), []),
+      safe(api('/api/swarm/worktrees'), []),
+      safe(api('/api/workflows'), []),
+      safe(api('/api/routines'), []),
+      safe(api('/api/dev/worktrees'), []),
+      safe(api('/api/dev/tickets'), []),
+      safe(api('/api/dev/stages'), []),
+      safe(api('/api/pocket'), []),
+      safe(api('/api/pocket/made'), []),
+      safe(api('/api/crm/customers'), []),
+      safe(api('/api/crm/proposals'), []),
+      safe(api('/api/channels'), []),
+      safe(api('/api/email/messages'), []),
+      safe(api('/api/approvals'), []),
+      safe(api('/api/watchdog/findings'), []),
+      safe(api('/api/facts/disputes'), []),
+      safe(api('/api/vault'), []),
+      safe(api('/api/policy'), null),
+    ]);
+    const normChannels = Array.isArray(channels) ? channels : (channels?.channels || []);
+    Object.assign(state, {
+      status, agents, missions, models, drivers, skills, ledger, sovereignty: sov, mcpApps,
+      swarmBoard: board, swarmMembers: members, swarmWorktrees: wt, workflows, routines,
+      devWorktrees: devWt, devTickets, devFrameworks: devFw, pocketApps, madeKits,
+      crmCustomers: crmCust, crmProposals: crmProps, channels: normChannels, emails, approvals,
+      watchdogFindings: wd, factDisputes: disputes, vault, policy,
+    });
+
+    const sel = document.getElementById('intent-agent');
+    if (sel && agents.length) {
+      const cur = sel.value;
+      sel.innerHTML = `<option value="auto">auto (measured)</option>` + agents.map((a) => `<option value="${a.id}">${a.name} (${a.id})</option>`).join('');
+      if (cur) sel.value = cur;
+    }
+    setStatus(`Connected · ${agents.length} agents · ${status?.tools ?? 0} tools`);
+    renderChrome();
+    renderActiveTab();
+  } catch (e) {
+    setStatus(`Disconnected: ${e.message}`);
+  }
+}
+
+let eventSource = null;
+function connectSse() {
+  if (eventSource) eventSource.close();
+  const q = state.token ? `?token=${encodeURIComponent(state.token)}` : '';
+  eventSource = new EventSource(`/api/events${q}`);
+  eventSource.onmessage = (msg) => {
+    try {
+      const evt = JSON.parse(msg.data);
+      state.events.push(evt);
+      if (state.events.length > 200) state.events.shift();
+      const log = document.getElementById('event-log');
+      if (log) {
+        const div = document.createElement('div');
+        div.className = 'event-item';
+        div.textContent = `${evt.type || 'event'}: ${JSON.stringify(evt).slice(0, 180)}`;
+        log.prepend(div);
+        while (log.children.length > 50) log.lastChild.remove();
+      }
+    } catch { /* ignore */ }
+  };
+}
+
+async function handleHashAuth() {
+  const hash = globalThis.location?.hash || '';
+  const klMatch = hash.match(/kwnt_token=([^&]+)/);
+  if (klMatch) {
+    const klToken = decodeURIComponent(klMatch[1]);
+    await api('/api/auth/signin', { method: 'POST', body: JSON.stringify({ token: klToken }) }).catch(() => {});
+    history.replaceState(null, '', '/');
+    return;
+  }
+  const tokMatch = hash.match(/token=([^&]+)/);
+  if (tokMatch) {
+    state.token = decodeURIComponent(tokMatch[1]);
+    localStorage.setItem('uas_api_token', state.token);
+    history.replaceState(null, '', '/');
+  }
+}
+
+async function bootUi() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  await handleHashAuth();
+
+  const tokInput = document.getElementById('api-token-input');
+  if (tokInput && state.token) tokInput.value = state.token;
+  document.getElementById('api-token-save')?.addEventListener('click', () => {
+    state.token = tokInput?.value?.trim() || '';
+    localStorage.setItem('uas_api_token', state.token);
+    connectSse();
+    refreshAll();
+  });
+
+  document.querySelectorAll('.nav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+  document.querySelectorAll('.aux-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.aux-tab').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.aux-panel').forEach((p) => p.classList.toggle('active', p.id === `${btn.dataset.aux}-root`));
+    });
+  });
+
+  const palette = mountQuickInputPalette(document.getElementById('command-palette-root'), {
+    commands: COMMANDS,
+    onExecute: (cmd) => {
+      setStatus(`Executed command: ${cmd.id}`);
+      if (cmd.tab) switchTab(cmd.tab);
+      if (cmd.id === 'ThemeToggle') document.body.dataset.theme = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
+      if (cmd.id === 'SelftestRun') api('/api/selftest', { method: 'POST', body: '{}' }).then((r) => { state.lastSelftest = r; switchTab('proof'); });
+    },
+  });
+  document.getElementById('open-palette-btn')?.addEventListener('click', () => palette.open());
+  globalThis.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      palette.toggle();
+    }
+  });
+
+  renderVoiceDock(document.getElementById('voice-dock-root'), {
+    api,
+    onTranscript: (text) => {
+      const inp = document.getElementById('intent-input');
+      if (inp && text) inp.value = text;
+    },
+  });
+
+  document.getElementById('intent-ask-btn')?.addEventListener('click', async () => {
+    const agent = document.getElementById('intent-agent').value || 'auto';
+    const privacy = document.getElementById('intent-privacy').value || 'normal';
+    const task = document.getElementById('intent-input').value.trim();
+    if (!task) return;
+    setStatus(`Asking ${agent}...`);
+    try {
+      const res = await api(`/api/agents/${encodeURIComponent(agent)}/ask`, { method: 'POST', body: JSON.stringify({ task, privacy }) });
+      setStatus(`Answer (${res.model || 'skill'}): ${String(res.final || '').slice(0, 140)}`);
+      await refreshAll();
+    } catch (e) {
+      setStatus(`Error: ${e.message}`);
+    }
+  });
+
+  document.getElementById('intent-mission-btn')?.addEventListener('click', async () => {
+    const goal = document.getElementById('intent-input').value.trim();
+    const privacy = document.getElementById('intent-privacy').value || 'normal';
+    if (!goal) return;
+    setStatus('Launching mission...');
+    try {
+      const m = await api('/api/missions', { method: 'POST', body: JSON.stringify({ goal, privacy }) });
+      setStatus(`Mission ${m.id} started (${m.status})`);
+      await refreshAll();
+    } catch (e) {
+      setStatus(`Error: ${e.message}`);
+    }
+  });
+
+  connectSse();
+  await refreshAll();
+}
+
+bootUi();

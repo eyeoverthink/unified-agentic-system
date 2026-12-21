@@ -1,0 +1,16 @@
+{
+  "name": "Unified Agentic System — Scott OS",
+  "short_name": "UAS Perch",
+  "description": "Sovereign multi-agent workspace with Intent / Canvas / Proof, Swarm Board, Dev Mode, MCP Apps, and Pocket Studio.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0f17",
+  "theme_color": "#38bdf8",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f17'/%3E%3Cpath d='M16 42L32 14l16 28H16z' fill='none' stroke='%2338bdf8' stroke-width='4'/%3E%3Ccircle cx='32' cy='34' r='4' fill='%23a78bfa'/%3E%3C/svg%3E",
+      "sizes": "64x64",
+      "type": "image/svg+xml"
+    }
+  ]
+}

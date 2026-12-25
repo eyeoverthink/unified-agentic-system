@@ -1,0 +1,258 @@
+// Fabrication workbench: parametric part generation, mesh/G-code analysis, and real
+// canvas wireframe preview of actual triangle geometry. Honest boundary visible:
+// not a slicer, not a CAD kernel, not a circuit designer.
+const ui = {
+  caps: null,
+  output: 'Generate a parametric part or analyze an existing mesh/toolpath. The wireframe is drawn from real triangle data — never a stock render.',
+  busy: false,
+};
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function pretty(value) {
+  if (typeof value === 'string') return value;
+  try { return JSON.stringify(value, null, 2); } catch { return String(value); }
+}
+
+/**
+ * Isometric-ish wireframe projection. Real math: rotate around z then tilt around x,
+ * orthographic project, fit to canvas. Every edge of every (possibly downsampled)
+ * triangle is drawn — nothing is smoothed, shaded, or hidden.
+ */
+function drawWireframe(canvas, triangles) {
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  if (!triangles?.length) return 0;
+
+  const az = Math.PI / 4;   // 45° around z
+  const el = Math.atan(1 / Math.SQRT2); // classic isometric tilt ~35.26°
+  const cosA = Math.cos(az), sinA = Math.sin(az);
+  const cosE = Math.cos(el), sinE = Math.sin(el);
+
+  // compute bounds of projected points to fit
+  const project = (x, y, z) => {
+    const rx = x * cosA - y * sinA;
+    const ry = x * sinA + y * cosA;
+    const px = rx;
+    const py = ry * cosE - z * sinE;
+    return [px, py];
+  };
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const pts = triangles.map((t) => {
+    const out = [];
+    for (let i = 0; i < 3; i++) {
+      const p = project(t[i * 3], t[i * 3 + 1], t[i * 3 + 2]);
+      out.push(p);
+      minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+      minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+    }
+    return out;
+  });
+
+  const scale = Math.min((W - 40) / Math.max(maxX - minX, 1e-9), (H - 40) / Math.max(maxY - minY, 1e-9));
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const map = ([px, py]) => [W / 2 + (px - cx) * scale, H / 2 - (py - cy) * scale];
+
+  ctx.strokeStyle = '#7cd4fd';
+  ctx.lineWidth = 0.7;
+  let edges = 0;
+  ctx.beginPath();
+  for (const triPts of pts) {
+    const a = map(triPts[0]);
+    const b = map(triPts[1]);
+    const c = map(triPts[2]);
+    ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+    ctx.moveTo(b[0], b[1]); ctx.lineTo(c[0], c[1]);
+    ctx.moveTo(c[0], c[1]); ctx.lineTo(a[0], a[1]);
+    edges += 3;
+  }
+  ctx.stroke();
+  return edges;
+}
+
+export function renderFabricationHub(container, { state, api, onRefresh }) {
+  if (!container) return;
+
+  function setOutput(value) {
+    ui.output = typeof value === 'string' ? value : pretty(value);
+    const el = container.querySelector('#fab-output');
+    if (el) el.textContent = ui.output;
+  }
+
+  function setBusy(busy) {
+    ui.busy = busy;
+    container.querySelectorAll('[data-fab-busy]').forEach((el) => { el.disabled = busy; });
+  }
+
+  function primitiveFields() {
+    const prim = container.querySelector('#fab-primitive')?.value || 'box';
+    const fields = {
+      box: [['width', 20], ['depth', 10], ['height', 5]],
+      cylinder: [['radius', 5], ['height', 10], ['segments', 32]],
+      cone: [['radius', 5], ['height', 10], ['segments', 32]],
+      sphere: [['radius', 5], ['segments', 24], ['rings', 12]],
+    }[prim] || [];
+    const el = container.querySelector('#fab-params');
+    if (!el) return;
+    el.innerHTML = fields.map(([k, d]) => `
+      <label>${k} <input data-fab-param="${k}" data-fab-busy type="number" step="any" value="${d}"></label>
+    `).join('');
+  }
+
+  function readParams() {
+    const params = {};
+    container.querySelectorAll('[data-fab-param]').forEach((input) => {
+      const v = Number.parseFloat(input.value);
+      if (Number.isFinite(v)) params[input.dataset.fabParam] = v;
+    });
+    return params;
+  }
+
+  async function renderPreview(filePath) {
+    const canvas = container.querySelector('#fab-canvas');
+    if (!canvas) return;
+    try {
+      const res = await api('/api/fabrication/preview', { method: 'POST', body: JSON.stringify({ filePath }) });
+      const edges = drawWireframe(canvas, res.triangles);
+      const note = container.querySelector('#fab-preview-note');
+      if (note) {
+        note.textContent = `${res.previewTriangles}/${res.totalTriangles} triangles · ${edges} real edges drawn${res.downsampled ? ` · downsampled 1:${res.stride} (honest reduction, never smoothed)` : ''}`;
+      }
+    } catch (e) {
+      const note = container.querySelector('#fab-preview-note');
+      if (note) note.textContent = `preview failed: ${e.message}`;
+    }
+  }
+
+  async function generate() {
+    const primitive = container.querySelector('#fab-primitive')?.value;
+    const title = container.querySelector('#fab-title')?.value?.trim() || undefined;
+    const atRaw = container.querySelector('#fab-at')?.value?.trim();
+    const piece = { primitive, params: readParams() };
+    if (atRaw) {
+      const at = atRaw.split(/\s*,\s*/).map(Number);
+      if (at.length === 3 && at.every((v) => Number.isFinite(v))) piece.at = at;
+    }
+    setBusy(true);
+    setOutput('generating — real binary STL is written and analyzed…');
+    try {
+      const res = await api('/api/fabrication/generate', {
+        method: 'POST',
+        body: JSON.stringify({ spec: [piece], title }),
+      });
+      setOutput({
+        generated: res.title, triangles: res.triangles, bytes: res.bytes,
+        volumeMm3: Math.round(res.analysis.volume * 100) / 100,
+        volumeCm3: Math.round(res.analysis.volume / 1000 * 100) / 100,
+        surfaceAreaMm2: Math.round(res.analysis.surfaceArea * 10) / 10,
+        watertight: res.analysis.watertight,
+        file: res.filePath,
+        registeredAsCreation: Boolean(res.creation?.id),
+      });
+      await renderPreview(res.filePath);
+    } catch (e) { setOutput(`generate failed: ${e.message}`); }
+    setBusy(false);
+  }
+
+  async function analyze() {
+    const filePath = container.querySelector('#fab-analyze-path')?.value?.trim();
+    if (!filePath) { setOutput('point the analyzer at an .stl, .obj, or .gcode file path'); return; }
+    setBusy(true);
+    try {
+      const res = await api('/api/fabrication/analyze', { method: 'POST', body: JSON.stringify({ filePath }) });
+      const summary = { file: res.filePath, format: res.format, bytes: res.bytes };
+      if (res.volume !== undefined) {
+        Object.assign(summary, {
+          triangles: res.triangles,
+          volumeMm3: Math.round(res.volume * 100) / 100,
+          surfaceAreaMm2: Math.round(res.surfaceArea * 10) / 10,
+          watertight: res.watertight,
+          boundaryEdges: res.boundaryEdges,
+          nonManifoldEdges: res.nonManifoldEdges,
+          degenerate: res.degenerate,
+          invertedNormals: res.invertedNormals,
+          sizeMm: res.size?.map((v) => Math.round(v * 100) / 100),
+        });
+        await renderPreview(filePath);
+      } else {
+        Object.assign(summary, {
+          moves: res.moves, extrusionMoves: res.extrusionMoves, travelMoves: res.travelMoves,
+          filamentMm: res.filamentMm, estimatedGramsPLA: res.estimatedGramsPLA,
+          layers: res.layers, maxZ: res.maxZ, temperatures: res.temperatures,
+          estimatedTimeSeconds: res.estimatedTimeSeconds, slicerTimeSeconds: res.slicerTimeSeconds,
+          timeMethod: res.timeMethod,
+        });
+      }
+      setOutput(summary);
+    } catch (e) { setOutput(`analyze failed: ${e.message}`); }
+    setBusy(false);
+  }
+
+  function renderShell() {
+    container.innerHTML = `
+      <div class="sky-shell">
+        <section class="sky-panel">
+          <h3>Fabrication Workbench <span class="sky-pill warn">not a slicer · not a CAD kernel · not a circuit designer</span></h3>
+          <div class="sky-caps">
+            <span class="sky-pill ok">exact signed-volume analysis</span>
+            <span class="sky-pill ok">edge-manifold watertightness</span>
+            <span class="sky-pill ok">real parametric STL generation</span>
+            <span class="sky-pill ok">wireframe from real triangles</span>
+            <span class="sky-pill warn">no toolpath generation · no booleans · no kicad editing</span>
+          </div>
+          <p class="at-note">Generate simple parametric parts as real binary STL files (registered as creations), analyze meshes with exact signed-volume math and edge-manifold watertightness validation, and measure G-code toolpaths. Broken meshes are reported, never silently repaired. There is no slicer anywhere in this system — G-code generation does not exist.</p>
+        </section>
+
+        <section class="sky-panel">
+          <h3>Generate a part</h3>
+          <div class="stu-form">
+            <label>Primitive
+              <select id="fab-primitive" data-fab-busy>
+                <option value="box">box</option>
+                <option value="cylinder">cylinder</option>
+                <option value="cone">cone</option>
+                <option value="sphere">sphere</option>
+              </select>
+            </label>
+            <div id="fab-params" class="fab-param-grid"></div>
+            <label>Position offset x,y,z (optional) <input id="fab-at" data-fab-busy data-advice="translation as x,y,z" placeholder="0,0,0"></label>
+            <label>Title <input id="fab-title" data-fab-busy placeholder="my bracket"></label>
+            <button id="fab-generate" data-fab-busy class="at-primary">generate STL</button>
+          </div>
+        </section>
+
+        <section class="sky-panel">
+          <h3>Wireframe preview <span class="sky-pill">real triangle edges, orthographic isometric</span></h3>
+          <canvas id="fab-canvas" width="640" height="380" style="width:100%;max-width:640px;background:#0b1020;border-radius:6px"></canvas>
+          <p class="at-note" id="fab-preview-note">no preview yet — generate or analyze a mesh</p>
+        </section>
+
+        <section class="sky-panel">
+          <h3>Analyze existing file</h3>
+          <div class="stu-form">
+            <label>File path (.stl / .obj / .gcode) <input id="fab-analyze-path" data-fab-busy data-advice="absolute path to mesh or toolpath" placeholder="C:/path/part.stl"></label>
+            <button id="fab-analyze" data-fab-busy>analyze</button>
+          </div>
+        </section>
+
+        <section class="sky-panel">
+          <h3>Output</h3>
+          <pre id="fab-output" class="at-output"></pre>
+        </section>
+      </div>
+    `;
+    container.querySelector('#fab-generate')?.addEventListener('click', generate);
+    container.querySelector('#fab-analyze')?.addEventListener('click', analyze);
+    container.querySelector('#fab-primitive')?.addEventListener('change', primitiveFields);
+    primitiveFields();
+    setOutput(ui.output);
+  }
+
+  renderShell();
+}

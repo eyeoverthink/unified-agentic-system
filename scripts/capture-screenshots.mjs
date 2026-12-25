@@ -58,6 +58,8 @@ class CdpClient {
   }
 }
 
+let fabFile = null;
+
 async function seedDemoData(agency) {
   // Seed rich, authentic live records so every panel renders meaningful content
   try {
@@ -182,6 +184,19 @@ async function seedDemoData(agency) {
     await new Promise((r) => setTimeout(r, 3000));
     await agency.studio.stopRecording({ recordingId: rec.recording.id });
     fixture.close();
+  } catch { /* screenshot seeding is best-effort */ }
+
+  // Seed a genuine generated fabrication part — real STL on disk, registered creation.
+  try {
+    const part = await agency.fabrication.generate({
+      spec: [
+        { primitive: 'box', params: { width: 40, depth: 24, height: 6 } },
+        { primitive: 'cylinder', params: { radius: 4, height: 14, segments: 48 }, at: [12, 6, 4] },
+        { primitive: 'cylinder', params: { radius: 4, height: 14, segments: 48 }, at: [-12, 6, 4] },
+      ],
+      title: 'mounting bracket demo', actor: 'operator',
+    });
+    fabFile = part.filePath;
   } catch { /* screenshot seeding is best-effort */ }
 
   // Seed a genuine hosted service: real node child process serving real bytes, started and
@@ -392,6 +407,7 @@ async function main() {
       { id: 'studio', file: '22-capture-studio.png' },
       { id: 'editing', file: '23-media-editing.png' },
       { id: 'hosting', file: '24-service-hosting.png' },
+      { id: 'fabrication', file: '25-fabrication.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -462,6 +478,33 @@ async function main() {
         await cdp.send('Runtime.evaluate', {
           expression: `document.querySelector('#ide-tabs .ide-tab-open[data-path="personal/vaughn-ide-notes.md"]')?.click()`,
         });
+      }
+      if (tab.id === 'fabrication' && typeof fabFile === 'string' && fabFile) {
+        // genuine fabrication capture: analyze the seeded real part so the wireframe
+        // canvas draws real triangle edges from actual geometry
+        for (let i = 0; i < 25; i++) {
+          const ready = await cdp.send('Runtime.evaluate', {
+            expression: `Boolean(document.getElementById('fab-analyze-path'))`,
+            returnByValue: true,
+          });
+          if (ready?.result?.value) break;
+          await sleep(200);
+        }
+        await cdp.send('Runtime.evaluate', {
+          expression: `(() => {
+            const input = document.getElementById('fab-analyze-path');
+            if (input) { input.value = ${JSON.stringify((fabFile || '').replace(/\\/g, '/'))}; document.getElementById('fab-analyze')?.click(); }
+            return true;
+          })()`,
+        });
+        for (let i = 0; i < 25; i++) {
+          const drawn = await cdp.send('Runtime.evaluate', {
+            expression: `Boolean(document.getElementById('fab-preview-note')?.textContent.includes('edges drawn'))`,
+            returnByValue: true,
+          });
+          if (drawn?.result?.value) break;
+          await sleep(200);
+        }
       }
       if (tab.id === 'media') {
         for (let i = 0; i < 20; i++) {

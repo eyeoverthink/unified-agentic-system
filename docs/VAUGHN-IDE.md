@@ -300,6 +300,7 @@ npm run verify:advisor      # field advisor: recognition, field specificity, hon
 npm run verify:studio       # capture studio: real ffmpeg composite, honest timing, probe-verified mp4
 npm run verify:editing      # media editing: clip operations, duration honesty, provenance assets
 npm run verify:hosting      # service hosting: supervised lifecycle, health probes, real bytes
+npm run verify:fabrication  # fabrication: exact mesh analysis, parametric STL, wireframe bitmap proof
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

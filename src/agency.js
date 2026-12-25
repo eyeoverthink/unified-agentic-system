@@ -102,6 +102,8 @@ import { MediaEditing } from './media/editing.js';
 import { registerEditingTools } from './media/editing-tools.js';
 import { HostEngine } from './hosting/engine.js';
 import { registerHostingTools } from './hosting/tools.js';
+import { FabricationEngine } from './fabrication/engine.js';
+import { registerFabricationTools } from './fabrication/tools.js';
 import { StudioBrowserManager } from './studio/browser.js';
 import { registerStudioTools } from './studio/tools.js';
 import { CompanionServer } from './companion/server.js';
@@ -409,6 +411,7 @@ export class Agency {
       allowLoopback: Boolean(this.cfg.feeds?.allowLoopback),
     });
     this.creations = new CreationRegistry({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
+    this.fabrication = new FabricationEngine({ home: this.cfg.home, store: this.store, creations: this.creations, ledger: this.ledger, bus: this.bus });
     this.companionPairing = new CompanionPairing({ store: this.store, ledger: this.ledger });
     this.ouroboros = new OuroborosLoop({ store: this.store, ledger: this.ledger });
     this.deploy = new DeployEngine({ store: this.store, ledger: this.ledger, home: this.cfg.home });
@@ -542,6 +545,7 @@ export class Agency {
     registerMediaTools(this.tools, { assets: this.mediaAssets, media: this.media, comfyui: this.comfyui });
     registerEditingTools(this.tools, { editing: this.editing });
     registerHostingTools(this.tools, { hosting: this.hosting });
+    registerFabricationTools(this.tools, { fabrication: this.fabrication });
     registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
     registerFeedTools(this.tools, { feeds: this.feeds });
     registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });

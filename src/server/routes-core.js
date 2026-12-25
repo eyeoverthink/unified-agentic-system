@@ -477,6 +477,19 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     return out.job;
   });
 
+  // ---------- Fabrication workbench ----------
+  add('GET', '/api/fabrication', () => ({ capabilities: a.fabrication.capabilities() }));
+  add('POST', '/api/fabrication/generate', async ({ body }) => {
+    const out = await a.fabrication.generate({ spec: body.spec, title: body.title, actor: 'operator' });
+    return out;
+  });
+  add('POST', '/api/fabrication/analyze', async ({ body }) => a.fabrication.analyze({
+    filePath: need(body.filePath, 'filePath required'), actor: 'operator',
+  }));
+  add('POST', '/api/fabrication/preview', async ({ body }) => a.fabrication.preview({
+    filePath: need(body.filePath, 'filePath required'),
+  }));
+
   // ---------- Service hosting ----------
   add('GET', '/api/hosting', () => ({
     services: a.hosting.list(),

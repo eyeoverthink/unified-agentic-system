@@ -23,6 +23,7 @@ const LANES = [
   { id: 'studio', script: 'scripts/verify-studio.mjs', lane: 'Capture studio: real ffmpeg compositing + honest timing' },
   { id: 'editing', script: 'scripts/verify-editing.mjs', lane: 'Media editing: real ffmpeg clip operations + probe honesty' },
   { id: 'hosting', script: 'scripts/verify-hosting.mjs', lane: 'Service hosting: supervised child processes + health probes' },
+  { id: 'fabrication', script: 'scripts/verify-fabrication.mjs', lane: 'Fabrication: parametric STL + exact mesh analysis + wireframe bitmap proof' },
 ];
 
 function run(command, args) {

@@ -1036,6 +1036,39 @@ export const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS deploy_cycles_target ON deploy_cycles(target_id, started);
   `,
+
+  // v23: capture studio scenes + recordings
+  `
+  CREATE TABLE IF NOT EXISTS studio_scenes (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    fps INTEGER NOT NULL,
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    actor TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS studio_recordings (
+    id TEXT PRIMARY KEY,
+    scene_id TEXT NOT NULL,
+    started TEXT NOT NULL,
+    finished TEXT,
+    status TEXT NOT NULL DEFAULT 'recording',
+    output_file TEXT,
+    bytes INTEGER,
+    sha256 TEXT,
+    duration_ms INTEGER,
+    frames_captured INTEGER NOT NULL DEFAULT 0,
+    probe_json TEXT NOT NULL DEFAULT '{}',
+    error TEXT,
+    actor TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS studio_recordings_scene ON studio_recordings(scene_id, started);
+  `,
 ];
 
 export class Store {

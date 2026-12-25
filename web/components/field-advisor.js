@@ -124,6 +124,9 @@ export function mountFieldAdvisor({ api }) {
     if (!isAdvisableField(ev.target)) return;
     if (state.activeField !== ev.target) state.activeField = ev.target;
     clearTimeout(state.debounce);
+    // a cleared field withdraws its advice immediately — waiting for the debounce would
+    // leave stale advice floating over content the user already deleted
+    if (!(ev.target.value ?? '').trim()) { hidePopover(); state.lastKey = ''; return; }
     state.debounce = setTimeout(() => analyze(ev.target, api), 550);
   });
 

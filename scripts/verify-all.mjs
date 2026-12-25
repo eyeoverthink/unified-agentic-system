@@ -20,6 +20,7 @@ const LANES = [
   { id: 'ouroboros', script: 'scripts/verify-ouroboros.mjs', lane: 'Ouroboros measured-change loop' },
   { id: 'deploy', script: 'scripts/verify-deploy.mjs', lane: 'Continuous deployment: measured, rollback-verified' },
   { id: 'advisor', script: 'scripts/verify-advisor.mjs', lane: 'Field advisor: deterministic recognition + field-specific advice' },
+  { id: 'studio', script: 'scripts/verify-studio.mjs', lane: 'Capture studio: real ffmpeg compositing + honest timing' },
 ];
 
 function run(command, args) {

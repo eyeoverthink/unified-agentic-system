@@ -97,6 +97,9 @@ import { registerOuroborosTools } from './ouroboros/tools.js';
 import { DeployEngine } from './deploy/engine.js';
 import { registerDeployTools } from './deploy/tools.js';
 import { registerAdvisorTools } from './advisor/tools.js';
+import { StudioEngine } from './studio/engine.js';
+import { StudioBrowserManager } from './studio/browser.js';
+import { registerStudioTools } from './studio/tools.js';
 import { CompanionServer } from './companion/server.js';
 import { CreationRegistry } from './creations/registry.js';
 import { SnapshotEngine } from './creations/snapshots.js';
@@ -403,6 +406,12 @@ export class Agency {
     this.companionPairing = new CompanionPairing({ store: this.store, ledger: this.ledger });
     this.ouroboros = new OuroborosLoop({ store: this.store, ledger: this.ledger });
     this.deploy = new DeployEngine({ store: this.store, ledger: this.ledger, home: this.cfg.home });
+    this.studioBrowser = new StudioBrowserManager({});
+    this.studio = new StudioEngine({
+      store: this.store, ledger: this.ledger, bus: this.bus, home: this.cfg.home,
+      desktopBridge: this.desktopBridge, browserManager: this.studioBrowser,
+      ffmpegPath: this.cfg.studio?.ffmpeg, ffprobePath: this.cfg.studio?.ffprobe,
+    });
     this.companionServer = new CompanionServer({
       agency: this, pairing: this.companionPairing,
       host: this.cfg.companion?.host || '0.0.0.0',
@@ -531,6 +540,7 @@ export class Agency {
     registerOuroborosTools(this.tools, { ouroboros: this.ouroboros });
     registerDeployTools(this.tools, { deploy: this.deploy });
     registerAdvisorTools(this.tools);
+    registerStudioTools(this.tools, { studio: this.studio });
     registerWorkflowTools(this.tools, { workflows: this.workflows });
     registerSchedulerTools(this.tools, { scheduler: this.automation.scheduler });
     const m5RegistryAdapter = {
@@ -862,6 +872,7 @@ export class Agency {
     try { await this.composio.closeMockServer(); } catch { /* ignore */ }
     try { await this.swarm.worktrees.shutdown(); } catch { /* ignore */ }
     try { this.dev.worktrees.shutdown(); } catch { /* ignore */ }
+    try { await this.studioBrowser.shutdown(); } catch { /* ignore */ }
     try { this.ledger.append('agency.shutdown', { pid: process.pid }, 'agency'); } catch { /* ignore if already closed */ }
     this.store.close();
   }

@@ -161,6 +161,29 @@ async function seedDemoData(agency) {
     await agency.deploy.deploy({ targetId: target.id });
   } catch { /* screenshot seeding is best-effort */ }
 
+  // Seed a genuine Studio artifact: real scene recorded against a loopback animated fixture,
+  // real ffmpeg encode — the screenshot shows a probe-verified finished recording.
+  try {
+    const httpMod = await import('node:http');
+    const fixture = httpMod.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<html><body style="margin:0;background:#123a5e"><div id="box" style="position:absolute;width:90px;height:90px;background:#ff5a8a;top:20px"></div><div id="t" style="color:#fff;font-size:44px;position:absolute;top:220px;left:60px">frame</div><script>let x=0;setInterval(()=>{x=(x+19)%600;document.getElementById("box").style.left=x+"px";document.getElementById("t").textContent="frame "+Date.now()%100000;},70);</script></body></html>');
+    });
+    await new Promise((r) => fixture.listen(0, '127.0.0.1', r));
+    const fp = fixture.address().port;
+    const { scene } = agency.studio.createScene({
+      name: 'vaughn-ide-capture', width: 960, height: 540, fps: 10,
+      sources: [
+        { kind: 'browser', url: `http://127.0.0.1:${fp}/`, x: 0, y: 0, width: 960, height: 540 },
+        { kind: 'text', text: 'Vaughn IDE capture studio', x: 20, y: 490, width: 900, height: 44, fontSize: 30, color: '#ffcc00' },
+      ],
+    });
+    const rec = await agency.studio.startRecording({ sceneId: scene.id });
+    await new Promise((r) => setTimeout(r, 3000));
+    await agency.studio.stopRecording({ recordingId: rec.recording.id });
+    fixture.close();
+  } catch { /* screenshot seeding is best-effort */ }
+
   // Seed a realistic Absorb evidence row for the visual tour. These rows are demo fixtures;
   // the executable verification scripts prove the live capture path separately.
   try {
@@ -331,6 +354,7 @@ async function main() {
       { id: 'ouroboros', file: '19-ouroboros.png' },
       { id: 'deploy', file: '20-deploy.png' },
       { id: null, file: '21-field-advisor.png', advisor: true },
+      { id: 'studio', file: '22-capture-studio.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -343,7 +367,15 @@ async function main() {
     for (const tab of tabs) {
       if (!tab.advisor) {
         await cdp.send('Runtime.evaluate', {
-          expression: `(() => { const el = document.getElementById('intent-input'); if (el && el.value) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); el.blur(); } return true; })()`,
+          expression: `(() => {
+            const el = document.getElementById('intent-input');
+            if (el && el.value) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); el.blur(); }
+            // the advisor is always-on by design; for unrelated tabs its overlay is framing
+            // noise — dismiss it directly so screenshots show the tab, not a stale popover
+            const pop = document.getElementById('field-advisor-popover');
+            if (pop) pop.style.display = 'none';
+            return true;
+          })()`,
         });
       }
       if (tab.id) {

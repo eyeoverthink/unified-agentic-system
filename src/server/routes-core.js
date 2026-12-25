@@ -460,6 +460,36 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     targetId: need(body.targetId, 'targetId required'), actor: 'operator',
   }));
 
+  // ---------- Capture studio ----------
+  add('GET', '/api/studio', async () => ({
+    scenes: a.studio.listScenes(),
+    recordings: a.studio.listRecordings({ limit: 30 }),
+    active: [...a.studio.active.keys()],
+    ffmpeg: await a.studio.ffmpegAvailable(),
+    capabilities: a.studio.capabilities(),
+    boundary: 'encoding is post-capture, not live; no streaming output, no audio; frame timing uses measured per-frame durations; screen sources need a consented desktop-control session',
+  }));
+  add('POST', '/api/studio/scenes', ({ body }) => a.studio.createScene({ ...body, actor: 'operator' }));
+  add('POST', '/api/studio/scenes/:id/delete', ({ params }) => a.studio.deleteScene(params.id, { actor: 'operator' }));
+  add('POST', '/api/studio/record', async ({ body }) => a.studio.startRecording({ sceneId: need(body.sceneId, 'sceneId required'), actor: 'operator' }));
+  add('POST', '/api/studio/stop', async ({ body }) => a.studio.stopRecording({ recordingId: need(body.recordingId, 'recordingId required'), actor: 'operator' }));
+  add('GET', '/api/studio/preview/:id', ({ params }) => ({ sources: a.studio.preview(params.id) }));
+  add('GET', '/api/studio/preview-frame/:id/:index', ({ params, res }) => {
+    const frame = a.studio.previewFrame(params.id, Number.parseInt(params.index, 10));
+    if (!frame) return { missing: true };
+    res.writeHead(200, { 'content-type': frame.mime, 'cache-control': 'no-store' });
+    res.end(frame.buf);
+    return null;
+  });
+  add('GET', '/api/studio/recording-file/:id', ({ params, res }) => {
+    const rec = a.studio.getRecording(params.id);
+    if (!rec || rec.status !== 'done' || !rec.output_file || !fs.existsSync(rec.output_file)) return { missing: true };
+    const buf = fs.readFileSync(rec.output_file);
+    res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': buf.length, 'cache-control': 'no-store' });
+    res.end(buf);
+    return null;
+  });
+
   // ---------- Companion (phone/tablet) management — loopback operator control only ----------
   add('GET', '/api/companion', () => ({
     running: Boolean(a.companionServer.server),

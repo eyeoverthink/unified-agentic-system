@@ -32,8 +32,9 @@ them only when the target's own verification stays green.
 
 ## What it is not (honesty boundary)
 
-- **Not a remote-server deployer** — targets are local directories. Remote deployment would
-  need a transport and a remote verification agent; neither exists yet.
+- **Remote transport exists, honestly scoped** — the mTLS deployment transport (below)
+  delivers byte-verified artifacts to a receiving instance over mutual TLS. It is loopback/LAN
+  only, not internet exposure, and not a process supervisor.
 - **Not a team release pipeline** — no artifact versioning, no environments/promotion, no
   rollback database beyond cycle history.
 - **Not unattended self-modification** — this runtime can be a target like any other project,
@@ -60,3 +61,20 @@ Agent tools (5): `deploy_targets`, `deploy_register`, `deploy_now`, `deploy_cycl
 - `npm run verify:deploy` — real-browser smoke: registration through the UI, green deploy
   through the UI with the feature file actually present, sabotage deploy rolled back to the
   exact ref, history rendering both verdicts honestly, ledger evidence.
+
+## mTLS deployment transport (`src/deploy/transport.js`)
+
+Sovereign remote delivery: because the system owns its certificate authority, mutual TLS needs
+no third party — the receiver trusts exactly one CA, its own.
+
+- **Handshake refusal is the perimeter**: clients without a certificate from the system's own CA
+  are refused before a single byte is processed; foreign-CA clients are refused at the trust root.
+  Both invariants are test-enforced (RUB-DEPLOY-T02).
+- **Byte-for-byte verification**: the sender streams each artifact after a sha256 manifest; the
+  receiver re-hashes every byte and rejects the whole deployment on any mismatch — corruption in
+  transit is an honest rejection, never silent. A 2 MiB random binary byte-identical through
+  transit is the test proof.
+- **Atomic activation with real rollback**: verified deployments stage, then swap into `current/`;
+  the previous deployment moves aside and rollback restores it exactly — verified bytes, not hope.
+- **What it is not** (visible in the UI): internet exposure, a process supervisor, a self-update
+  mechanism for this runtime, or a team release pipeline.

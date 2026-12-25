@@ -95,6 +95,7 @@ import { CompanionPairing } from './companion/pairing.js';
 import { OuroborosLoop } from './ouroboros/loop.js';
 import { registerOuroborosTools } from './ouroboros/tools.js';
 import { DeployEngine } from './deploy/engine.js';
+import { DeployServer, DeployClient } from './deploy/transport.js';
 import { registerDeployTools } from './deploy/tools.js';
 import { registerAdvisorTools } from './advisor/tools.js';
 import { StudioEngine } from './studio/engine.js';
@@ -429,6 +430,8 @@ export class Agency {
     this.companionPairing = new CompanionPairing({ store: this.store, ledger: this.ledger });
     this.ouroboros = new OuroborosLoop({ store: this.store, ledger: this.ledger });
     this.deploy = new DeployEngine({ store: this.store, ledger: this.ledger, home: this.cfg.home });
+    this.deployTransport = new DeployServer({ ca: this.localCA, home: this.cfg.home, store: this.store, ledger: this.ledger, bus: this.bus });
+    this.deployClient = new DeployClient({ ca: this.localCA });
     this.studioBrowser = new StudioBrowserManager({});
     this.studio = new StudioEngine({
       store: this.store, ledger: this.ledger, bus: this.bus, home: this.cfg.home,
@@ -568,7 +571,7 @@ export class Agency {
     registerFeedTools(this.tools, { feeds: this.feeds });
     registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });
     registerOuroborosTools(this.tools, { ouroboros: this.ouroboros });
-    registerDeployTools(this.tools, { deploy: this.deploy });
+    registerDeployTools(this.tools, { deploy: this.deploy, transport: this.deployTransport, deployClient: this.deployClient });
     registerAdvisorTools(this.tools);
     registerStudioTools(this.tools, { studio: this.studio });
     registerWorkflowTools(this.tools, { workflows: this.workflows });
@@ -880,6 +883,7 @@ export class Agency {
 
   async shutdown() {
     await this.tlsProxy?.shutdown().catch(() => {});
+    await this.deployTransport?.stop().catch(() => {});
     for (const t of this.timers) clearInterval(t);
     this.timers.length = 0;
     this.automation.scheduler.stop();

@@ -1,5 +1,5 @@
 // Agent-tool registrations for continuous deployment.
-export function registerDeployTools(registry, { deploy }) {
+export function registerDeployTools(registry, { deploy, transport = null, deployClient = null }) {
   if (!registry || !deploy) return;
 
   registry.register({
@@ -61,4 +61,56 @@ export function registerDeployTools(registry, { deploy }) {
       return { targetId, exitCode: res.exitCode, outputTail: res.output.slice(-600) };
     },
   });
+
+  if (transport && deployClient) {
+    registry.register({
+      name: 'deploy_transport_start',
+      category: 'deploy',
+      description: "Start the mTLS deployment receiver: mutual-TLS artifact transport trusted only by this system's own CA. Certless and foreign-CA clients are refused at the handshake. Loopback/LAN only — not internet exposure.",
+      params: { type: 'object', properties: {} },
+      run: async () => await transport.start(),
+    });
+
+    registry.register({
+      name: 'deploy_transport_status',
+      category: 'deploy',
+      description: 'Deployment transport status: listening port, verified deployments, live bytes, rollback availability, honest boundary.',
+      params: { type: 'object', properties: {} },
+      run: () => transport.status(),
+    });
+
+    registry.register({
+      name: 'deploy_transport_push',
+      category: 'deploy',
+      risk: 'approval',
+      description: 'Push files to a remote deployment receiver over mutual TLS. Every artifact sha256-verified byte-for-byte on the receiving side — mismatches are honest rejections. activate=true swaps the live directory atomically with rollback available.',
+      params: {
+        type: 'object',
+        properties: {
+          host: { type: 'string' }, port: { type: 'number' },
+          files: { type: 'array', items: { type: 'string' } },
+          id: { type: 'string' }, activate: { type: 'boolean' },
+        },
+        required: ['host', 'port', 'files'],
+      },
+      run: async ({ host, port, files, id, activate } = {}) => await deployClient.deploy({ host, port, files, id, activate }),
+    });
+
+    registry.register({
+      name: 'deploy_transport_rollback',
+      category: 'deploy',
+      risk: 'approval',
+      description: 'Roll back the live deployment to the previous verified one. Bytes, not hope.',
+      params: { type: 'object', properties: {} },
+      run: () => transport.rollback({ actor: 'agent' }),
+    });
+
+    registry.register({
+      name: 'deploy_transport_stop',
+      category: 'deploy',
+      description: 'Stop the mTLS deployment receiver.',
+      params: { type: 'object', properties: {} },
+      run: async () => { await transport.stop(); return { stopped: true }; },
+    });
+  }
 }

@@ -4,6 +4,7 @@
 // pre-deploy ref, visible in the UI history. Real git repos, real node --test verification,
 // production loop/judgment/rollback/UI throughout.
 import { spawn, execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -214,9 +215,70 @@ async function main() {
     const deployedShown = await evaluate(cdp, `(document.getElementById('dep-cycles')?.innerText || '').includes('deployed')`);
     if (!deployedShown) throw new Error('deployed verdict not visible in history');
 
+    // ---------- TRANSPORT PHASE: mTLS artifact delivery, byte-verified ----------
+    // certificates through the real CA lane (same code paths as the TLS lane)
+    if (!agency.localCA.exists()) agency.localCA.create({ commonName: 'Deploy Verify CA', actor: 'operator' });
+    try { agency.localCA.issue({ name: 'deploy-server', sans: ['localhost', '127.0.0.1'], actor: 'operator' }); } catch (e) { if (!/already exists/.test(e.message)) throw e; }
+    try { agency.localCA.issue({ name: 'deploy-client', sans: ['localhost'], clientAuth: true, actor: 'operator' }); } catch (e) { if (!/already exists/.test(e.message)) throw e; }
+
+    // start the receiver through the real UI
+    await evaluate(cdp, `document.querySelector('.nav-btn[data-tab="deploy"]')?.click()`);
+    await sleep(600);
+    await evaluate(cdp, `document.getElementById('dep-transport-start')?.click()`);
+    const transportLive = await waitFor(cdp, `document.querySelector('[data-role="transport-live"]')?.textContent.includes('listening')`, 10000);
+    if (!transportLive) {
+      const dbg = await evaluate(cdp, `document.getElementById('dep-output')?.textContent`);
+      throw new Error(`transport receiver did not start through UI: ${dbg}`);
+    }
+    const statusText = await evaluate(cdp, `document.querySelector('[data-role="transport-live"]')?.textContent || ''`);
+    const transportPort = Number(statusText.match(/:(\d+)/)?.[1] || 0);
+    if (!transportPort) throw new Error(`transport port not readable from UI status: ${statusText}`);
+
+    // push real artifacts through the real UI form
+    const pushSrc = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-deploy-push-'));
+    const svc = path.join(pushSrc, 'svc.js');
+    const blob = path.join(pushSrc, 'weights.bin');
+    fs.writeFileSync(svc, 'console.log("pushed v1");\n');
+    fs.writeFileSync(blob, crypto.randomBytes(1024 * 1024)); // 1 MiB random transit-integrity proof
+    const fwd = (p) => p.replace(/\\/g, '/');
+    await evaluate(cdp, `(() => {
+      document.getElementById('dep-push-port').value = ${JSON.stringify(String(transportPort))};
+      document.getElementById('dep-push-files').value = ${JSON.stringify(fwd(svc) + '\n' + fwd(blob))};
+      document.getElementById('dep-push-id').value = 'v1';
+      document.getElementById('dep-push-activate').checked = true;
+      return true;
+    })()`);
+    await evaluate(cdp, `document.getElementById('dep-push-btn')?.click()`);
+    const pushed = await waitFor(cdp, `(document.getElementById('dep-output')?.textContent || '').includes('"id": "v1"') && (document.getElementById('dep-output')?.textContent || '').includes('"allSha256Ok": true')`, 15000);
+    if (!pushed) {
+      const dbg = await evaluate(cdp, `document.getElementById('dep-output')?.textContent`);
+      throw new Error(`mTLS push did not complete through UI: ${dbg}`);
+    }
+
+    // receiver-side byte proof: the live bytes are the pushed bytes, hash for hash
+    const h = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+    const liveDir = path.join(tmpHome, 'artifacts', 'remote-deployments', 'current');
+    if (h(path.join(liveDir, 'svc.js')) !== h(svc)) throw new Error('svc.js not byte-identical on receiver');
+    if (h(path.join(liveDir, 'weights.bin')) !== h(blob)) throw new Error('1 MiB binary not byte-identical on receiver — transit integrity broken');
+
+    // v2 push then rollback through the UI — bytes must revert exactly
+    fs.writeFileSync(svc, 'console.log("pushed v2");\n');
+    await evaluate(cdp, `(() => {
+      document.getElementById('dep-push-files').value = ${JSON.stringify(fwd(svc))};
+      document.getElementById('dep-push-id').value = 'v2';
+      return true;
+    })()`);
+    await evaluate(cdp, `document.getElementById('dep-push-btn')?.click()`);
+    const pushedV2 = await waitFor(cdp, `(document.getElementById('dep-output')?.textContent || '').includes('"id": "v2"') && (document.getElementById('dep-output')?.textContent || '').includes('"allSha256Ok": true')`, 15000);
+    if (!pushedV2) throw new Error('v2 push did not complete through UI');
+    if (!fs.readFileSync(path.join(liveDir, 'svc.js'), 'utf8').includes('v2')) throw new Error('v2 not live after activation');
+    await evaluate(cdp, `document.getElementById('dep-transport-rollback')?.click()`);
+    await sleep(800);
+    if (!fs.readFileSync(path.join(liveDir, 'svc.js'), 'utf8').includes('v1')) throw new Error('rollback did not restore v1 bytes');
+
     // 5. Ledger evidence.
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'deploy.%'").map((r) => r.kind));
-    for (const need of ['deploy.target_registered', 'deploy.cycle']) {
+    for (const need of ['deploy.target_registered', 'deploy.cycle', 'deploy.transport_received', 'deploy.transport_rollback']) {
       if (!kinds.has(need)) throw new Error(`ledger missing ${need}`);
     }
 
@@ -230,9 +292,13 @@ async function main() {
         'sabotage update deployed -> rolled back to the EXACT pre-deploy git ref',
         'sabotage content absent after rollback',
         'deploy history in the UI shows deployed + rolled-back verdicts honestly',
+        'mTLS receiver started through UI — mutual TLS own-CA trust visible',
+        'artifacts pushed through UI accepted with receiver-verified sha256 on every file',
+        'receiver live bytes byte-identical to source (text + 1 MiB random binary)',
+        'v2 activation then rollback through UI restores exact v1 bytes',
         'deploy lifecycle events in the signed ledger',
       ],
-      honesty: 'The git fixture is test-owned but every operation is real: git init/clone/fetch/merge/reset, node --test verification subprocesses, production rollback machinery, production UI. Continuous deployment here is measured local delivery with rollback evidence — not a remote-server deployer, not a team release pipeline, and restart is never automatic.',
+      honesty: 'The git fixture is test-owned but every operation is real: git init/clone/fetch/merge/reset, node --test verification subprocesses, production rollback machinery, production UI. The transport is real mutual TLS over the system-own CA with byte-for-byte sha256 verification — loopback/LAN only, not internet exposure, not a process supervisor, and restart is never automatic.',
     }, null, 2));
   } finally {
     await cleanup();

@@ -79,7 +79,7 @@ export class LocalCA {
    * Issue a service certificate signed by this CA with SANs for the given hostnames/IPs.
    * Returns { key, cert, info } paths plus parsed facts. Honest scope: server certs only.
    */
-  issue({ name, commonName, sans = ['localhost', '127.0.0.1'], days = 825, actor = 'operator' } = {}) {
+  issue({ name, commonName, sans = ['localhost', '127.0.0.1'], days = 825, clientAuth = false, actor = 'operator' } = {}) {
     if (!this.exists()) throw new Error('no CA yet — create one first');
     name = String(name || '').trim();
     if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(name)) throw new Error('cert name must be lowercase alphanumeric+dash, 1-40 chars');
@@ -95,7 +95,7 @@ export class LocalCA {
     openssl(['req', '-new', '-key', key, '-out', csr, '-subj', `/CN=${commonName || name}`]);
     // SANs are mandatory in practice: modern clients ignore CN. Build a real ext file.
     const altNames = sans.map((s, i) => (/^\d+\.\d+\.\d+\.\d+$/.test(s) ? `IP.${i + 1}=${s}` : `DNS.${i + 1}=${s}`)).join('\n');
-    fs.writeFileSync(ext, `[v3_req]\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=@alt_names\n\n[alt_names]\n${altNames}\n`);
+    fs.writeFileSync(ext, `[v3_req]\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=${clientAuth ? 'serverAuth,clientAuth' : 'serverAuth'}\nsubjectAltName=@alt_names\n\n[alt_names]\n${altNames}\n`);
     const { cert: caCert, key: caKey } = this.caPaths();
     openssl(['x509', '-req', '-in', csr, '-CA', caCert, '-CAkey', caKey, '-CAcreateserial', '-out', cert, '-days', String(days), '-sha256', '-extensions', 'v3_req', '-extfile', ext]);
     const info = this.inspect(cert);

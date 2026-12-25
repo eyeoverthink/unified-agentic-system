@@ -161,6 +161,24 @@ export function renderDeployHub(container, { state, api, onRefresh }) {
             <h3>Targets</h3>
             <div id="dep-targets"></div>
           </section>
+
+          <section class="sky-panel">
+            <h3>Remote transport <span class="sky-pill">mTLS — own-CA trust only</span></h3>
+            <p class="at-note">Mutual-TLS artifact delivery. Clients without a certificate from this system's own CA are refused at the handshake; every artifact is sha256-verified byte-for-byte on the receiving side. Loopback/LAN only — not internet exposure, not a process supervisor.</p>
+            <div class="dep-transport-controls">
+              <button data-dep-busy id="dep-transport-start">start receiver</button>
+              <button data-dep-busy id="dep-transport-stop">stop</button>
+              <button data-dep-busy id="dep-transport-rollback">rollback</button>
+            </div>
+            <div id="dep-transport-status" class="at-note">receiver not queried yet</div>
+            <h4>Push to a receiver</h4>
+            <label>Host <input id="dep-push-host" data-dep-busy placeholder="127.0.0.1" value="127.0.0.1"></label>
+            <label>Port <input id="dep-push-port" data-dep-busy placeholder="0"></label>
+            <label>Files (one absolute path per line) <textarea id="dep-push-files" data-dep-busy rows="3" placeholder="C:/path/service.js"></textarea></label>
+            <label>Deployment id <input id="dep-push-id" data-dep-busy placeholder="v1"></label>
+            <label class="dep-check"><input type="checkbox" id="dep-push-activate" data-dep-busy> activate (atomic swap, rollback kept)</label>
+            <button data-dep-busy id="dep-push-btn">push over mTLS</button>
+          </section>
         </div>
 
         <section class="sky-panel">
@@ -175,9 +193,62 @@ export function renderDeployHub(container, { state, api, onRefresh }) {
       </div>
     `;
     container.querySelector('#dep-register-btn')?.addEventListener('click', register);
+    container.querySelector('#dep-transport-start')?.addEventListener('click', async () => {
+      setBusy(true);
+      try {
+        const res = await api('/api/deploy/transport/start', { method: 'POST', body: JSON.stringify({}) });
+        setOutput({ receiver: `listening on ${res.host}:${res.port}`, trust: 'mutual TLS — own-CA clients only' });
+      } catch (e) { setOutput(`transport start failed: ${e.message}`); }
+      setBusy(false);
+      refreshTransport();
+    });
+    container.querySelector('#dep-transport-stop')?.addEventListener('click', async () => {
+      setBusy(true);
+      try { await api('/api/deploy/transport/stop', { method: 'POST', body: JSON.stringify({}) }); setOutput('receiver stopped'); }
+      catch (e) { setOutput(`stop failed: ${e.message}`); }
+      setBusy(false);
+      refreshTransport();
+    });
+    container.querySelector('#dep-transport-rollback')?.addEventListener('click', async () => {
+      setBusy(true);
+      try {
+        const res = await api('/api/deploy/transport/rollback', { method: 'POST', body: JSON.stringify({}) });
+        setOutput({ rolledBack: res.rolledBack, note: 'previous verified deployment restored — bytes, not hope' });
+      } catch (e) { setOutput(`rollback refused honestly: ${e.message}`); }
+      setBusy(false);
+      refreshTransport();
+    });
+    container.querySelector('#dep-push-btn')?.addEventListener('click', async () => {
+      const host = container.querySelector('#dep-push-host')?.value?.trim() || '127.0.0.1';
+      const port = Number(container.querySelector('#dep-push-port')?.value?.trim() || 0);
+      const files = (container.querySelector('#dep-push-files')?.value || '').split('\n').map((s) => s.trim()).filter(Boolean);
+      const id = container.querySelector('#dep-push-id')?.value?.trim() || null;
+      const activate = !!container.querySelector('#dep-push-activate')?.checked;
+      if (!port || !files.length) { setOutput('push needs a port and at least one file — deploying nothing is nothing'); return; }
+      setBusy(true);
+      try {
+        const res = await api('/api/deploy/transport/push', { method: 'POST', body: JSON.stringify({ host, port, files, id, activate }) });
+        setOutput({ accepted: res.accepted, id: res.id, artifactsVerified: res.verification?.length, allSha256Ok: res.verification?.every((v) => v.ok), activated: res.activated });
+      } catch (e) { setOutput(`push rejected honestly: ${e.message}`); }
+      setBusy(false);
+      refreshTransport();
+    });
     setOutput(ui.output);
+  }
+
+  async function refreshTransport() {
+    try {
+      const s = await api('/api/deploy/transport');
+      const el = container.querySelector('#dep-transport-status');
+      if (el) {
+        el.innerHTML = s.listening
+          ? `<span class="sky-pill ok" data-role="transport-live">listening on ${s.host}:${s.port}</span> deployments: ${s.deployments.join(', ') || 'none'} · live: ${s.live.length} files · rollback: ${s.rollbackAvailable ? 'available' : 'none'}`
+          : '<span class="sky-pill warn">receiver stopped</span>';
+      }
+    } catch { /* status is best-effort */ }
   }
 
   renderShell();
   refresh().catch((e) => setOutput(`refresh failed: ${e.message}`));
+  refreshTransport();
 }

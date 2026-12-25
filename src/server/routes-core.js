@@ -455,6 +455,11 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     actor: 'operator',
   }));
   add('POST', '/api/deploy/targets/:id/unregister', ({ params }) => a.deploy.unregisterTarget(params.id, { actor: 'operator' }));
+  add('POST', '/api/deploy/transport/start', async () => await a.deployTransport.start());
+  add('POST', '/api/deploy/transport/stop', async () => { await a.deployTransport.stop(); return { stopped: true }; });
+  add('GET', '/api/deploy/transport', () => a.deployTransport.status());
+  add('POST', '/api/deploy/transport/push', async ({ body }) => await a.deployClient.deploy({ ...body, host: body.host || '127.0.0.1' }));
+  add('POST', '/api/deploy/transport/rollback', () => a.deployTransport.rollback({ actor: 'operator' }));
   add('GET', '/api/deploy/cycles', ({ url }) => a.deploy.cycles({ targetId: url.searchParams.get('targetId') || null }));
   add('POST', '/api/deploy/cycle', async ({ body }) => a.deploy.deploy({
     targetId: need(body.targetId, 'targetId required'), actor: 'operator',

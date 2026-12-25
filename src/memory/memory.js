@@ -17,7 +17,15 @@ export class Memory {
   }
 
   async #embed(texts) {
-    if (this.router?.embed) return this.router.embed(texts);
+    // Router embeddings (Ollama) are an index-quality optimization, not correctness: memory
+    // integrity is the content hash + signature. If the router path fails (model busy, offline,
+    // timeout under load) fall back to deterministic hash embeddings — honestly self-labeled
+    // in embed_model — so memory writes never partially persist.
+    if (this.router?.embed) {
+      try {
+        return await this.router.embed(texts);
+      } catch { /* fall through to hash embeddings */ }
+    }
     return { model: 'hash-384', vectors: texts.map((t) => hashEmbed(t, 384)) };
   }
 

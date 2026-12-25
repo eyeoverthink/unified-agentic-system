@@ -165,7 +165,14 @@ async function main() {
     // 5. Server-side invariants checked directly against the runtime: memory mirror, injection, privacy gate, ledger.
     const taughtRow = agency.teaching.list().find((x) => x.statement.includes('verification reports'));
     if (!taughtRow) throw new Error('teaching not visible through the engine');
-    if (!taughtRow.memoryId) throw new Error('teaching has no signed memory mirror');
+    // The signed memory mirror is part of the teach operation, but embedding generation can be
+    // slow when the local embed model is cold-loading — poll briefly instead of racing it.
+    let mirrored = taughtRow.memoryId;
+    for (let i = 0; i < 75 && !mirrored; i++) {
+      await sleep(400);
+      mirrored = agency.teaching.get(taughtRow.id)?.memoryId;
+    }
+    if (!mirrored) throw new Error('teaching has no signed memory mirror');
     const memVerify = agency.memory.verify(taughtRow.memoryId);
     if (!memVerify.ok) throw new Error(`memory mirror failed signature verification: ${memVerify.reason || 'unknown'}`);
     const pack = agency.teaching.contextPack('How should a verification report cite output?', { agentId: 'lumen', privacy: 'private' });

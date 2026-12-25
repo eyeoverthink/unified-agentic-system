@@ -261,6 +261,9 @@ npm run verify:skydive
 # Absorb capture/download/crawl smoke
 npm run verify:absorb
 
+# Agents & Teaching smoke — spawn lineage, teaching mirror, retrieval measurement
+npm run verify:agents-teaching
+
 # Media Hub graph/import/generation smoke (controlled fake ComfyUI; real production code paths)
 npm run verify:media
 
@@ -275,6 +278,8 @@ npm run verify:creations
 
 # Companion two-surface smoke — a mobile-viewport phone pairs and approves a real pending approval
 npm run verify:companion
+
+# Ouroboros measured-change loop — breaking mutation rolled back byte-for-byte
 npm run verify:ouroboros
 
 # Optional controlled qwen3 knowledge-extraction proof
@@ -290,6 +295,11 @@ npm run verify:desktop-input -- --i-understand --neural
 npm test
 npm run selftest
 npm run rubric
+
+# Whole-program verification matrix — every lane verifier serially plus the full suite and
+# selftest, with an honest pass/fail matrix. Invoking it is the operator acknowledgment for
+# the desktop-input lane (real OS input inside owned test windows, ~15s — hands off).
+npm run verify:all
 ```
 
 `npm run verify:ide` requires a local Microsoft Edge or Google Chrome executable because it drives a real browser through CDP. It uses an isolated temporary Agency home and does not modify the normal `data/` directory.

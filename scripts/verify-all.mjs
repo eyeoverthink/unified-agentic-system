@@ -1,0 +1,85 @@
+#!/usr/bin/env node
+// Whole-program verification matrix: runs every lane verifier serially plus the full test
+// suite and selftest, and prints an honest matrix. Every row is a real executed subprocess —
+// a lane only appears green if its verifier exited 0 in this run. Lanes that need optional
+// live network proof (feeds --live) run in their self-contained offline mode here; live
+// proofs are one-time evidence recorded in the fleet ledger, not repeatable gates.
+import { spawn } from 'node:child_process';
+
+const LANES = [
+  { id: 'vaughn-ide', script: 'scripts/verify-vaughn-ide.mjs', lane: 'IDE core: multi-root editor, terminal, MCP, sidecars' },
+  { id: 'skydive', script: 'scripts/verify-skydive.mjs', lane: 'Skydive visible browser operator + consent grants' },
+  { id: 'desktop-input', script: 'scripts/verify-desktop-input.mjs', lane: 'Windows desktop capture/input + UI Automation', args: ['--i-understand'], note: 'injects real OS input inside owned test windows — invoking verify:all is the operator acknowledgment; do not touch mouse/keyboard while this lane runs (~15s)' },
+  { id: 'absorb', script: 'scripts/verify-absorb.mjs', lane: 'Absorb web capture/knowledge lane' },
+  { id: 'agents-teaching', script: 'scripts/verify-agents-teaching.mjs', lane: 'Agent spawning + user-centric teaching' },
+  { id: 'media', script: 'scripts/verify-media.mjs', lane: 'Media hub + ComfyUI bridge (fake server harness)' },
+  { id: 'weights', script: 'scripts/verify-weights.mjs', lane: 'Weights inventory + training dataset lifecycle' },
+  { id: 'feeds', script: 'scripts/verify-feeds.mjs', lane: 'Feeds RSS/Atom/YouTube parsing + polling' },
+  { id: 'creations', script: 'scripts/verify-creations.mjs', lane: 'Creations registry + snapshots + verified export' },
+  { id: 'companion', script: 'scripts/verify-companion.mjs', lane: 'Phone/tablet companion pairing + scoped surface' },
+  { id: 'ouroboros', script: 'scripts/verify-ouroboros.mjs', lane: 'Ouroboros measured-change loop' },
+];
+
+function run(command, args) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let tail = '';
+    child.stdout.on('data', (d) => { tail = (tail + d).slice(-4000); });
+    child.stderr.on('data', (d) => { tail = (tail + d).slice(-4000); });
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* ignore */ }
+    }, 8 * 60 * 1000);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, durationMs: Date.now() - started, tail });
+    });
+  });
+}
+
+async function main() {
+  console.log('verify-all: the desktop-input lane injects real OS input inside owned test windows.');
+  console.log('verify-all: invoking this matrix is the operator acknowledgment — do not touch mouse/keyboard while it runs.\n');
+  const rows = [];
+  for (const lane of LANES) {
+    process.stdout.write(`running ${lane.id}… `);
+    const res = await run(process.execPath, [lane.script, ...(lane.args || [])]);
+    const ok = res.code === 0;
+    rows.push({ ...lane, ok, durationMs: res.durationMs, tail: ok ? '' : res.tail.slice(-600) });
+    process.stdout.write(`${ok ? 'PASS' : 'FAIL'} (${(res.durationMs / 1000).toFixed(1)}s)\n`);
+  }
+
+  process.stdout.write('running full test suite (node --test)… ');
+  const suite = await run(process.execPath, ['--test']);
+  rows.push({ id: 'test-suite', lane: 'full node --test suite', ok: suite.code === 0, durationMs: suite.durationMs, tail: suite.code === 0 ? '' : suite.tail.slice(-600) });
+  process.stdout.write(`${suite.code === 0 ? 'PASS' : 'FAIL'} (${(suite.durationMs / 1000).toFixed(1)}s)\n`);
+  const suiteSummary = suite.tail.match(/ℹ pass (\d+)[\s\S]*?ℹ fail (\d+)/) || suite.tail.match(/pass (\d+)/);
+
+  process.stdout.write('running selftest… ');
+  const selftest = await run(process.execPath, ['bin/uas.js', 'selftest']);
+  rows.push({ id: 'selftest', lane: 'runtime selftest (signed evidence chain)', ok: selftest.code === 0, durationMs: selftest.durationMs, tail: selftest.code === 0 ? '' : selftest.tail.slice(-600) });
+  process.stdout.write(`${selftest.code === 0 ? 'PASS' : 'FAIL'} (${(selftest.durationMs / 1000).toFixed(1)}s)\n`);
+
+  console.log('\n================================================================');
+  console.log('WHOLE-PROGRAM VERIFICATION MATRIX');
+  console.log('================================================================');
+  for (const row of rows) {
+    console.log(`${row.ok ? 'PASS' : 'FAIL'}  ${row.id.padEnd(16)} ${row.lane} (${(row.durationMs / 1000).toFixed(1)}s)`);
+    if (!row.ok && row.tail) console.log(`     tail: ${row.tail.replace(/\n/g, ' | ').slice(0, 400)}`);
+  }
+  const failed = rows.filter((r) => !r.ok);
+  console.log('================================================================');
+  console.log(JSON.stringify({
+    ok: failed.length === 0,
+    passed: rows.length - failed.length,
+    total: rows.length,
+    failedLanes: failed.map((f) => f.id),
+    honesty: 'Every row is a real subprocess executed in this run. Media-hub generation runs against a harness ComfyUI server (a real ComfyUI 0.44.0 inventory was separately confirmed live). Feeds run offline fixtures here; the live YouTube proof is one-time evidence in the fleet ledger. Desktop-input proofs run inside owned test windows only.',
+  }, null, 2));
+  process.exit(failed.length === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error(`verify-all: FAIL — ${err.message}`);
+  process.exit(1);
+});

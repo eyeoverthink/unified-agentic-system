@@ -407,7 +407,9 @@ async function bootUi() {
       if (cmd.id === 'SelftestRun') api('/api/selftest', { method: 'POST', body: '{}' }).then((r) => { state.lastSelftest = r; switchTab('proof'); });
     },
   });
-  document.getElementById('open-palette-btn')?.addEventListener('click', () => palette.open());
+  const paletteBtn = document.getElementById('open-palette-btn');
+  if (paletteBtn) paletteBtn.textContent = `⌘K Command Palette (${COMMANDS.length})`;
+  paletteBtn?.addEventListener('click', () => palette.open());
   globalThis.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();

@@ -19,7 +19,8 @@
     "selftest": "node bin/uas.js selftest",
     "bench": "node bin/uas.js bench",
     "rubric": "node scripts/verify-rubric.js",
-    "mcp": "node bin/uas-mcp.js serve"
+    "mcp": "node bin/uas-mcp.js serve",
+    "verify:ide": "node scripts/verify-vaughn-ide.mjs"
   },
   "keywords": [
     "agents",

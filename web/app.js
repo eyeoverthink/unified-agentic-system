@@ -4,6 +4,7 @@ import { renderMcpAppHost } from './components/mcp-app-host.js';
 import { renderSwarmBoard } from './components/swarm-board.js';
 import { renderWorkflowCanvas } from './components/workflow-canvas.js';
 import { renderDevMode } from './components/dev-mode.js';
+import { renderPersonalIde } from './components/personal-ide.js';
 import { renderPocketStudio } from './components/pocket-studio.js';
 import { renderCrmMail } from './components/crm-mail.js';
 import { renderVoiceDock } from './components/voice-dock.js';
@@ -18,6 +19,8 @@ const state = {
   token: localStorage.getItem('uas_api_token') || '',
   activeTab: 'scott-os',
   status: null,
+  config: null,
+  toolsCatalog: [],
   agents: [],
   missions: [],
   models: null,
@@ -45,6 +48,9 @@ const state = {
   factDisputes: [],
   vault: [],
   policy: null,
+  mcpServers: [],
+  mcpGrants: [],
+  sandboxRoots: [],
   events: [],
   acpSessions: [],
   acpSteps: [],
@@ -208,6 +214,7 @@ function renderActiveTab() {
       api,
       onUiMessage: (p) => setStatus(`MCP App message: ${JSON.stringify(p)}`),
     }),
+    ide: () => renderPersonalIde(document.getElementById('view-ide'), { state, api, onRefresh: refreshAll }),
     'dev-mode': () => renderDevMode(document.getElementById('view-dev-mode'), { state, api, onRefresh: refreshAll }),
     pocket: () => renderPocketStudio(document.getElementById('view-pocket'), { state, api, onRefresh: refreshAll }),
     'crm-mail': () => renderCrmMail(document.getElementById('view-crm-mail'), { state, api, onRefresh: refreshAll }),
@@ -247,7 +254,7 @@ async function refreshAll() {
       status, agents, missions, models, drivers, skills, ledger, sov, mcpApps,
       board, members, wt, workflows, routines, devWt, devTickets, devFw,
       pocketApps, madeKits, crmCust, crmProps, channels, emails, approvals,
-      wd, disputes, vault, policy,
+      wd, disputes, vault, policy, config, toolsCatalog, mcpServers, mcpGrants, sandboxRoots,
     ] = await Promise.all([
       safe(api('/api/status'), null),
       safe(api('/api/agents'), []),
@@ -277,6 +284,11 @@ async function refreshAll() {
       safe(api('/api/facts/disputes'), []),
       safe(api('/api/vault'), []),
       safe(api('/api/policy'), null),
+      safe(api('/api/config'), null),
+      safe(api('/api/tools'), []),
+      safe(api('/api/mcp/servers'), []),
+      safe(api('/api/mcp/grants'), []),
+      safe(api('/api/sandbox/roots'), []),
     ]);
     const normChannels = Array.isArray(channels) ? channels : (channels?.channels || []);
     Object.assign(state, {
@@ -284,7 +296,7 @@ async function refreshAll() {
       swarmBoard: board, swarmMembers: members, swarmWorktrees: wt, workflows, routines,
       devWorktrees: devWt, devTickets, devFrameworks: devFw, pocketApps, madeKits,
       crmCustomers: crmCust, crmProposals: crmProps, channels: normChannels, emails, approvals,
-      watchdogFindings: wd, factDisputes: disputes, vault, policy,
+      watchdogFindings: wd, factDisputes: disputes, vault, policy, config, toolsCatalog, mcpServers, mcpGrants, sandboxRoots,
     });
 
     const sel = document.getElementById('intent-agent');
@@ -370,6 +382,9 @@ async function bootUi() {
     onExecute: (cmd) => {
       setStatus(`Executed command: ${cmd.id}`);
       if (cmd.tab) switchTab(cmd.tab);
+      if (cmd.id === 'IdeQuickOpenFile' || cmd.id === 'IdeOpenFile' || cmd.id === 'IdeShowCommands') setTimeout(() => document.getElementById('ide-quick-open')?.click(), 0);
+      if (cmd.id === 'IdeSearchText' || cmd.id === 'ToggleWorkspacePanel') setTimeout(() => document.getElementById('ide-search-input')?.focus(), 0);
+      if (cmd.id === 'ToggleTerminal') setTimeout(() => document.getElementById('ide-terminal-input')?.focus(), 0);
       if (cmd.id === 'ThemeToggle') document.body.dataset.theme = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
       if (cmd.id === 'SelftestRun') api('/api/selftest', { method: 'POST', body: '{}' }).then((r) => { state.lastSelftest = r; switchTab('proof'); });
     },

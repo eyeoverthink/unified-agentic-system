@@ -59,6 +59,19 @@ class CdpClient {
 
 async function seedDemoData(agency) {
   // Seed rich, authentic live records so every panel renders meaningful content
+  try {
+    fs.mkdirSync(path.join(agency.cfg.workspaceDir, 'personal'), { recursive: true });
+    fs.writeFileSync(path.join(agency.cfg.workspaceDir, 'personal', 'vaughn-ide-notes.md'), [
+      '# Vaughn IDE live capture',
+      '',
+      '- local-first editor',
+      '- signed approval writs',
+      '- agent sidecar',
+      '- MCP control',
+      '',
+    ].join('\n'), 'utf8');
+    fs.writeFileSync(path.join(agency.cfg.workspaceDir, 'personal', 'sidecar-example.js'), 'export const sidecar = { enabled: false, owner: "Vaughn" };\n', 'utf8');
+  } catch { /* ignore */ }
   agency.swarm.board.post({
     from: 'solon',
     text: '@ariadne Verify the Ed25519 receipt chain and privacy membrane crossing logs before merge.',
@@ -117,7 +130,8 @@ async function seedDemoData(agency) {
 async function main() {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-shot-home-'));
   const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-shot-edge-'));
-  const agency = new Agency({ home: tmpHome, port: 0, edge: { enabled: false } });
+  const agency = new Agency({ home: tmpHome, port: 0, edge: { enabled: false }, dream: { enabled: false }, autonomy: { enabled: false } });
+  await agency.boot({ schedulers: false, resume: false });
   await seedDemoData(agency);
   const server = createServer(agency);
 
@@ -177,6 +191,7 @@ async function main() {
 
     const tabs = [
       { id: 'scott-os', file: '01-scott-os-workbench.png' },
+      { id: 'ide', file: '09-vaughn-ide.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -190,6 +205,31 @@ async function main() {
       await cdp.send('Runtime.evaluate', {
         expression: `document.querySelector('.nav-btn[data-tab="${tab.id}"]')?.click()`,
       });
+      if (tab.id === 'ide') {
+        for (let i = 0; i < 20; i++) {
+          const ready = await cdp.send('Runtime.evaluate', {
+            expression: `Boolean(document.querySelector('#ide-file-tree [data-path="personal"]'))`,
+            returnByValue: true,
+          });
+          if (ready?.result?.value) break;
+          await sleep(150);
+        }
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.querySelector('#ide-file-tree [data-path="personal"]')?.click()`,
+        });
+        await sleep(180);
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.querySelector('#ide-file-tree [data-path="personal/vaughn-ide-notes.md"]')?.click()`,
+        });
+        await sleep(180);
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.querySelector('#ide-file-tree [data-path="personal/sidecar-example.js"]')?.click()`,
+        });
+        await sleep(180);
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.querySelector('#ide-tabs .ide-tab-open[data-path="personal/vaughn-ide-notes.md"]')?.click()`,
+        });
+      }
       await sleep(450);
       const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
       const outPath = path.join(OUT_DIR, tab.file);

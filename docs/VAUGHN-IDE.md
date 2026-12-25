@@ -1,0 +1,155 @@
+# Vaughn IDE — Personal Sovereign Creation Environment
+
+**Owner brand:** Vaughn D. Scott · eyeoverthink® Productions LLC  
+**Runtime:** Scott OS / Unified Agentic System  
+**Boundary:** local-first, loopback-authenticated, approval-gated
+
+Vaughn IDE is the personal IDE surface inside Scott OS. It is not a separate cloud service and it does not send workspace files to a remote server. It uses the same authenticated local Agency runtime, signed ledger, MCP server, agent registry, sandbox, and approval system as the rest of the Unified Agentic System.
+
+## Start it
+
+```bash
+npm start
+```
+
+Open `http://127.0.0.1:8790/`, authenticate with the local bearer token or a one-time sign-in link, then choose **Vaughn IDE** in the left navigation.
+
+The token is written to `data/api-token`. Do not paste that value into chat, source code, tickets, screenshots, or documentation.
+
+## What the IDE includes
+
+### 1. Workspace file explorer
+
+- Lists files and directories inside the sandbox workspace, shown as the `sandbox` root pill.
+- Expands directories in place.
+- Opens text files in the editor.
+- Searches workspace text through the existing `rg` tool.
+- Can mount an additional directory only after operator approval through `add_workspace_directory`.
+- **Mount repo** is a one-click mount of the `unified-agentic-system` project root. It still requires approval; nothing is silently exposed.
+- Root pills switch the file tree, quick-open base path, new-file target, and workspace search between the sandbox and approved mounted roots.
+
+The default workspace is the Agency sandbox workspace reported by `GET /api/config`; it is not automatically the repository root.
+
+### 2. Editor
+
+- Lightweight dependency-free code editor.
+- Multiple file tabs in one editing pane, with dirty-file markers and close controls. Open tabs and unsaved buffers survive switches to other Scott OS workbench tabs in the same browser session.
+- Line numbers.
+- Basic syntax coloring for JavaScript, TypeScript, JSON, CSS, Python, shell, YAML, and Markdown.
+- Tab inserts two spaces.
+- `Ctrl+S` / `Cmd+S` saves the open file.
+- Dirty state, line count, character count, and detected language appear in the status bar.
+
+This is intentionally not Monaco yet: there is no LSP, IntelliSense, debugger, minimap, or multi-cursor engine in this version.
+
+### 3. Terminal
+
+- Runs shell commands inside the sandbox through the existing `exec` tool.
+- Supports foreground and background execution.
+- `exec` is approval-class. The IDE asks the operator to approve the exact command, receives a signed single-use writ, and retries the call with that writ.
+- Background output is polled through `exec_output`.
+
+The terminal is not yet a full interactive PTY. Use it for bounded commands, tests, builds, and inspections.
+
+### 4. Agent sidecar panel
+
+- Choose any enabled Scott OS agent or `auto`.
+- Ask the agent about the current file.
+- Optionally include the current file content in the prompt.
+- Launch a full mission from the same prompt.
+
+Agent answers require a working configured model route. The UI surface and mission dispatch are verified; model inference quality depends on the local/provider models available on the machine.
+
+### 5. Creation panel
+
+- Forge one agent from a natural-language description.
+- Preview or commit a small agent roster.
+- Inspect the current agent registry.
+
+Forged agents are normal registry entries and are recorded in the signed ledger.
+
+### 6. MCP control panel
+
+- Save external MCP server configurations for `http`, `sse`, or `stdio` transports.
+- Test saved MCP server connectivity through the existing `test_mcp_server` tool.
+- Create scoped MCP grants for clients.
+
+A newly created grant bearer token is shown only once in the UI response. Store it in the sealed vault or the target client configuration. Never commit it.
+
+Scott OS itself exposes streamable HTTP MCP at `/mcp` and stdio MCP through:
+
+```bash
+node bin/uas-mcp.js serve
+```
+
+### 7. Universal tool console
+
+- Lists the complete Scott OS tool catalog reported by `GET /api/tools` (139 tools in the current runtime).
+- Generates a small JSON argument template from each tool schema.
+- Executes tools through the same `POST /api/tools/:name/call` boundary used by agents.
+- Approval-class tools still pause for operator approval and a signed single-use writ.
+
+This is the direct power-user surface for the runtime's full ability set. It is deliberately explicit: the operator sees the exact tool name and JSON arguments before execution.
+
+### 8. Automation sidecar panel
+
+The IDE can render, write, and import an OpenBot-style `sidecar.json` automation definition.
+
+Important safety invariant: import always creates the routine with `enabled: false`. Vaughn must review and explicitly enable it later.
+
+Minimal shape:
+
+```json
+{
+  "builtin": "schedule",
+  "restart_policy": "never",
+  "display_name": "vaughn-daily-review",
+  "args": [
+    "CRON_TZ=America/Los_Angeles 0 9 * * *",
+    "agentapi",
+    "new-conversation",
+    "--",
+    "Review the current workspace and report the safest next action."
+  ],
+  "agent_permissions": {
+    "access_grants": ["read_file(README.md)"]
+  },
+  "enabled": false
+}
+```
+
+Wildcard grants such as `command(*)`, `read_file(*)`, `write_file(*)`, `mcp(*)`, and `allow(*)` are rejected by the runtime.
+
+## Verification commands
+
+```bash
+# Isolated API integration test for files, approvals, mounted roots, terminal, MCP, and sidecar import
+node --test test/personal-ide.test.js
+
+# Real headless-browser smoke test: authenticated UI, tree/root mounting, multi-tab editor, terminal, tool console, MCP, sidecar
+npm run verify:ide
+
+# Full verification
+npm test
+npm run selftest
+npm run rubric
+```
+
+`npm run verify:ide` requires a local Microsoft Edge or Google Chrome executable because it drives a real browser through CDP. It uses an isolated temporary Agency home and does not modify the normal `data/` directory.
+
+## Current honest limits
+
+- No Monaco editor, LSP, debugger, or extension marketplace yet.
+- No split-screen editor or detached editor windows yet. Editor buffers do not survive a full browser reload unless saved.
+- Syntax coloring is lightweight regex-based highlighting, not a parser-backed language service.
+- The terminal is approval-backed command execution, not a persistent interactive PTY.
+- The explorer starts in the sandbox workspace, not arbitrary host disks. Additional roots require explicit approval.
+- Agent inference is not guaranteed by the UI test. It depends on configured local/provider models.
+- Electron launches the same authenticated web workbench; native Electron packaging has not been re-verified for this IDE change.
+
+## Security notes
+
+- File writes, shell commands, MCP server removal, and other risk-class actions use the existing approval system.
+- Approval writs are signed, argument-bound, single-use, and time-limited.
+- Runtime data stays under the local Agency home unless Vaughn explicitly mounts another directory.
+- Do not put bearer tokens, MCP grant tokens, API keys, or `.env` values into workspace files or chat.

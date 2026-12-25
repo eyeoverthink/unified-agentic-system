@@ -110,7 +110,7 @@ export async function launchDesktop({ headless = false, dryRun = false, port = u
   const win = new BrowserWindow({
     width: 1440,
     height: 920,
-    title: 'Unified Agentic System — Scott OS',
+    title: 'Vaughn IDE — Scott OS',
     webPreferences: {
       preload: path.join(DIR, 'preload.js'),
       contextIsolation: true,

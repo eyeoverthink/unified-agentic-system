@@ -137,6 +137,7 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     edge: a.cfg.edge,
     home: a.cfg.home,
     workspace: a.cfg.workspaceDir,
+    projectRoot: ROOT,
   }));
 
   add('GET', '/api/policy', () => a.policy.getPolicy());

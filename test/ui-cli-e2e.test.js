@@ -104,7 +104,7 @@ function createDomShim() {
   return { document, window, makeEl };
 }
 
-test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-Node RFC 6455 WS echo, PWA/14 Web components, Docs & CLI E2E', async () => {
+test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-Node RFC 6455 WS echo, PWA/15 Web components, Docs & CLI E2E', async () => {
   const ctx = await createTestAgency({
     scriptedHandler: (req) => {
       if (req.role === 'plan') {
@@ -200,9 +200,9 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
     assert.equal(rootRes.status, 200);
     assert.match(rootRes.text, /<html/i);
 
-    // 5. All 14 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
+    // 5. All 15 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
     const compFiles = fs.readdirSync(path.join(ROOT, 'web', 'components')).filter((f) => f.endsWith('.js')).sort();
-    assert.equal(compFiles.length, 14);
+    assert.equal(compFiles.length, 15);
 
     const shim = createDomShim();
     const prevDoc = globalThis.document;
@@ -285,6 +285,15 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
       wf.renderWorkflowCanvas(shim.makeEl('div'), { state: stubState, api: stubApi, onRefresh: () => {} });
       const dev = await import('../web/components/dev-mode.js');
       dev.renderDevMode(shim.makeEl('div'), { state: stubState, api: stubApi, onRefresh: () => {} });
+      const ide = await import('../web/components/personal-ide.js');
+      const ideEl = shim.makeEl('div');
+      ide.renderPersonalIde(ideEl, { state: stubState, api: stubApi, onRefresh: () => {} });
+      assert.match(ideEl.innerHTML, /Vaughn IDE/);
+      assert.match(ideEl.innerHTML, /eyeoverthink/);
+      assert.equal(ide.languageFor('example.ts'), 'typescript');
+      const sidecar = ide.buildRoutineSidecar({ displayName: 'test-routine', prompt: 'review workspace' });
+      assert.equal(sidecar.builtin, 'schedule');
+      assert.equal(sidecar.enabled, false);
       const pk = await import('../web/components/pocket-studio.js');
       pk.renderPocketStudio(shim.makeEl('div'), { state: stubState, api: stubApi, onRefresh: () => {} });
       const crmEl = shim.makeEl('div');

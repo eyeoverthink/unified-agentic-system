@@ -1,7 +1,7 @@
 {
-  "name": "Unified Agentic System — Scott OS",
-  "short_name": "UAS Perch",
-  "description": "Sovereign multi-agent workspace with Intent / Canvas / Proof, Swarm Board, Dev Mode, MCP Apps, and Pocket Studio.",
+  "name": "Vaughn IDE — Scott OS",
+  "short_name": "Vaughn IDE",
+  "description": "Vaughn D. Scott's sovereign creation environment: editor, agents, sidecars, MCP Apps, Swarm Board, Dev Mode, and proof receipts.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0b0f17",

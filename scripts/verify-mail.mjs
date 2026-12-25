@@ -67,15 +67,44 @@ async function waitFor(cdp, expression, timeoutMs = 15000) {
   return false;
 }
 
-/** Drive a real socket conversation and collect the full server transcript. */
-function converse(port, lines, { waitMs = 600 } = {}) {
+/**
+ * Measure event-loop lag to scale patience honestly. Patience is not the property
+ * being proven — byte-level protocol correctness is — so the budget adapts to real
+ * machine load instead of being marginal by construction. Clamped [1, 3].
+ */
+async function loadScale() {
+  const start = process.hrtime.bigint();
+  await sleep(120);
+  const lagMs = Number(process.hrtime.bigint() - start) / 1e6 - 120;
+  return Math.min(3, Math.max(1, 1 + lagMs / 60));
+}
+
+/**
+ * Drive a real socket conversation and collect the full server transcript.
+ * Completion is quiescence-driven: when the server stops sending bytes for
+ * quietMs (load-scaled), the request-reply conversation is done — fast when the
+ * machine is idle, patient when contended, never waiting a fixed marginal budget.
+ */
+function converse(port, lines, { quietMs = 500, scale = 1 } = {}) {
+  const quiet = quietMs * scale;
   return new Promise((resolve) => {
     const sock = net.connect({ host: '127.0.0.1', port });
     sock.setEncoding('utf8');
     const chunks = [];
     let sent = false;
+    let lastData = Date.now();
+    let sawReply = false;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      try { sock.destroy(); } catch { /* ignore */ }
+      resolve(chunks.join(''));
+    };
     sock.on('data', (chunk) => {
       chunks.push(chunk);
+      lastData = Date.now();
+      sawReply = true;
       if (!sent) {
         sent = true;
         (async () => {
@@ -83,12 +112,18 @@ function converse(port, lines, { waitMs = 600 } = {}) {
             sock.write(line + '\r\n');
             await sleep(70);
           }
-          setTimeout(() => { try { sock.end(); } catch { /* ignore */ } }, waitMs);
         })();
       }
     });
-    sock.on('close', () => resolve(chunks.join('')));
-    setTimeout(() => { try { sock.destroy(); } catch { /* ignore */ } resolve(chunks.join('')); }, waitMs + lines.length * 100 + 2500);
+    sock.on('close', () => finish());
+    const quiesce = setInterval(() => {
+      if (sawReply && sent && Date.now() - lastData > quiet) {
+        clearInterval(quiesce);
+        finish();
+      }
+    }, 90);
+    // hard ceiling — load-scaled, generous but finite
+    setTimeout(() => { clearInterval(quiesce); finish(); }, Math.max(12000 * scale, quiet * 6));
   });
 }
 
@@ -107,6 +142,8 @@ const VERIFY_MESSAGE = [
 async function main() {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-mail-verify-home-'));
   const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-mail-verify-edge-'));
+  const scale = await loadScale();
+  const converseScaled = (port, lines, opts = {}) => converse(port, lines, { ...opts, scale });
 
   const agency = new Agency({ home: tmpHome });
   await agency.boot();
@@ -192,7 +229,7 @@ async function main() {
     done(`servers started through UI — real listening ports visible (smtp ${smtpPort}, imap ${imapPort})`);
 
     // BYTE-LEVEL PROOF 1: deliver mail through a raw SMTP socket conversation
-    const smtpTranscript = await converse(smtpPort, [
+    const smtpTranscript = await converseScaled(smtpPort, [
       'EHLO verifyclient',
       'MAIL FROM:<vaughn@local>',
       'RCPT TO:<vaughn@local>',
@@ -207,7 +244,7 @@ async function main() {
     done('byte-level SMTP conversation: EHLO/MAIL/RCPT/DATA accepted with real uid confirmation');
 
     // BYTE-LEVEL PROOF 2: anti-relay — foreign recipient is 550, nothing delivered
-    const relayTest = await converse(smtpPort, [
+    const relayTest = await converseScaled(smtpPort, [
       'EHLO verifyclient',
       'MAIL FROM:<attacker@outside>',
       'RCPT TO:<victim@otherhost>',
@@ -217,7 +254,7 @@ async function main() {
     done('anti-relay invariant proven over the wire: foreign recipient gets 550, never stored');
 
     // BYTE-LEVEL PROOF 3: read the message back through a raw IMAP socket conversation
-    const imapTranscript = await converse(imapPort, [
+    const imapTranscript = await converseScaled(imapPort, [
       `a LOGIN vaughn@local ${credential}`,
       'b SELECT INBOX',
       'c FETCH 1 (FLAGS UID ENVELOPE RFC822.SIZE)',
@@ -232,7 +269,7 @@ async function main() {
     done('byte-level IMAP conversation: LOGIN with real credential, SELECT, envelope, verbatim body bytes, dot-unstuffing');
 
     // wrong credential refused over the wire
-    const badLogin = await converse(imapPort, ['a LOGIN vaughn@local wrong', 'b LOGOUT']);
+    const badLogin = await converseScaled(imapPort, ['a LOGIN vaughn@local wrong', 'b LOGOUT']);
     if (!badLogin.includes('NO LOGIN failed')) throw new Error('wrong credential not refused');
     done('bad credential honestly refused over the wire');
 

@@ -112,6 +112,8 @@ const ideSession = {
   searchResults: [],
   activePanel: 'agent',
   sidecarPreview: '',
+  consentGrants: [],
+  consentStatus: '',
 };
 
 export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
@@ -143,6 +145,66 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
       res = await invoke(decision.writ);
     }
     return res;
+  }
+
+  function renderPanelBody() {
+    const body = container.querySelector('#ide-panel-body');
+    if (body) body.innerHTML = panelHtml();
+    attachPanelHandlers();
+    if (local.activePanel === 'sidecar') updateSidecarPreview();
+    if (local.activePanel === 'tools') updateToolArgs();
+  }
+
+  async function refreshConsentGrants() {
+    try {
+      local.consentGrants = await api('/api/consent-grants?includeInactive=1&limit=100');
+      local.consentStatus = `${local.consentGrants.filter((g) => g.status === 'active').length} active consent grant(s)`;
+    } catch (error) {
+      local.consentStatus = `Consent load error: ${error.message}`;
+    }
+    if (local.activePanel === 'consent') renderPanelBody();
+  }
+
+  function consentPayloadFromInputs(scope) {
+    const maxUses = Number(container.querySelector('#ide-consent-max')?.value) || 20;
+    const ttlMinutes = Number(container.querySelector('#ide-consent-ttl')?.value) || 60;
+    const reason = container.querySelector('#ide-consent-reason')?.value || 'Vaughn IDE bounded operator consent';
+    if (scope === 'workspace-write') {
+      const prefixes = String(container.querySelector('#ide-consent-paths')?.value || '').split(',').map((x) => x.trim()).filter(Boolean);
+      return { scope, constraints: { pathPrefixes: prefixes }, maxUses, ttlMinutes, reason };
+    }
+    if (scope === 'exec') {
+      const prefixes = String(container.querySelector('#ide-consent-commands')?.value || '').split('\n').map((x) => x.trim()).filter(Boolean);
+      return { scope, constraints: { commandPrefixes: prefixes }, maxUses, ttlMinutes, reason };
+    }
+    const tool = String(container.querySelector('#ide-consent-tool')?.value || '').trim();
+    return { scope: 'tool', tool, constraints: {}, maxUses, ttlMinutes, reason };
+  }
+
+  async function createConsentGrant(scope) {
+    try {
+      const payload = consentPayloadFromInputs(scope);
+      const res = await api('/api/consent-grants', { method: 'POST', body: JSON.stringify(payload) });
+      local.consentStatus = `Granted ${res.scope}${res.tool ? `:${res.tool}` : ''} · ${res.remainingUses} use(s) until ${res.expiresAt}`;
+      setOutput({ consentGranted: res });
+      await refreshConsentGrants();
+    } catch (error) {
+      local.consentStatus = `Consent grant error: ${error.message}`;
+      setOutput(local.consentStatus);
+      if (local.activePanel === 'consent') renderPanelBody();
+    }
+  }
+
+  async function revokeConsentGrant(id) {
+    try {
+      const res = await api(`/api/consent-grants/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' });
+      local.consentStatus = `Revoked ${res.id}`;
+      setOutput({ consentRevoked: res });
+      await refreshConsentGrants();
+    } catch (error) {
+      local.consentStatus = `Consent revoke error: ${error.message}`;
+      setOutput(local.consentStatus);
+    }
   }
 
   function setOutput(value, target = 'ide-output') {
@@ -667,6 +729,36 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
         <div class="ide-list">${mcpGrants.map((g) => `<div class="ide-list-item"><strong>${escapeHtml(g.name)}</strong><span>${escapeHtml(g.id)} · ${g.revoked ? 'revoked' : 'active'}</span></div>`).join('') || '<div class="ide-empty">No grants yet.</div>'}</div>
       `;
     }
+    if (local.activePanel === 'consent') {
+      const rows = local.consentGrants || [];
+      return `
+        <h4>Approval tiers</h4>
+        <div class="ide-note">Grant bounded consent once instead of approving every small write or test command. Payments, destructive/production actions, credential paths, IoT actuation, unsafe shell composition, and repeat loops still require exact approval or stop.</div>
+        <div class="ide-field"><label>Uses</label><input id="ide-consent-max" type="number" min="1" max="500" value="20"></div>
+        <div class="ide-field"><label>Minutes</label><input id="ide-consent-ttl" type="number" min="1" max="480" value="60"></div>
+        <div class="ide-field"><label>Reason</label><input id="ide-consent-reason" value="workspace creation and verification"></div>
+        <h4>Workspace writes</h4>
+        <div class="ide-field"><label>Path prefixes, comma-separated; blank means sandbox-wide writes</label><input id="ide-consent-paths" placeholder="src, docs, test"></div>
+        <button id="ide-consent-write" class="btn-primary">Grant bounded write consent</button>
+        <h4>Verification commands</h4>
+        <div class="ide-field"><label>Conservative command prefixes, one per line</label><textarea id="ide-consent-commands" rows="4">node --test
+npm test
+npm run verify:ide
+npm run verify:skydive
+npm run selftest
+npm run rubric</textarea></div>
+        <button id="ide-consent-exec" class="btn-primary">Grant bounded command consent</button>
+        <h4>Exact tool</h4>
+        <div class="ide-note">Exact-tool consent is broad for that tool. Prefer the path- or command-constrained grants above unless the tool truly needs unconstrained repeated use.</div>
+        <div class="ide-field"><label>Tool name</label><input id="ide-consent-tool" placeholder="write"></div>
+        <button id="ide-consent-tool-grant" class="btn-secondary">Grant exact tool consent</button>
+        <h4>Active and recent grants</h4>
+        <div class="ide-proof-note">${escapeHtml(local.consentStatus || 'Loading consent grants…')}</div>
+        <div class="ide-list">
+          ${rows.map((g) => `<div class="ide-list-item"><strong>${escapeHtml(g.scope)}${g.tool ? `:${escapeHtml(g.tool)}` : ''}</strong><span>${g.uses}/${g.maxUses} used · ${escapeHtml(g.status)} · expires ${escapeHtml(g.expiresAt)}</span><span>${escapeHtml(pretty(g.constraints))}</span><span>signature ${escapeHtml(g.signaturePrefix)} · ${g.signatureValid ? 'valid' : 'INVALID'}</span>${g.status === 'active' ? `<button class="btn-secondary ide-consent-revoke" data-id="${escapeHtml(g.id)}">Revoke</button>` : ''}</div>`).join('') || '<div class="ide-empty">No consent grants yet.</div>'}
+        </div>
+      `;
+    }
     if (local.activePanel === 'create') {
       return `
         <h4>Agent creation</h4>
@@ -771,6 +863,7 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
             <button class="ide-panel-tab" data-panel="create">Create</button>
             <button class="ide-panel-tab" data-panel="tools">Tools</button>
             <button class="ide-panel-tab" data-panel="mcp">MCP</button>
+            <button class="ide-panel-tab" data-panel="consent">Consent</button>
             <button class="ide-panel-tab" data-panel="sidecar">Sidecar</button>
           </div>
           <div id="ide-panel-body" class="ide-panel-body">${panelHtml()}</div>
@@ -817,11 +910,8 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
       tab.addEventListener('click', () => {
         local.activePanel = tab.dataset.panel;
         container.querySelectorAll('.ide-panel-tab').forEach((t) => t.classList.toggle('active', t === tab));
-        const body = container.querySelector('#ide-panel-body');
-        if (body) body.innerHTML = panelHtml();
-        attachPanelHandlers();
-        if (local.activePanel === 'sidecar') updateSidecarPreview();
-        if (local.activePanel === 'tools') updateToolArgs();
+        renderPanelBody();
+        if (local.activePanel === 'consent') refreshConsentGrants();
       });
     });
   }
@@ -841,6 +931,10 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
     container.querySelector('#ide-sidecar-render')?.addEventListener('click', updateSidecarPreview);
     container.querySelector('#ide-sidecar-write')?.addEventListener('click', writeSidecarFile);
     container.querySelector('#ide-sidecar-import')?.addEventListener('click', importSidecar);
+    container.querySelector('#ide-consent-write')?.addEventListener('click', () => createConsentGrant('workspace-write'));
+    container.querySelector('#ide-consent-exec')?.addEventListener('click', () => createConsentGrant('exec'));
+    container.querySelector('#ide-consent-tool-grant')?.addEventListener('click', () => createConsentGrant('tool'));
+    container.querySelectorAll('.ide-consent-revoke').forEach((btn) => btn.addEventListener('click', () => revokeConsentGrant(btn.dataset.id)));
     for (const id of ['#ide-sidecar-name', '#ide-sidecar-agent', '#ide-sidecar-cron', '#ide-sidecar-tz', '#ide-sidecar-prompt', '#ide-sidecar-grants']) {
       container.querySelector(id)?.addEventListener('input', updateSidecarPreview);
     }
@@ -859,4 +953,5 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
   });
 
   if (local.activePanel === 'sidecar') updateSidecarPreview();
+  refreshConsentGrants();
 }

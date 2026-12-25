@@ -594,6 +594,27 @@ export const MIGRATIONS = [
     memo TEXT, status TEXT NOT NULL DEFAULT 'pending', tx_hash TEXT, created TEXT NOT NULL
   );
   `,
+
+  `
+  CREATE TABLE IF NOT EXISTS consent_grants (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    tool TEXT,
+    category TEXT,
+    constraints_json TEXT NOT NULL DEFAULT '{}',
+    max_uses INTEGER NOT NULL,
+    uses INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    reason TEXT,
+    created_by TEXT NOT NULL DEFAULT 'operator',
+    signature TEXT NOT NULL,
+    created TEXT NOT NULL,
+    revoked TEXT
+  );
+  CREATE INDEX IF NOT EXISTS consent_grants_active ON consent_grants(status, expires_at);
+  CREATE INDEX IF NOT EXISTS consent_grants_scope ON consent_grants(scope, tool);
+  `,
 ];
 
 export class Store {

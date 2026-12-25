@@ -20,7 +20,9 @@
     "bench": "node bin/uas.js bench",
     "rubric": "node scripts/verify-rubric.js",
     "mcp": "node bin/uas-mcp.js serve",
-    "verify:ide": "node scripts/verify-vaughn-ide.mjs"
+    "verify:ide": "node scripts/verify-vaughn-ide.mjs",
+    "verify:skydive": "node scripts/verify-skydive.mjs",
+    "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
   },
   "keywords": [
     "agents",

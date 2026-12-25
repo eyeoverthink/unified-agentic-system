@@ -257,7 +257,12 @@ export class ToolRegistry {
     const policyAuto = this.policy?.checkToolAutoApprove
       ? this.policy.checkToolAutoApprove(name, ctx.permissionMode)
       : { autoApprove: false };
-    const needsWrit = (!floor.allow && floor.requireApproval) || (tool.risk === 'approval' && !policyAuto.autoApprove);
+    const floorNeedsWrit = !floor.allow && floor.requireApproval;
+    const ordinaryApproval = tool.risk === 'approval' && !policyAuto.autoApprove;
+    const consentGrant = ordinaryApproval && !floorNeedsWrit && this.approvals?.consumeGrant
+      ? this.approvals.consumeGrant(name, safeArgs, { agentId: ctx.agentId })
+      : null;
+    const needsWrit = floorNeedsWrit || (ordinaryApproval && !consentGrant);
 
     if (needsWrit) {
       if (!this.approvals) {

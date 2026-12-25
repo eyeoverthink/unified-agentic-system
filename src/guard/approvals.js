@@ -2,9 +2,46 @@
 // When an agent wants an approval-class tool, the call is parked as a pending approval.
 // A human approves -> the agency mints a writ bound to (tool, sha256(args)), valid 10 minutes, usable once.
 // The tool executor refuses approval-class calls without a valid, unconsumed writ.
+import { posix as posixPath } from 'node:path';
+
 import { newId, nowIso, sha256, canonical } from '../core/util.js';
 
 const WRIT_TTL_MS = 10 * 60 * 1000;
+const WORKSPACE_WRITE_TOOLS = new Set(['write', 'fs_write', 'edit', 'apply_patch', 'notebook_edit']);
+const EXEC_GRANT_TOOLS = new Set(['exec', 'shell']);
+const GRANT_SCOPES = new Set(['tool', 'workspace-write', 'exec']);
+
+function shellCommandCovered(command, prefixes) {
+  const cmd = String(command || '').trim().toLowerCase();
+  if (!cmd || !Array.isArray(prefixes) || !prefixes.length) return false;
+  return prefixes.some((raw) => {
+    const prefix = String(raw || '').trim().toLowerCase();
+    if (!prefix) return false;
+    if (cmd !== prefix && !cmd.startsWith(`${prefix} `)) return false;
+    const rest = cmd.slice(prefix.length);
+    // Prefix consent is deliberately conservative: shell composition or substitution is not covered.
+    return !/[;&|<>\n\r`]|\$\(/.test(rest);
+  });
+}
+
+function normalizeConsentPath(value) {
+  const raw = String(value || '').trim().replaceAll('\\', '/');
+  if (!raw) return "";
+  const normalized = posixPath.normalize(raw).replace(/^[.][/]/, '');
+  return normalized === '.' ? '' : normalized;
+}
+
+function pathCovered(args, prefixes) {
+  if (!Array.isArray(prefixes) || !prefixes.length) return true;
+  const rel = normalizeConsentPath(args?.path || args?.filePath || args?.file);
+  if (!rel || rel === '..' || rel.startsWith('../')) return false;
+  return prefixes.some((raw) => {
+    let prefix = normalizeConsentPath(raw).replace(/^[/]+/, '');
+    while (prefix.length > 1 && prefix.endsWith('/')) prefix = prefix.slice(0, -1);
+    return prefix && prefix !== '..' && !prefix.startsWith('../') && (rel === prefix || rel.startsWith(`${prefix}/`));
+  });
+}
+
 
 export class Approvals {
   constructor({ store, keyring, ledger, bus }) {
@@ -91,5 +128,180 @@ export class Approvals {
     this.store.run("UPDATE approvals SET status = 'consumed' WHERE id = ?", writ.approvalId);
     this.ledger.append('writ.consume', { writ: writ.id, tool }, 'agency');
     return { ok: true };
+  }
+
+  #grantPayload(grant) {
+    return {
+      id: grant.id,
+      scope: grant.scope,
+      tool: grant.tool || null,
+      category: grant.category || null,
+      constraints: grant.constraints || {},
+      maxUses: grant.maxUses,
+      uses: grant.uses,
+      expiresAt: grant.expiresAt,
+      status: grant.status,
+      reason: grant.reason || '',
+      createdBy: grant.createdBy || 'operator',
+      created: grant.created,
+      revoked: grant.revoked || null,
+    };
+  }
+
+  #signGrant(grant) {
+    return this.keyring.get('agency').sign(this.#grantPayload(grant));
+  }
+
+  #verifyGrant(grant) {
+    if (!grant?.signature) return false;
+    return this.keyring.get('agency').verify(this.#grantPayload(grant), grant.signature);
+  }
+
+  #rowToGrant(row) {
+    if (!row) return null;
+    let constraints = {};
+    try { constraints = JSON.parse(row.constraints_json || '{}'); } catch { constraints = {}; }
+    return {
+      id: row.id,
+      scope: row.scope,
+      tool: row.tool,
+      category: row.category,
+      constraints,
+      maxUses: row.max_uses,
+      uses: row.uses,
+      expiresAt: row.expires_at,
+      status: row.status,
+      reason: row.reason || '',
+      createdBy: row.created_by || 'operator',
+      signature: row.signature,
+      created: row.created,
+      revoked: row.revoked || null,
+    };
+  }
+
+  #publicGrant(grant) {
+    if (!grant) return null;
+    return {
+      id: grant.id,
+      scope: grant.scope,
+      tool: grant.tool,
+      category: grant.category,
+      constraints: grant.constraints,
+      maxUses: grant.maxUses,
+      uses: grant.uses,
+      remainingUses: Math.max(0, grant.maxUses - grant.uses),
+      expiresAt: grant.expiresAt,
+      status: grant.status,
+      reason: grant.reason,
+      createdBy: grant.createdBy,
+      created: grant.created,
+      revoked: grant.revoked,
+      signatureValid: this.#verifyGrant(grant),
+      signaturePrefix: String(grant.signature || '').slice(0, 16),
+    };
+  }
+
+  /** Create a signed, bounded operator consent grant. Grants never bypass SafetyFloors. */
+  createGrant({
+    scope,
+    tool = null,
+    category = null,
+    constraints = {},
+    maxUses = 20,
+    ttlMinutes = 60,
+    reason = '',
+    createdBy = 'operator',
+  } = {}) {
+    if (!GRANT_SCOPES.has(scope)) throw new Error(`Unsupported consent scope "${scope}". Expected tool, workspace-write, or exec.`);
+    if (scope === 'tool' && !/^[a-z][a-z0-9_.-]{1,64}$/.test(String(tool || ''))) throw new Error('tool-scoped consent requires a valid exact tool name');
+    if (scope === 'exec' && (!Array.isArray(constraints.commandPrefixes) || !constraints.commandPrefixes.length)) {
+      throw new Error('exec consent requires at least one conservative command prefix');
+    }
+    const now = Date.now();
+    const grant = {
+      id: newId('consent'),
+      scope,
+      tool: tool || null,
+      category: category || null,
+      constraints: constraints && typeof constraints === 'object' ? constraints : {},
+      maxUses: Math.max(1, Math.min(500, Number(maxUses) || 1)),
+      uses: 0,
+      expiresAt: new Date(now + Math.max(1, Math.min(480, Number(ttlMinutes) || 60)) * 60000).toISOString(),
+      status: 'active',
+      reason: String(reason || '').slice(0, 1000),
+      createdBy: String(createdBy || 'operator').slice(0, 120),
+      created: nowIso(),
+      revoked: null,
+    };
+    grant.signature = this.#signGrant(grant);
+    this.store.run(
+      `INSERT INTO consent_grants (id, scope, tool, category, constraints_json, max_uses, uses, expires_at, status, reason, created_by, signature, created, revoked)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      grant.id, grant.scope, grant.tool, grant.category, JSON.stringify(grant.constraints), grant.maxUses, grant.uses,
+      grant.expiresAt, grant.status, grant.reason, grant.createdBy, grant.signature, grant.created, grant.revoked,
+    );
+    this.ledger.append('consent.grant', { id: grant.id, scope: grant.scope, tool: grant.tool, maxUses: grant.maxUses, expiresAt: grant.expiresAt }, grant.createdBy);
+    this.bus?.publish('consent.grant', this.#publicGrant(grant));
+    return this.#publicGrant(grant);
+  }
+
+  listGrants({ includeInactive = false, limit = 100 } = {}) {
+    const rows = this.store.all(`SELECT * FROM consent_grants ORDER BY created DESC LIMIT ${Math.min(500, Math.max(1, limit | 0))}`);
+    return rows.map((row) => this.#publicGrant(this.#rowToGrant(row))).filter((grant) => includeInactive || grant.status === 'active');
+  }
+
+  getGrant(id) {
+    return this.#publicGrant(this.#rowToGrant(this.store.get('SELECT * FROM consent_grants WHERE id = ?', id)));
+  }
+
+  revokeGrant(id, by = 'operator') {
+    const grant = this.#rowToGrant(this.store.get('SELECT * FROM consent_grants WHERE id = ?', id));
+    if (!grant) throw new Error(`consent grant ${id} not found`);
+    if (grant.status === 'revoked') return this.#publicGrant(grant);
+    grant.status = 'revoked';
+    grant.revoked = nowIso();
+    grant.signature = this.#signGrant(grant);
+    this.store.run('UPDATE consent_grants SET status = ?, revoked = ?, signature = ? WHERE id = ?', grant.status, grant.revoked, grant.signature, id);
+    this.ledger.append('consent.revoke', { id, by }, by);
+    this.bus?.publish('consent.revoke', { id, by });
+    return this.#publicGrant(grant);
+  }
+
+  #grantMatches(grant, tool, args = {}) {
+    if (!grant || grant.status !== 'active') return false;
+    if (!this.#verifyGrant(grant)) return false;
+    if (Date.parse(grant.expiresAt) <= Date.now()) return false;
+    if (grant.uses >= grant.maxUses) return false;
+    if (grant.scope === 'tool') return grant.tool === tool;
+    if (grant.scope === 'workspace-write') {
+      if (!WORKSPACE_WRITE_TOOLS.has(tool)) return false;
+      return pathCovered(args, grant.constraints?.pathPrefixes);
+    }
+    if (grant.scope === 'exec') {
+      if (!EXEC_GRANT_TOOLS.has(tool)) return false;
+      return shellCommandCovered(args?.command, grant.constraints?.commandPrefixes);
+    }
+    return false;
+  }
+
+  /** Consume one use from the first valid matching grant. Returns null when no grant covers this exact call. */
+  consumeGrant(tool, args = {}, { agentId = null } = {}) {
+    const rows = this.store.all("SELECT * FROM consent_grants WHERE status = 'active' ORDER BY created ASC LIMIT 100");
+    for (const row of rows) {
+      const grant = this.#rowToGrant(row);
+      if (!this.#grantMatches(grant, tool, args)) continue;
+      return this.store.tx(() => {
+        const fresh = this.#rowToGrant(this.store.get('SELECT * FROM consent_grants WHERE id = ?', grant.id));
+        if (!this.#grantMatches(fresh, tool, args)) return null;
+        fresh.uses += 1;
+        if (fresh.uses >= fresh.maxUses) fresh.status = 'exhausted';
+        fresh.signature = this.#signGrant(fresh);
+        this.store.run('UPDATE consent_grants SET uses = ?, status = ?, signature = ? WHERE id = ?', fresh.uses, fresh.status, fresh.signature, fresh.id);
+        this.ledger.append('consent.consume', { id: fresh.id, tool, agentId, uses: fresh.uses, maxUses: fresh.maxUses }, agentId || 'agency');
+        this.bus?.publish('consent.consume', { id: fresh.id, tool, agentId, uses: fresh.uses, maxUses: fresh.maxUses });
+        return this.#publicGrant(fresh);
+      });
+    }
+    return null;
   }
 }

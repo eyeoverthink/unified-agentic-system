@@ -82,16 +82,28 @@ Scott OS itself exposes streamable HTTP MCP at `/mcp` and stdio MCP through:
 node bin/uas-mcp.js serve
 ```
 
-### 7. Universal tool console
+### 7. Approval tiers and bounded consent
 
-- Lists the complete Scott OS tool catalog reported by `GET /api/tools` (139 tools in the current runtime).
+The IDE consent panel can create signed, revocable consent grants for bounded low-risk repetition:
+
+- one exact tool (deliberately broad for that tool; prefer constrained write/command grants when possible);
+- workspace writes beneath approved path prefixes;
+- shell commands beneath approved executable/command prefixes.
+
+Grants have a maximum use count, a time limit, and transactional consumption. They never waive SafetyFloors blocks for payment-like actions, destructive or production operations, sensitive paths, shell composition, or repeat-loop protection. Broad workspace consent still does not permit `.env` or other sensitive writes. Shell-prefix consent deliberately rejects shell composition/substitution instead of pretending composed commands are covered.
+
+The point is practical: Vaughn can approve a narrow repeated action once without approving every harmless step, while dangerous actions remain explicitly gated.
+
+### 8. Universal tool console
+
+- Lists the complete Scott OS tool catalog reported by `GET /api/tools` (169 tools in the current runtime).
 - Generates a small JSON argument template from each tool schema.
 - Executes tools through the same `POST /api/tools/:name/call` boundary used by agents.
 - Approval-class tools still pause for operator approval and a signed single-use writ.
 
 This is the direct power-user surface for the runtime's full ability set. It is deliberately explicit: the operator sees the exact tool name and JSON arguments before execution.
 
-### 8. Automation sidecar panel
+### 9. Automation sidecar panel
 
 The IDE can render, write, and import an OpenBot-style `sidecar.json` automation definition.
 
@@ -120,14 +132,38 @@ Minimal shape:
 
 Wildcard grants such as `command(*)`, `read_file(*)`, `write_file(*)`, `mcp(*)`, and `allow(*)` are rejected by the runtime.
 
+## Skydive visible operator
+
+The separate **Skydive Operator** tab is part of the same authenticated runtime. It adds visible browser control and Windows desktop control:
+
+- real Edge/Chrome pixels and semantic browser refs;
+- visible click/type/key/scroll participation;
+- bounded one-approval browser interaction sessions;
+- real Windows virtual-screen capture;
+- real cursor, click, Unicode typing, keyboard, and scroll injection;
+- Windows UI Automation semantic desktop refs;
+- optional input rectangles;
+- action streams and ZIP evidence export.
+
+Read the strict capability and model-quality boundary in [`docs/SKYDIVE.md`](SKYDIVE.md). The desktop driver is Windows-only. macOS and Linux desktop input are not implemented.
+
 ## Verification commands
 
 ```bash
 # Isolated API integration test for files, approvals, mounted roots, terminal, MCP, and sidecar import
 node --test test/personal-ide.test.js
 
-# Real headless-browser smoke test: authenticated UI, tree/root mounting, multi-tab editor, terminal, tool console, MCP, sidecar
+# Real headless-browser smoke test: authenticated UI, tree/root mounting, multi-tab editor, terminal, consent, tool console, MCP, sidecar
 npm run verify:ide
+
+# Skydive browser operator smoke
+npm run verify:skydive
+
+# Real owned-window Windows input proof; moves the real cursor inside the temporary harness
+npm run verify:desktop-input -- --i-understand
+
+# Optional real-model desktop planner proof
+npm run verify:desktop-input -- --i-understand --neural
 
 # Full verification
 npm test
@@ -146,6 +182,7 @@ npm run rubric
 - The explorer starts in the sandbox workspace, not arbitrary host disks. Additional roots require explicit approval.
 - Agent inference is not guaranteed by the UI test. It depends on configured local/provider models.
 - Electron launches the same authenticated web workbench; native Electron packaging has not been re-verified for this IDE change.
+- Skydive desktop autonomy is experimental; semantic UI Automation is real, but unrestricted visual planning by small local models is not trustworthy yet.
 
 ## Security notes
 

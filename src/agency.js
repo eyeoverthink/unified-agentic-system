@@ -73,6 +73,9 @@ import { BrowserIdentity } from './sandbox/browser-identity.js';
 import { BrowserCdp, BrowserPreviewProxy } from './sandbox/browser-cdp.js';
 import { ComputerUse } from './sandbox/computer-use.js';
 import { RemoteDesktop } from './sandbox/remote-desktop.js';
+import { VisualOperator } from './skydive/visual-operator.js';
+import { DesktopBridge } from './skydive/desktop-bridge.js';
+import { registerSkydiveTools } from './skydive/tools.js';
 import { DevWorktrees } from './dev/worktrees.js';
 import { PrReview } from './dev/pr-review.js';
 import { PrepushScanner } from './dev/prepush.js';
@@ -320,6 +323,9 @@ export class Agency {
     this.previewProxy = new BrowserPreviewProxy({ sandbox: this.sandbox });
     this.cua = new ComputerUse({ driver: 'loopback', ledger: this.ledger, bus: this.bus });
     this.remoteDesktop = new RemoteDesktop({ cua: this.cua, ledger: this.ledger, bus: this.bus });
+    this.skydive = new VisualOperator({ home: this.cfg.home, cfg: this.cfg, sandbox: this.sandbox, router: this.router, ledger: this.ledger, bus: this.bus, approvals: this.approvals, policy: this.policy });
+    this.desktopBridge = new DesktopBridge({ home: this.cfg.home, router: this.router, ledger: this.ledger, bus: this.bus });
+    this.skydive.desktopBridge = this.desktopBridge;
     this.agentDb = new AgentDbSandbox({ cfg: this.cfg, home: this.cfg.home, ledger: this.ledger });
 
     const devWorktrees = new DevWorktrees({ cfg: this.cfg, store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
@@ -432,6 +438,7 @@ export class Agency {
       skillFoundry: this.skillFoundry,
       workspaceDir: this.cfg.workspaceDir,
     });
+    registerSkydiveTools(this.tools, { skydive: this.skydive, desktop: this.desktopBridge });
     registerWorkflowTools(this.tools, { workflows: this.workflows });
     registerSchedulerTools(this.tools, { scheduler: this.automation.scheduler });
     const m5RegistryAdapter = {
@@ -753,6 +760,8 @@ export class Agency {
     try { this.agentDb.closeAll(); } catch { /* ignore */ }
     try { this.sandbox.shutdown(); } catch { /* ignore */ }
     try { this.remoteDesktop.shutdown(); } catch { /* ignore */ }
+    try { await this.skydive.closeAll(); } catch { /* ignore */ }
+    try { await this.desktopBridge.closeAll(); } catch { /* ignore */ }
     try { this.channels.shutdown(); } catch { /* ignore */ }
     try { await this.previewProxy.close(); } catch { /* ignore */ }
     try { await this.dev.tickets.mockServer?.close(); } catch { /* ignore */ }

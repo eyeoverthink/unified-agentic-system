@@ -1,0 +1,377 @@
+export function registerSkydiveTools(registry, { skydive, desktop }) {
+  const sessionIdParam = { type: 'string', maxLength: 80 };
+
+  registry.register({
+    name: 'skydive_capabilities',
+    category: 'visual',
+    description: 'Report real visual-operator capabilities and honest limits.',
+    run: () => skydive.capabilities(),
+  });
+
+  registry.register({
+    name: 'skydive_list',
+    category: 'visual',
+    description: 'List visible browser operator sessions, action history, runs, frames, and human-step requests.',
+    run: () => skydive.list(),
+  });
+
+  registry.register({
+    name: 'skydive_start',
+    category: 'visual',
+    risk: 'approval',
+    description: 'Launch a real Chromium/Edge visual session. One approval creates a bounded session where low-risk click/type/scroll actions can run without repeated approval; payment and sensitive fields still stop for the human.',
+    params: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', maxLength: 1200 },
+        headless: { type: 'boolean' },
+        width: { type: 'number' },
+        height: { type: 'number' },
+        profileKey: { type: 'string', maxLength: 40 },
+        isolated: { type: 'boolean' },
+        allowInteraction: { type: 'boolean' },
+        consentMinutes: { type: 'number' },
+        actionBudget: { type: 'number' },
+      },
+    },
+    timeoutMs: 45000,
+    run: async (args) => skydive.start(args),
+  });
+
+  registry.register({
+    name: 'skydive_renew_consent',
+    category: 'visual',
+    risk: 'approval',
+    description: 'Renew bounded interaction consent for an existing visual session after its time or action budget expires.',
+    params: {
+      type: 'object',
+      required: ['sessionId'],
+      properties: {
+        sessionId: sessionIdParam,
+        minutes: { type: 'number' },
+        actionBudget: { type: 'number' },
+      },
+    },
+    run: ({ sessionId, minutes, actionBudget }) => skydive.renewConsent(sessionId, { minutes, actionBudget }),
+  });
+
+  registry.register({
+    name: 'skydive_stop',
+    category: 'visual',
+    description: 'Stop a visual operator browser session.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: sessionIdParam } },
+    run: async ({ sessionId }) => skydive.stop(sessionId),
+  });
+
+  registry.register({
+    name: 'skydive_navigate',
+    category: 'visual',
+    egress: true,
+    description: 'Navigate the managed visible browser to an approved http(s), loopback, about, or data URL.',
+    params: {
+      type: 'object',
+      required: ['sessionId', 'url'],
+      properties: { sessionId: sessionIdParam, url: { type: 'string', maxLength: 1200 } },
+    },
+    run: async ({ sessionId, url }) => skydive.navigate(sessionId, url, { actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'skydive_screenshot',
+    category: 'visual',
+    description: 'Capture the current real browser pixels as a PNG frame and store it in the session artifact log.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: sessionIdParam } },
+    run: async ({ sessionId }) => skydive.screenshot(sessionId, { actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'skydive_extract',
+    category: 'visual',
+    description: 'Extract semantic visible page elements with stable vN refs, bounding boxes, field labels, and honest sensitive-field flags.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: sessionIdParam } },
+    run: async ({ sessionId }) => skydive.extract(sessionId, { actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'skydive_click',
+    category: 'visual',
+    description: 'Click a semantic ref or pixel coordinate inside the consented visible browser session.',
+    params: {
+      type: 'object',
+      required: ['sessionId'],
+      properties: {
+        sessionId: sessionIdParam,
+        ref: { type: 'string', maxLength: 20 },
+        x: { type: 'number' },
+        y: { type: 'number' },
+        double: { type: 'boolean' },
+        button: { type: 'string', enum: ['left', 'right', 'middle'] },
+      },
+    },
+    run: async (args) => skydive.click(args.sessionId, { ...args, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'skydive_type',
+    category: 'visual',
+    description: 'Type non-secret text into a semantic field or focused location inside the consented visible browser session.',
+    params: {
+      type: 'object',
+      required: ['sessionId', 'text'],
+      properties: {
+        sessionId: sessionIdParam,
+        ref: { type: 'string', maxLength: 20 },
+        x: { type: 'number' },
+        y: { type: 'number' },
+        text: { type: 'string', maxLength: 8000 },
+      },
+    },
+    run: async (args) => skydive.type(args.sessionId, { ...args, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'skydive_key',
+    category: 'visual',
+    description: 'Send a keyboard key inside the consented visible browser session.',
+    params: {
+      type: 'object',
+      required: ['sessionId', 'key'],
+      properties: { sessionId: sessionIdParam, key: { type: 'string', maxLength: 32 } },
+    },
+    run: async ({ sessionId, key }) => skydive.key(sessionId, { key, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'skydive_scroll',
+    category: 'visual',
+    description: 'Scroll inside the consented visible browser session.',
+    params: {
+      type: 'object',
+      required: ['sessionId'],
+      properties: {
+        sessionId: sessionIdParam,
+        x: { type: 'number' },
+        y: { type: 'number' },
+        dx: { type: 'number' },
+        dy: { type: 'number' },
+      },
+    },
+    run: async (args) => skydive.scroll(args.sessionId, { ...args, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'skydive_evaluate',
+    category: 'visual',
+    risk: 'approval',
+    description: 'Evaluate JavaScript inside the visible browser page. Always requires exact approval because it is arbitrary page control.',
+    params: {
+      type: 'object',
+      required: ['sessionId', 'expression'],
+      properties: { sessionId: sessionIdParam, expression: { type: 'string', maxLength: 20000 } },
+    },
+    run: async ({ sessionId, expression }) => skydive.evaluate(sessionId, expression, { actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'skydive_run_task',
+    category: 'visual',
+    description: 'Run a bounded visual task loop in the consented browser: observe pixels and semantic refs, choose one action, execute it visibly, and log every step.',
+    params: {
+      type: 'object',
+      required: ['sessionId', 'task'],
+      properties: {
+        sessionId: sessionIdParam,
+        task: { type: 'string', maxLength: 6000 },
+        maxSteps: { type: 'number' },
+        model: { type: 'string', maxLength: 120 },
+        visionModel: { type: 'string', maxLength: 120 },
+        vision: { type: 'boolean' },
+        privacy: { type: 'string', enum: ['normal', 'private', 'sealed'] },
+      },
+    },
+    timeoutMs: 240000,
+    run: async (args) => skydive.runTask(args.sessionId, args),
+  });
+
+  registry.register({
+    name: 'skydive_export',
+    category: 'visual',
+    description: 'Export a visual session as a zip containing manifest, action JSONL, run history, and captured PNG frames.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: sessionIdParam } },
+    run: async ({ sessionId }) => skydive.exportSession(sessionId),
+  });
+
+  registry.register({
+    name: 'skydive_resolve_human_step',
+    category: 'visual',
+    description: 'Mark a Skydive human-intervention request completed or cancelled after the operator acts in the visible browser.',
+    params: {
+      type: 'object',
+      required: ['sessionId', 'stepId'],
+      properties: {
+        sessionId: sessionIdParam,
+        stepId: { type: 'string', maxLength: 80 },
+        resolution: { type: 'string', enum: ['completed', 'cancelled'] },
+      },
+    },
+    run: ({ sessionId, stepId, resolution }) => skydive.resolveHumanStep(sessionId, stepId, resolution || 'completed'),
+  });
+  registry.register({
+    name: 'desktop_capabilities',
+    category: 'desktop',
+    description: 'Report real OS desktop capture/input capabilities and honest platform limits.',
+    run: () => desktop.capabilities(),
+  });
+
+  registry.register({
+    name: 'desktop_list',
+    category: 'desktop',
+    description: 'List bounded real desktop control sessions, action history, frames, and consent use.',
+    run: () => desktop.list(),
+  });
+
+  registry.register({
+    name: 'desktop_start',
+    category: 'desktop',
+    risk: 'approval',
+    description: 'Start real OS desktop cursor/click/keyboard control. One explicit approval grants a short time- and action-bounded consent window; every input is logged and captured.',
+    params: {
+      type: 'object',
+      properties: {
+        consentMinutes: { type: 'number' },
+        actionBudget: { type: 'number' },
+        inputBounds: {
+          type: 'object',
+          properties: {
+            x: { type: 'number' },
+            y: { type: 'number' },
+            width: { type: 'number' },
+            height: { type: 'number' },
+          },
+        },
+      },
+    },
+    timeoutMs: 20000,
+    run: async (args) => desktop.start(args),
+  });
+
+  registry.register({
+    name: 'desktop_renew_consent',
+    category: 'desktop',
+    risk: 'approval',
+    description: 'Renew the short consent window for an existing real desktop control session.',
+    params: {
+      type: 'object',
+      required: ['sessionId'],
+      properties: { sessionId: sessionIdParam, minutes: { type: 'number' }, actionBudget: { type: 'number' } },
+    },
+    run: ({ sessionId, minutes, actionBudget }) => desktop.renewConsent(sessionId, { minutes, actionBudget }),
+  });
+
+  registry.register({
+    name: 'desktop_capture',
+    category: 'desktop',
+    description: 'Capture the real virtual desktop pixels as a PNG frame inside a started desktop-control session.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: sessionIdParam, clip: { type: 'object' } } },
+    timeoutMs: 20000,
+    run: async ({ sessionId, clip }) => desktop.capture(sessionId, { actor: 'agent', clip }),
+  });
+
+  registry.register({
+    name: 'desktop_inspect',
+    category: 'desktop',
+    risk: 'read',
+    description: 'Extract Windows UI Automation semantic controls inside the active desktop session or approved input rectangle. Sensitive-looking control values are redacted.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: sessionIdParam, clip: { type: 'object' } } },
+    run: async (args) => desktop.inspect(args.sessionId, { actor: 'agent', clip: args.clip || null }),
+  });
+
+  registry.register({
+    name: 'desktop_move',
+    category: 'desktop',
+    description: 'Move the real OS cursor inside a consented desktop-control session.',
+    params: { type: 'object', required: ['sessionId', 'x', 'y'], properties: { sessionId: sessionIdParam, x: { type: 'number' }, y: { type: 'number' } } },
+    run: async (args) => desktop.move(args.sessionId, { ...args, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_click',
+    category: 'desktop',
+    description: 'Click a semantic desktop control ref or real OS pixel coordinates inside a consented desktop-control session.',
+    params: {
+      type: 'object',
+      required: ['sessionId'],
+      properties: {
+        sessionId: sessionIdParam,
+        ref: { type: 'string' },
+        x: { type: 'number' },
+        y: { type: 'number' },
+        button: { type: 'string', enum: ['left', 'right', 'middle'] },
+        double: { type: 'boolean' },
+      },
+    },
+    run: async (args) => desktop.click(args.sessionId, { ...args, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_type',
+    category: 'desktop',
+    description: 'Type text through the real OS keyboard inside a consented desktop-control session. The typed value itself is never written to the action log.',
+    params: { type: 'object', required: ['sessionId', 'text'], properties: { sessionId: sessionIdParam, ref: { type: 'string' }, text: { type: 'string', maxLength: 4000 } } },
+    run: async (args) => desktop.type(args.sessionId, { ...args, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_key',
+    category: 'desktop',
+    description: 'Send a real OS keyboard key or supported Ctrl shortcut inside a consented desktop-control session.',
+    params: { type: 'object', required: ['sessionId', 'key'], properties: { sessionId: sessionIdParam, key: { type: 'string', maxLength: 32 } } },
+    run: async (args) => desktop.key(args.sessionId, { ...args, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_scroll',
+    category: 'desktop',
+    description: 'Scroll at real OS pixel coordinates inside a consented desktop-control session.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: sessionIdParam, x: { type: 'number' }, y: { type: 'number' }, dy: { type: 'number' } } },
+    run: async (args) => desktop.scroll(args.sessionId, { ...args, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_run_task',
+    category: 'desktop',
+    description: 'Run a bounded autonomous real-desktop visual task loop: capture pixels and semantic controls, choose one ref/coordinate/key action, execute it visibly, and log every step within the session consent budget.',
+    params: {
+      type: 'object',
+      required: ['sessionId', 'task'],
+      properties: {
+        sessionId: sessionIdParam,
+        task: { type: 'string', maxLength: 6000 },
+        maxSteps: { type: 'number' },
+        model: { type: 'string', maxLength: 120 },
+        visionModel: { type: 'string', maxLength: 120 },
+        vision: { type: 'boolean' },
+        privacy: { type: 'string', enum: ['normal', 'private', 'sealed'] },
+      },
+    },
+    timeoutMs: 240000,
+    run: async (args) => desktop.runTask(args.sessionId, args),
+  });
+
+  registry.register({
+    name: 'desktop_export',
+    category: 'desktop',
+    description: 'Export a desktop-control session as a zip containing manifest, action JSONL, and captured PNG frames.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: sessionIdParam } },
+    run: async ({ sessionId }) => desktop.exportSession(sessionId),
+  });
+
+  registry.register({
+    name: 'desktop_stop',
+    category: 'desktop',
+    description: 'Stop a real desktop control session and close its native input bridge.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: sessionIdParam } },
+    run: async ({ sessionId }) => desktop.stop(sessionId, { actor: 'agent' }),
+  });
+
+}

@@ -1,0 +1,217 @@
+# Skydive Visual Operator — visible browser and real desktop control
+
+**Owner brand:** Vaughn D. Scott · eyeoverthink® Productions LLC  
+**Runtime:** Scott OS / Unified Agentic System  
+**Boundary:** visible operation, bounded consent, signed evidence, no hidden terminal-only automation
+
+Skydive is the visible-operator surface inside Vaughn IDE / Scott OS. It exists so Vaughn can watch the work instead of receiving only a terminal summary. It has two related lanes:
+
+1. **Browser visual operator** — a managed Edge/Chrome window driven through the Chrome DevTools Protocol.
+2. **Real Desktop Control** — actual Windows virtual-screen capture and real cursor/keyboard/mouse input injection.
+
+Neither lane is a general trustworthy autopilot yet. The infrastructure, evidence, consent boundaries, semantic extraction, and manual participation are real. Small local models are still unreliable as unrestricted visual planners.
+
+## Start it
+
+```bash
+npm start
+```
+
+Open `http://127.0.0.1:8790/`, authenticate locally, then choose **Skydive Operator** in the left navigation.
+
+The local API token is in `data/api-token`. Do not paste it into chat, source control, screenshots, or documentation.
+
+## Browser visual operator
+
+### What is real
+
+- Starts a real Microsoft Edge or Google Chrome process through CDP.
+- Can run visible or headless.
+- Captures real PNG pixels from the browser viewport.
+- Extracts visible interactive elements as stable session-local refs: `v1`, `v2`, …
+- Each extracted element carries role, label/text, selector, bounding rectangle, input metadata, editability, disabled state, and sensitive-field marking.
+- Supports direct manual participation:
+  - click a semantic ref;
+  - click pixel coordinates;
+  - type into a semantic editable ref;
+  - send browser keys;
+  - scroll;
+  - shift-click the screenshot to act on a real pixel.
+- Records a visible action stream with actor, sequence number, timestamp, action summary, and evidence metadata.
+- Stops for human intervention on password-like, one-time-code, card/payment-like, and other sensitive-looking fields.
+- Exports a ZIP evidence bundle containing the manifest, action JSONL, runs, and PNG frames.
+
+### Bounded browser consent
+
+`skydive_start` is approval-class. One explicit approval creates a bounded session:
+
+- default duration: 45 minutes;
+- default interaction budget: 250 input actions;
+- low-risk click/type/key/scroll actions inside that budget do not require another approval;
+- consent renewal requires another explicit approval;
+- the budget is a safety boundary, not permission to bypass payments, sensitive fields, or destructive confirmations.
+
+`skydive_evaluate` remains approval-class because arbitrary page JavaScript is powerful.
+
+### Browser planner truth
+
+The autonomous browser loop is:
+
+1. capture pixels;
+2. extract semantic refs and visible text;
+3. ask a model for exactly one JSON action;
+4. validate and execute that action;
+5. record evidence;
+6. stop on completion, failure, human need, budget exhaustion, or repeated no-progress behavior.
+
+Measured local-model reality:
+
+- `llama3.2:latest` repeated `type v1` in a simple form task.
+- `gemma3:latest` repeated click/type behavior in the same class of task.
+- `mistral:latest` repeated `type v1`.
+- Those direct planner runs took approximately 68–96 seconds each on this machine.
+
+Because weak local planners can become trapped, two narrow deterministic mechanisms exist:
+
+- a completion verifier for tasks phrased as “finish when the page says/shows X”;
+- a deterministic form-submit assist after proven planner error/repetition in a narrow simple-form situation.
+
+Evidence entries annotate these mechanisms. They are not general intelligence and must not be represented as model competence.
+
+Desktop runs have a separate narrow `deterministic-semantic-click-input` terminator for tasks that are only “click/press this one named target.” It verifies only that the selected semantic target matched the requested target and that click input was injected there. It does **not** prove the target application changed internal state unless the application exposes that change separately.
+
+## Real Desktop Control
+
+### What is real
+
+- Windows-only v1 driver.
+- Uses PowerShell plus `System.Windows.Forms`, `System.Drawing`, UI Automation, and user32-compatible input injection.
+- Captures the actual Windows virtual screen. When `inputBounds` exists, capture defaults to that approved rectangle; an operator can still request an explicit clip.
+- Injects real cursor movement, left/right/middle click, double-click, Unicode text, common keys, Ctrl chords, and mouse-wheel scrolling.
+- Types Unicode through `SendInput` rather than logging or simulating printable text as a brittle virtual-key sequence.
+- Typed text is not logged verbatim. Evidence records length and hash metadata.
+- Sessions are explicitly approved, time-bounded, and action-bounded.
+- Optional `inputBounds` can confine coordinate input to a rectangle such as:
+
+```json
+{ "x": 100, "y": 100, "width": 450, "height": 250 }
+```
+
+### Windows UI Automation semantic map
+
+Desktop control is no longer pixels alone. The bridge can inspect the window under the approved capture region through Windows UI Automation and return normalized refs: `d1`, `d2`, …
+
+Each element includes:
+
+- semantic ref;
+- control name;
+- control type;
+- bounding rectangle and absolute center coordinate;
+- enabled/offscreen state;
+- editable/clickable classification;
+- value metadata when exposed;
+- sensitive-looking value redaction.
+
+The autonomous planner is instructed to prefer `ref` actions over raw coordinates. The UI exposes the semantic map and lets Vaughn select a control ref for click, double-click, or typing.
+
+This is a foundation, not a complete accessibility model. Win32, WinForms, standard desktop applications, and many Electron/Chromium surfaces expose useful UI Automation data. Canvas-only applications, games, custom-drawn interfaces, some installers, and secure desktop prompts may expose little or nothing.
+
+### Real input proof
+
+`verify:desktop-input` creates a temporary owned WinForms test window with a textbox and button. It proves real OS input against that owned harness only.
+
+Verified behavior includes:
+
+- real focus;
+- real Ctrl+A chord delivery;
+- real Unicode typing;
+- text readback;
+- real cursor movement;
+- real button click;
+- clipped real-screen capture;
+- bounded autonomous-loop mechanics using a controlled planner;
+- optionally, the same loop driven by the real local neural planner instead of a scripted planner.
+
+The proof does **not** claim control of arbitrary unrelated applications. Ctrl+A reaches the owned harness; individual applications can implement editing shortcuts differently.
+
+Run it manually only when moving the real cursor inside the temporary harness is acceptable:
+
+```bash
+node scripts/verify-desktop-input.mjs --i-understand
+```
+
+The package script intentionally requires the explicit flag:
+
+```bash
+npm run verify:desktop-input -- --i-understand
+
+# Optional real-model owned-window proof; requires the local model and moves the real cursor
+npm run verify:desktop-input -- --i-understand --neural
+```
+
+## Measured desktop planner reality
+
+Controlled owned-window smoke results on this machine:
+
+- `qwen3:8b`, using the UI Automation semantic map without image input, selected `d2` (`proof button`), injected one real click, observed the visible `proof clicked 1` feedback, and completed in approximately 15.4 seconds in the first smoke. The repeatable `--neural` proof also passed with a two-step real-model run: click `d2`, then `done`.
+- `gemma3:latest`, using image input, repeatedly chose the same correct `d2`/coordinate click even after visible feedback and was stopped by the repeat guard in approximately 39.6 seconds. It is therefore useful as an experimental visual perceiver, not yet as a trusted autonomous desktop planner.
+- Earlier raw browser planner runs with `llama3.2:latest`, `gemma3:latest`, and `mistral:latest` repeated simple form actions rather than completing them.
+
+For that reason the desktop UI defaults to the semantic planner (`qwen3:8b` when installed) and leaves image-based planning explicitly marked experimental. The semantic result is a controlled proof of loop mechanics and target selection, not evidence of general desktop intelligence across arbitrary applications.
+
+## Security and consent boundaries
+
+- Desktop startup and renewal are approval-class.
+- Browser startup and renewal are approval-class.
+- Desktop capture/inspection are passive reads but stay inside the authenticated loopback runtime.
+- Coordinate input is checked against optional `inputBounds` before execution.
+- Invalid or out-of-bounds input does not consume consent.
+- Sensitive-looking desktop control values are redacted from inspection output.
+- Autonomous desktop typing requires a semantic editable ref; raw-focus typing remains manual/operator-only.
+- Autonomous desktop keys are limited to navigation/control keys. Printable-character key events and clipboard chords are reserved for Vaughn because they could bypass sensitive-field typing protection.
+- The agent cannot intentionally click a control ref marked sensitive; Vaughn must operate that control directly.
+- Autonomous browser typing likewise requires a semantic editable ref. Printable-character key events and clipboard chords are reserved for Vaughn in both browser and desktop lanes.
+- Password/payment/credential prompts still require Vaughn. UI Automation cannot reliably recognize every visual-only or custom-rendered danger.
+- Evidence exports can include screenshots. Do not export or share a session while private information is visible.
+- macOS and Linux desktop input are explicitly not implemented.
+
+## Verification commands
+
+```bash
+# Browser visual-operator API integration
+node --test test/skydive.test.js
+
+# Desktop bridge approval/consent/input-boundary/semantic-ref test
+node --test test/desktop-bridge.test.js
+
+# Consent grants and approval tiers
+node --test test/consent-grants.test.js
+
+# Real browser UI smoke; requires Edge/Chrome
+npm run verify:skydive
+
+# Vaughn IDE browser smoke, including bounded consent behavior
+npm run verify:ide
+
+# Real owned-window Windows input proof; moves the real cursor inside the temporary harness
+npm run verify:desktop-input -- --i-understand
+
+# Optional real-model version of the same proof
+npm run verify:desktop-input -- --i-understand --neural
+
+# Full checks
+npm test
+npm run selftest
+npm run rubric
+```
+
+## Honest current limits
+
+- Browser pixel streaming is periodic PNG capture/polling, not low-latency video.
+- Browser autonomous planning is only reliable for narrow simple cases and may depend on deterministic recovery.
+- Desktop autonomous planning is experimental. Semantic UI Automation improves targeting, but model quality remains unproven.
+- Raw `gemma3:latest` desktop vision behavior can target a semantic control yet still fail to recognize completion; do not treat vision output as trustworthy without independent evidence.
+- No semantic payment/password recognition exists for arbitrary image-only desktop interfaces.
+- No macOS or Linux desktop driver exists.
+- No persistent interactive PTY, debugger, LSP, Monaco editor, mobile mirror, media-generation graph, or continuous deployment loop is part of this milestone.
+- Approval prompts in the Skydive UI still use browser `confirm()` rather than a polished in-app approval center.

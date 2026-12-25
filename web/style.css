@@ -391,3 +391,91 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11px;
   white-space: nowrap;
 }
 .ide-root-btn.active { color: var(--color-accent); border-color: var(--color-accent); }
+
+.sky-shell { display: flex; flex-direction: column; gap: 12px; min-height: calc(100vh - 155px); }
+.sky-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: linear-gradient(135deg, rgba(56,189,248,.16), rgba(167,139,250,.12));
+  border: 1px solid var(--color-border); border-radius: var(--radius); padding: 12px 14px;
+}
+.sky-title { font-size: 20px; font-weight: 850; letter-spacing: .015em; }
+.sky-subtitle { color: var(--color-muted); font-size: 12px; margin-top: 3px; }
+.sky-status { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; font-size: 11px; color: var(--color-muted); }
+#sky-busy-badge { border: 1px solid var(--color-border); border-radius: 999px; padding: 3px 8px; background: var(--color-bg); }
+.sky-pill { display: inline-block; border: 1px solid var(--color-border); border-radius: 999px; padding: 2px 7px; margin-left: 4px; background: var(--color-bg); }
+.sky-pill.ok { color: var(--color-ok); border-color: var(--color-ok); }
+.sky-pill.warn { color: var(--color-warn); border-color: var(--color-warn); }
+.sky-pill.bad { color: var(--color-danger); border-color: var(--color-danger); }
+.sky-control { display: flex; flex-direction: column; gap: 8px; }
+.sky-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.sky-row input#sky-url { flex: 1; min-width: 260px; }
+.sky-row.compact { gap: 5px; }
+.sky-row.compact button { border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface-2); color: var(--color-text); padding: 5px 8px; cursor: pointer; font-size: 11px; }
+.sky-grid-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--color-muted); font-size: 12px; }
+.sky-grid-controls label { display: flex; align-items: center; gap: 5px; }
+.sky-grid-controls input[type="number"], .sky-panel input[type="number"] { width: 70px; padding: 4px 6px; font-size: 11px; }
+.sky-check { display: flex; align-items: center; gap: 5px; color: var(--color-muted); font-size: 12px; }
+.sky-check input { width: auto; }
+.sky-note { color: var(--color-muted); font-size: 11px; border-left: 3px solid var(--color-accent); padding-left: 8px; }
+.sky-main { display: grid; grid-template-columns: minmax(440px, 1.25fr) minmax(330px, .75fr); gap: 12px; min-height: 0; flex: 1; }
+.sky-left, .sky-right { min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+.sky-sessionbar { display: grid; grid-template-columns: 1fr auto auto auto; gap: 7px; align-items: center; }
+.sky-meta { color: var(--color-muted); font-size: 11px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.sky-viewport {
+  position: relative; min-height: 430px; max-height: 64vh; overflow: auto;
+  background: #020617; border: 1px solid var(--color-border); border-radius: var(--radius);
+  display: grid; place-items: center;
+}
+.sky-viewport img { display: none; width: 100%; height: auto; cursor: crosshair; image-rendering: auto; }
+.sky-screen-empty { color: var(--color-muted); font-size: 13px; min-height: 430px; display: grid; place-items: center; }
+.sky-frame-meta { color: var(--color-muted); font-size: 10px; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.sky-manual h3, .sky-panel h3 { margin: 0 0 7px; font-size: 13px; }
+.sky-panel {
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius);
+  padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 0;
+}
+.sky-panel textarea { width: 100%; resize: vertical; min-height: 74px; font-size: 12px; }
+.sky-list { display: flex; flex-direction: column; gap: 5px; max-height: 128px; overflow-y: auto; }
+.sky-elements { display: flex; flex-direction: column; gap: 4px; max-height: 270px; overflow-y: auto; }
+.sky-element {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 7px; align-items: center;
+  border: 1px solid var(--color-border); border-radius: 7px; padding: 5px; background: var(--color-bg); font-size: 11px;
+}
+.sky-element.sensitive { border-color: var(--color-warn); }
+.sky-element-main { min-width: 0; display: flex; flex-direction: column; }
+.sky-element-main strong, .sky-element-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sky-element-main span, .sky-element em { color: var(--color-muted); font-size: 10px; }
+.sky-element.sensitive em { color: var(--color-warn); font-style: normal; }
+.sky-ref { border: 1px solid var(--color-accent); color: var(--color-accent); background: transparent; border-radius: 5px; padding: 3px 5px; cursor: pointer; font-family: ui-monospace, monospace; font-size: 10px; }
+.sky-actions { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
+.sky-action {
+  display: grid; grid-template-columns: auto auto auto 1fr; gap: 6px; align-items: baseline;
+  background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 6px; padding: 5px; font-size: 10px;
+}
+.sky-action.bad { border-color: var(--color-danger); }
+.sky-action span { color: var(--color-accent); font-family: ui-monospace, monospace; }
+.sky-action em { color: var(--color-muted); font-style: normal; }
+.sky-action code { color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sky-run, .sky-human { border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-bg); padding: 6px; font-size: 11px; display: flex; flex-direction: column; gap: 3px; }
+.sky-run.completed strong { color: var(--color-ok); }
+.sky-run.failed strong, .sky-run.needs_human strong { color: var(--color-danger); }
+.sky-run span, .sky-human span { color: var(--color-muted); font-size: 10px; }
+.sky-human button { align-self: flex-start; padding: 3px 7px; font-size: 10px; }
+.sky-empty { color: var(--color-muted); font-size: 11px; padding: 7px; }
+.sky-output {
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius);
+  padding: 9px; max-height: 160px; overflow: auto;
+}
+@media (max-width: 980px) {
+  .sky-main { grid-template-columns: 1fr; }
+  .sky-viewport, .sky-screen-empty { min-height: 300px; }
+}
+
+.desk-shell { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
+.desk-header { background: linear-gradient(135deg, rgba(34,197,94,.12), rgba(56,189,248,.10)); }
+.desk-grid { display: grid; grid-template-columns: minmax(420px, 1.2fr) minmax(320px, .8fr); gap: 12px; }
+.desk-viewport { min-height: 300px; max-height: 48vh; }
+.desk-viewport img { width: 100%; height: auto; }
+@media (max-width: 980px) {
+  .desk-grid { grid-template-columns: 1fr; }
+}

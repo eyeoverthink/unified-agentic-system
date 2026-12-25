@@ -192,6 +192,8 @@ async function main() {
     const tabs = [
       { id: 'scott-os', file: '01-scott-os-workbench.png' },
       { id: 'ide', file: '09-vaughn-ide.png' },
+      { id: 'skydive', file: '10-skydive-operator.png' },
+      { id: null, file: '11-real-desktop-control.png', scrollSelector: '.desk-shell' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -202,9 +204,11 @@ async function main() {
     ];
 
     for (const tab of tabs) {
-      await cdp.send('Runtime.evaluate', {
-        expression: `document.querySelector('.nav-btn[data-tab="${tab.id}"]')?.click()`,
-      });
+      if (tab.id) {
+        await cdp.send('Runtime.evaluate', {
+          expression: `window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; document.querySelector('.nav-btn[data-tab="${tab.id}"]')?.click()`,
+        });
+      }
       if (tab.id === 'ide') {
         for (let i = 0; i < 20; i++) {
           const ready = await cdp.send('Runtime.evaluate', {
@@ -228,6 +232,11 @@ async function main() {
         await sleep(180);
         await cdp.send('Runtime.evaluate', {
           expression: `document.querySelector('#ide-tabs .ide-tab-open[data-path="personal/vaughn-ide-notes.md"]')?.click()`,
+        });
+      }
+      if (tab.scrollSelector) {
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.querySelector('${tab.scrollSelector}')?.scrollIntoView({ block: 'start' })`,
         });
       }
       await sleep(450);

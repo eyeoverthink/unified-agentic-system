@@ -169,13 +169,14 @@ export class OllamaProvider {
     return { url: this.url, served: [...served], onDisk: disk, notServed: missing, notes };
   }
 
-  async chat({ model, messages, json = false, temperature = 0.4, topP, maxTokens = 1024, signal, onToken, numCtx, seed }) {
+  async chat({ model, messages, json = false, temperature = 0.4, topP, maxTokens = 1024, signal, onToken, numCtx, seed, think }) {
     const t0 = Date.now();
     const body = {
       model,
       messages,
       stream: true,
       keep_alive: this.keepAlive,
+      ...(think === false ? { think: false } : think === true ? { think: true } : {}),
       options: {
         temperature,
         num_ctx: numCtx || this.numCtx,

@@ -87,6 +87,39 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
   add('POST', '/api/browser/submit-secret', async ({ body }) => a.browser.submitSecret(body.tabId || null, body));
   add('GET', '/api/cua/sources', () => a.cua.listCaptureSources());
   add('POST', '/api/cua/act', async ({ body }) => a.cua.act(body));
+
+  // ---------- Skydive Visual Operator (real Chromium/Edge CDP pixels + input) ----------
+  add('GET', '/api/skydive/capabilities', () => a.skydive.capabilities());
+  add('GET', '/api/skydive/sessions', () => a.skydive.list());
+  add('GET', '/api/skydive/sessions/:id', ({ params }) => found(a.skydive.get(params.id), 'skydive session'));
+  add('POST', '/api/skydive/sessions/:id/navigate', async ({ params, body }) => a.skydive.navigate(params.id, need(body.url, 'url required'), { actor: 'operator' }));
+  add('POST', '/api/skydive/sessions/:id/screenshot', async ({ params }) => a.skydive.screenshot(params.id, { actor: 'operator' }));
+  add('POST', '/api/skydive/sessions/:id/extract', async ({ params }) => a.skydive.extract(params.id, { actor: 'operator' }));
+  add('POST', '/api/skydive/sessions/:id/click', async ({ params, body }) => a.skydive.click(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/skydive/sessions/:id/type', async ({ params, body }) => a.skydive.type(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/skydive/sessions/:id/key', async ({ params, body }) => a.skydive.key(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/skydive/sessions/:id/scroll', async ({ params, body }) => a.skydive.scroll(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/skydive/sessions/:id/run', async ({ params, body }) => a.skydive.runTask(params.id, body || {}));
+  add('POST', '/api/skydive/sessions/:id/human-steps/:stepId/resolve', ({ params, body }) => a.skydive.resolveHumanStep(params.id, params.stepId, body.resolution || 'completed'));
+  add('POST', '/api/skydive/sessions/:id/renew-consent', ({ params, body }) => a.skydive.renewConsent(params.id, body || {}));
+  add('GET', '/api/skydive/sessions/:id/export', async ({ params }) => a.skydive.exportSession(params.id));
+  add('POST', '/api/skydive/sessions/:id/stop', async ({ params }) => a.skydive.stop(params.id, { actor: 'operator' }));
+
+  // ---------- Real OS Desktop Visual Operator (Windows v1; explicit bounded consent) ----------
+  add('GET', '/api/desktop/capabilities', () => a.desktopBridge.capabilities());
+  add('GET', '/api/desktop/sessions', () => a.desktopBridge.list());
+  add('GET', '/api/desktop/sessions/:id', ({ params }) => found(a.desktopBridge.get(params.id), 'desktop session'));
+  add('POST', '/api/desktop/sessions/:id/capture', async ({ params, body }) => a.desktopBridge.capture(params.id, { actor: 'operator', clip: body.clip || null }));
+  add('POST', '/api/desktop/sessions/:id/inspect', async ({ params, body }) => a.desktopBridge.inspect(params.id, { actor: 'operator', clip: body.clip || null }));
+  add('POST', '/api/desktop/sessions/:id/move', async ({ params, body }) => a.desktopBridge.move(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/click', async ({ params, body }) => a.desktopBridge.click(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/type', async ({ params, body }) => a.desktopBridge.type(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/key', async ({ params, body }) => a.desktopBridge.key(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/scroll', async ({ params, body }) => a.desktopBridge.scroll(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/run', async ({ params, body }) => a.desktopBridge.runTask(params.id, body || {}));
+  add('POST', '/api/desktop/sessions/:id/renew-consent', ({ params, body }) => a.desktopBridge.renewConsent(params.id, body || {}));
+  add('GET', '/api/desktop/sessions/:id/export', async ({ params }) => a.desktopBridge.exportSession(params.id));
+  add('POST', '/api/desktop/sessions/:id/stop', async ({ params }) => a.desktopBridge.stop(params.id, { actor: 'operator' }));
   add('GET', '/api/remote-desktop/sessions', () => a.remoteDesktop.listSessions());
   add('POST', '/api/remote-desktop/sessions', ({ body }) => a.remoteDesktop.createSession(body || {}));
   add('GET', '/api/agent-db/dbs', () => a.agentDb.listDbs());

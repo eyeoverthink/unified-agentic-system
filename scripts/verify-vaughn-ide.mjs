@@ -178,6 +178,16 @@ async function main() {
     const mcpVisible = await waitFor(cdp, `document.querySelector('#ide-panel-body')?.textContent.includes('MCP control')`);
     if (!mcpVisible) throw new Error('MCP panel did not render');
 
+    await evaluate(cdp, `document.querySelector('.ide-panel-tab[data-panel="consent"]')?.click()`);
+    const consentVisible = await waitFor(cdp, `document.querySelector('#ide-panel-body')?.textContent.includes('Approval tiers')`);
+    if (!consentVisible) throw new Error('consent panel did not render');
+    await evaluate(cdp, `document.querySelector('#ide-consent-exec')?.click()`);
+    const consentGranted = await waitFor(cdp, `document.querySelector('#ide-panel-body')?.textContent.includes('exec') && document.querySelector('#ide-panel-body')?.textContent.includes('active')`, 10000);
+    if (!consentGranted) throw new Error('bounded exec consent grant did not appear');
+    await evaluate(cdp, `window.confirm = () => false; document.querySelector('#ide-terminal-input').value='node --version'; document.querySelector('#ide-terminal-run')?.click()`);
+    const consentTerminalRan = await waitFor(cdp, `document.querySelector('#ide-terminal-output')?.textContent.includes('exitCode') && document.querySelector('#ide-terminal-output')?.textContent.includes('stdout')`, 15000);
+    if (!consentTerminalRan) throw new Error('bounded consent did not cover the repeated verification command');
+
     await evaluate(cdp, `document.querySelector('.ide-panel-tab[data-panel="sidecar"]')?.click()`);
     const sidecarVisible = await waitFor(cdp, `document.querySelector('#ide-sidecar-preview')?.textContent.includes('"builtin": "schedule')`);
     if (!sidecarVisible) throw new Error('sidecar preview did not render');
@@ -185,7 +195,7 @@ async function main() {
     const result = {
       ok: true,
       surface: 'Vaughn IDE',
-      verified: ['authenticated workbench', 'workspace tree', 'multi-tab file open in editor', 'dirty tab switching', 'editor session persistence', 'approval-backed terminal exec', 'project-root mount and root switching', 'universal tool console', 'MCP panel', 'sidecar preview'],
+      verified: ['authenticated workbench', 'workspace tree', 'multi-tab file open in editor', 'dirty tab switching', 'editor session persistence', 'approval-backed terminal exec', 'project-root mount and root switching', 'universal tool console', 'MCP panel', 'bounded consent grant for repeated verification command', 'sidecar preview'],
     };
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   } finally {

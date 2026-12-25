@@ -315,6 +315,18 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
   // ---------- Approvals, Memory, Facts, Watchdog, Ledger, Intelligence, Membrane, DNA ----------
   add('GET', '/api/approvals', ({ url }) => a.approvals.list(url.searchParams.get('status') || 'pending'));
   add('POST', '/api/approvals/:id', ({ params, body }) => a.approvals.decide(params.id, Boolean(body.approve), 'dashboard'));
+  add('GET', '/api/consent-grants', ({ url }) => a.approvals.listGrants({ includeInactive: url.searchParams.get('includeInactive') === '1', limit: +url.searchParams.get('limit') || 100 }));
+  add('POST', '/api/consent-grants', ({ body }) => a.approvals.createGrant({
+    scope: need(body.scope, 'scope required'),
+    tool: body.tool || null,
+    category: body.category || null,
+    constraints: body.constraints || {},
+    maxUses: body.maxUses,
+    ttlMinutes: body.ttlMinutes,
+    reason: body.reason || '',
+    createdBy: 'dashboard',
+  }));
+  add('POST', '/api/consent-grants/:id/revoke', ({ params }) => a.approvals.revokeGrant(params.id, 'dashboard'));
 
   add('GET', '/api/memory', ({ url }) => a.memory.list({ kind: url.searchParams.get('kind'), q: url.searchParams.get('q'), limit: +url.searchParams.get('limit') || 50, offset: +url.searchParams.get('offset') || 0 }));
   add('POST', '/api/memory', async ({ body }) => a.memory.write({ content: need(body.content, 'content required'), kind: body.kind || 'fact', tags: body.tags, importance: body.importance, source: 'dashboard' }));

@@ -543,3 +543,11 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11px;
 .fh-title:hover { text-decoration: underline; }
 .fh-summary { margin: 2px 0 0; font-size: 11px; color: var(--color-muted); line-height: 1.45; }
 .fh-active { border-color: var(--color-accent, #7dc4ff) !important; }
+
+.cr-shell { display: flex; flex-direction: column; gap: 12px; min-height: calc(100vh - 155px); }
+.cr-shell label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; margin-bottom: 7px; color: var(--color-muted); }
+.cr-kind-code { border-color: #4a9eff66; }
+.cr-kind-web { border-color: #9e4aff66; }
+.cr-kind-media { border-color: #ff9e4a66; }
+.cr-kind-circuit { border-color: #4aff9e66; }
+.cr-kind-fabrication { border-color: #ffe14a66; }

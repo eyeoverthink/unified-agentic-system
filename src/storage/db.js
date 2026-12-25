@@ -925,6 +925,37 @@ export const MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS feed_items_read ON feed_items(read, first_seen);
   CREATE INDEX IF NOT EXISTS feed_items_published ON feed_items(published);
   `,
+  `
+  CREATE TABLE IF NOT EXISTS creations (
+    id TEXT PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'other',
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    metadata TEXT,
+    source TEXT NOT NULL DEFAULT 'manual',
+    project TEXT,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE INDEX IF NOT EXISTS creations_kind ON creations(kind, updated);
+  CREATE INDEX IF NOT EXISTS creations_project ON creations(project);
+
+  CREATE TABLE IF NOT EXISTS snapshots (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL DEFAULT '',
+    root TEXT NOT NULL DEFAULT '',
+    file_count INTEGER NOT NULL DEFAULT 0,
+    total_bytes INTEGER NOT NULL DEFAULT 0,
+    manifest_sha256 TEXT NOT NULL,
+    manifest TEXT NOT NULL,
+    export_path TEXT,
+    actor TEXT NOT NULL,
+    created TEXT NOT NULL
+  );
+  `,
 ];
 
 export class Store {

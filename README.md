@@ -102,12 +102,12 @@ Every screenshot below was captured live against an isolated running `unified_ag
 ### 1. Scott OS Workbench — Intent · Canvas · Proof
 ![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
 
-The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **217 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **226 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
 
 ### 2. Vaughn IDE — Personal Sovereign Creation Environment
 ![Vaughn IDE](docs/screenshots/09-vaughn-ide.png)
 
-**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 217-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
+**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 226-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
 
 ### 3. Skydive Visual Operator — visible browser control
 ![Skydive Visual Operator](docs/screenshots/10-skydive-operator.png)
@@ -144,37 +144,42 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **Feeds** is the subscription lane: dependency-free RSS/Atom parsing (entities and CDATA handled correctly — escaped text stays text, markup never executes), YouTube channel/playlist subscriptions through the public `feeds/videos.xml` lane with thumbnails (the live proof subscribed to real YouTube production XML and parsed 15 items with dedupe-verified repolling — no API key, no login, no quota), deduplicated polling, and read/flag state. Boundaries are explicit: public feeds only, no login scraping, no posting, no recommendation inference. The honest guide is [`docs/FEEDS.md`](docs/FEEDS.md).
 
-### 10. Swarm Board & Git Worktree Coordinator
+### 10. Creations & Export — verified snapshots and honest archives
+![Creations & Export](docs/screenshots/17-creations-export.png)
+
+**Creations & Export** is the making lane: every file you and your agents produce is cataloged by kind with real format metadata — binary STL triangle counts, G-code layers/filament/print-bounds, OpenSCAD modules, KiCad detection, image dimensions. Snapshots freeze the workspace into signed sha256 manifests; diff compares moments; export ships real tar.gz archives (dependency-free TAR implementation) with embedded integrity manifests, read-back verified before finalizing. Drifted files are honestly excluded, never silently shipped. It catalogs and verifies bytes — it does not slice, print, or simulate, and says so in the UI. The honest guide is [`docs/CREATIONS.md`](docs/CREATIONS.md).
+
+### 11. Swarm Board & Git Worktree Coordinator
 ![Swarm Board](docs/screenshots/02-swarm-board.png)
 
 Live multi-agent coordination view backed by `board.jsonl` and `.uas/worktrees/swarm-*` git worktrees. Supports `@agent` and `@all` mention routing, 64-hop delegation bounds, **Work-Ahead** and **Self-Hiring**, **Kuramoto consensus**, plus tabbed views for `feed`, `members`, `graph`, `worktrees`, and `raw`. The **Narrator** strictly validates citations (`<=64KB`, valid `seq` references).
 
-### 11. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
+### 12. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
 ![Workflow Canvas](docs/screenshots/03-workflow-canvas.png)
 
 Combines OpenBot's **12-node visual workflow palette** (`trigger`, `agent`, `llm`, `condition`, `approval`, `output`, `prompt`, `image`, `asset`, `note`, `shape`, `text`) with Kwant's **Scheduled Routines** (`CRON_TZ` timezone-aware cron via `Intl.DateTimeFormat`, sidecar import/export that strictly defaults `enabled: false`, webhook `/hooks/:id`, and RFC 5545 `/routines/:token.ics` iCal feeds).
 
-### 12. SEP-1865 `ui://` MCP Apps Host
+### 13. SEP-1865 `ui://` MCP Apps Host
 ![MCP Apps Host](docs/screenshots/04-mcp-apps-host.png)
 
 Sandboxed host for **6 self-contained SEP-1865 `ui://` MCP Apps** (`text/html;profile=mcp-app`) supporting `inline`, `aux_pane`, and `global` entrypoints, CSP enforcement, `event.source` message checks, `ext-apps` SDK bridge (`updateModelContext`, `sendMessage`, app-only tool visibility), and XSS HTML escaping. Shown here running **Mission Control** (`ui://uas/mission-control.html`).
 
-### 13. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
+### 14. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
 ![Dev Mode and SDLC](docs/screenshots/05-dev-mode-sdlc.png)
 
 Full software-engineering cockpit featuring isolated `.uas/worktrees/dev-*` worktrees, all **5 SDLC frameworks** (`kwant` 8 stages, `bmad` 6 stages, `openspec` 6 stages, `spec-kit` 6 stages, `superpowers` 6 stages), the built-in **Trailhead Outfitters mock Jira server** (`TRAIL-101`, `TRAIL-102`, `TRAIL-103`), Fresh Eyes PR Review, and the **Pre-Push Security & Sloplint Gate** for catching secret leaks, weakened tests, and prose quality issues.
 
-### 14. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
+### 15. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
 ![Pocket Studio](docs/screenshots/06-pocket-studio.png)
 
 Launches interactive collaborative micro-apps (**7 built-in kits**: `quizmaster`, `split`, `gather`, `santa`, `queue`, `desk`, `wall`) with PIN protection, pure-Node RFC 6455 WebSocket rooms (`/api/pocket/:code/ws`), and PKZIP `/wall.zip` export — alongside **Made Kits**, an AI micro-app linter, dry-run sandbox, and rollback manager.
 
-### 15. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
+### 16. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
 ![Providers and Vault](docs/screenshots/07-providers-vault.png)
 
 Unified model gateway exposing all **18 OpenBot driver IDs** alongside local **Ollama**, **LM Studio**, **vLLM**, **llama.cpp**, **Gemini**, **Anthropic**, **ACP**, and **Edge** (Firebase AI Logic). Shows live role-to-model routing (`reason`, `plan`, `code`, `fast`, `critic`, `continuity`, `dna`, `vision`, `big`, `embed`) with 3-failure circuit breakers, `FAILOVER_CAUSES`, USD budgets, `limited_until` backoff, the **Sealed Credential Vault** (`obk1` & `kwant.sealed/1` AES-256-GCM), and **Enterprise Policy** JSON.
 
-### 16. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
+### 17. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
 ![Proof, Receipts and Rubric](docs/screenshots/08-proof-receipts-rubric.png)
 
 Live cryptographic verification surface showing real-time `ledger.verify()` status (`ok: true`, entry count, chain `head` hash, and `merkleRoot`), one-click **Run Selftest**, **Brain Dump**, and the **Mission Receipt Inspector** to issue and verify Ed25519-signed mission receipts and Merkle inclusion proofs.

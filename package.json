@@ -27,6 +27,7 @@
     "verify:media": "node scripts/verify-media.mjs",
     "verify:weights": "node scripts/verify-weights.mjs",
     "verify:feeds": "node scripts/verify-feeds.mjs",
+    "verify:creations": "node scripts/verify-creations.mjs",
     "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
   },
   "keywords": [

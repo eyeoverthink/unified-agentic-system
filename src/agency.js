@@ -91,6 +91,9 @@ import { TrainingEngine } from './weights/training.js';
 import { registerWeightTools } from './weights/tools.js';
 import { FeedEngine } from './feeds/engine.js';
 import { registerFeedTools } from './feeds/tools.js';
+import { CreationRegistry } from './creations/registry.js';
+import { SnapshotEngine } from './creations/snapshots.js';
+import { registerCreationTools } from './creations/tools.js';
 import { DevWorktrees } from './dev/worktrees.js';
 import { PrReview } from './dev/pr-review.js';
 import { PrepushScanner } from './dev/prepush.js';
@@ -389,6 +392,8 @@ export class Agency {
       store: this.store, ledger: this.ledger, bus: this.bus, sandbox: this.sandbox,
       allowLoopback: Boolean(this.cfg.feeds?.allowLoopback),
     });
+    this.creations = new CreationRegistry({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
+    this.snapshots = new SnapshotEngine({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir, exportDir: this.cfg.exportDir });
     this.agentDb = new AgentDbSandbox({ cfg: this.cfg, home: this.cfg.home, ledger: this.ledger });
 
     const devWorktrees = new DevWorktrees({ cfg: this.cfg, store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
@@ -507,6 +512,7 @@ export class Agency {
     registerMediaTools(this.tools, { assets: this.mediaAssets, media: this.media, comfyui: this.comfyui });
     registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
     registerFeedTools(this.tools, { feeds: this.feeds });
+    registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });
     registerWorkflowTools(this.tools, { workflows: this.workflows });
     registerSchedulerTools(this.tools, { scheduler: this.automation.scheduler });
     const m5RegistryAdapter = {

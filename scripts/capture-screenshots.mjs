@@ -210,6 +210,19 @@ async function main() {
     const { youtubeFeedUrl } = await import('../src/feeds/engine.js');
     await agency.feeds.subscribe({ url: youtubeFeedUrl({ channelId: 'UCXuqSBlHAE6Xw-yeJA0Tunw' }), actor: 'docs-capture' });
   } catch { /* offline or unreachable — the screenshot honestly shows an empty state instead */ }
+  // seed creation files so the Creations screenshot shows real cataloged content
+  try {
+    const wsd = agency.cfg.workspaceDir;
+    fs.mkdirSync(path.join(wsd, 'prints'), { recursive: true });
+    const stl = Buffer.alloc(84 + 12 * 50);
+    stl.write('Capture bracket', 0, 'latin1');
+    stl.writeUInt32LE(12, 80);
+    fs.writeFileSync(path.join(wsd, 'prints', 'bracket.stl'), stl);
+    fs.writeFileSync(path.join(wsd, 'prints', 'bracket.gcode'), ['; filament used [mm] = 893.2', 'G28', 'G1 X10 Y10 Z0.2 E1.1', ';LAYER_CHANGE', 'G1 X40 Y40 Z0.4 E2.2', ''].join(String.fromCharCode(10)));
+    fs.writeFileSync(path.join(wsd, 'controller.kicad_pcb'), '(kicad_pcb (version 6)' + String.fromCharCode(10) + ')' + String.fromCharCode(10));
+    agency.creations.scan({ actor: 'docs-capture' });
+    agency.snapshots.capture({ label: 'documented moment', actor: 'docs-capture' });
+  } catch { /* screenshot degrades honestly */ }
   const server = createServer(agency);
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -276,6 +289,7 @@ async function main() {
       { id: 'media', file: '14-media-hub.png' },
       { id: 'weights', file: '15-weights-training.png' },
       { id: 'feeds', file: '16-feeds.png' },
+      { id: 'creations', file: '17-creations-export.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },

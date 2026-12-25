@@ -1,5 +1,6 @@
 // Core HTTP Routes: Public, Auth/Connections, Status/Models/Policy, Agents/Evolution/Skills/Foundry,
 // Missions/Verifier/Auditor/FlightSchool/Goals/Scenarios, Swarm/Workflows/Routines, Memory/Facts/Ledger/DNA/Membrane.
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { issueReceipt } from '../core/receipt.js';
@@ -381,6 +382,41 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
   add('POST', '/api/feeds/items/:id/mark', ({ params, body }) => a.feeds.markItem(params.id, {
     read: body.read ?? null, flagged: body.flagged ?? null, actor: 'operator',
   }));
+
+  // ---------- Creations, Snapshots & Export ----------
+  add('GET', '/api/creations/capabilities', () => ({
+    ...a.creations.stats(),
+    boundary: 'catalogs, hashes, snapshots, and exports real files — it does not slice, print, simulate, render, or sync continuously',
+    caps: { scanFileMaxMB: 64, snapshotFileMaxMB: 64 },
+  }));
+  add('GET', '/api/creations', ({ url }) => a.creations.list({
+    kind: url.searchParams.get('kind') || null,
+    project: url.searchParams.get('project') || null,
+    limit: Number(url.searchParams.get('limit')) || 200,
+  }));
+  add('POST', '/api/creations/register', ({ body }) => a.creations.register({
+    filePath: need(body.filePath, 'filePath required'), title: body.title || null, project: body.project || null,
+    source: 'operator', actor: 'operator',
+  }));
+  add('POST', '/api/creations/scan', ({ body }) => a.creations.scan({ dir: body.dir || '', actor: 'operator' }));
+  add('GET', '/api/creations/:id/verify', ({ params }) => a.creations.verify(params.id));
+  add('POST', '/api/creations/export', ({ body }) => a.snapshots.exportCreations({
+    registry: a.creations, kind: body.kind || null, project: body.project || null, actor: 'operator',
+  }));
+  add('GET', '/api/snapshots', () => a.snapshots.list());
+  add('POST', '/api/snapshots', ({ body }) => a.snapshots.capture({ label: body.label || '', dir: body.dir || '', actor: 'operator' }));
+  add('GET', '/api/snapshots/diff', ({ url }) => a.snapshots.diff(need(url.searchParams.get('a'), 'a required'), need(url.searchParams.get('b'), 'b required')));
+  add('GET', '/api/snapshots/:id/verify', ({ params }) => a.snapshots.verify(params.id));
+  add('POST', '/api/snapshots/:id/export', ({ params }) => a.snapshots.exportSnapshot({ id: params.id, actor: 'operator' }));
+  add('GET', '/api/exports/:file', ({ params, res }) => {
+    const file = path.basename(params.file); // no traversal
+    const full = path.join(a.cfg.exportDir, file);
+    if (!fs.existsSync(full)) throw Object.assign(new Error('export not found'), { status: 404 });
+    const buf = fs.readFileSync(full); // buffered like media artifacts — the router finalizes non-ended responses
+    res.writeHead(200, { 'content-type': 'application/gzip', 'content-disposition': `attachment; filename="${file}"`, 'content-length': buf.length });
+    res.end(buf);
+    return null;
+  });
 
   // ---------- Crystallized Skills & Show-Once Foundry ----------
   add('GET', '/api/skills', () => ({

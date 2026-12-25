@@ -210,6 +210,18 @@ The **Feeds** tab adds the subscription foundation:
 
 Read [`docs/FEEDS.md`](FEEDS.md) for exact boundaries, the live verification evidence, and how to find a channel's `UC…` id.
 
+## Creations & Export lane
+
+The **Creations & Export** tab adds the making-and-shipping foundation:
+
+- unified registry of everything you and your agents make — kind detection across code/web/media/circuit/fabrication/document/data/archive;
+- real format metadata extracted dependency-free: binary STL triangle counts (truncation honestly detected), G-code layers/filament/print-bounds, OpenSCAD modules, KiCad s-expressions, image dimensions;
+- workspace snapshots as signed sha256 manifests — a moment can be a business, and now it is provable;
+- snapshot diff (added/removed/changed by hash) and verify-against-disk with honest tamper detection;
+- export as real tar.gz archives through the dependency-free TAR implementation, embedded `MANIFEST.json`, read-back verified before finalizing — and files that drifted since capture are honestly excluded rather than silently shipped.
+
+The boundary is stated in the UI and test-enforced: **this catalogs and verifies bytes — it does not slice, print, simulate, render, or continuously sync.** Read [`docs/CREATIONS.md`](CREATIONS.md).
+
 ## Verification commands
 
 ```bash
@@ -233,6 +245,9 @@ npm run verify:weights
 
 # Feeds lifecycle smoke against loopback fixtures; --live subscribes to real YouTube production XML
 npm run verify:feeds
+
+# Creations scan/snapshot/export smoke — archive downloaded through the real route and independently verified
+npm run verify:creations
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

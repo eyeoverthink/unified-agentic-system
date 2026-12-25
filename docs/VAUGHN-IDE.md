@@ -187,6 +187,18 @@ The **Media Hub** tab adds the creation-lane foundation:
 
 This is not an editing timeline, audio mixer, or training surface yet. Read [`docs/MEDIA.md`](MEDIA.md) for exact boundaries and verification evidence.
 
+## Weights & Training lane
+
+The **Weights & Training** tab adds the model-control foundation:
+
+- dependency-free safetensors/GGUF header parsing — architecture, tensor counts, dtypes, params read from real bytes;
+- Ollama inventory across v1 and v2 manifest layouts with content-addressed blob hashes — no re-hashing gigabytes;
+- streaming downloads with progress, sha256 verification, atomic rename, and corrupt bytes never persisting;
+- datasets built only from active teachings you wrote or confirmed — user-centric training data as provenance-pinned JSONL;
+- training-job orchestration: validated specs rendered into isolated job directories, your own trainer command executed as a managed subprocess, logs captured, output artifacts registered with full provenance.
+
+The boundary is test-enforced language: **the IDE orchestrates — it never trains, never manages GPUs, never merges weights.** Read [`docs/WEIGHTS.md`](WEIGHTS.md) for exact boundaries, the live machine inventory, and verification evidence.
+
 ## Verification commands
 
 ```bash
@@ -204,6 +216,9 @@ npm run verify:absorb
 
 # Media Hub graph/import/generation smoke (controlled fake ComfyUI; real production code paths)
 npm run verify:media
+
+# Weights & Training lifecycle smoke (test-owned real subprocess trainer; --live probes real Ollama read-only)
+npm run verify:weights
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

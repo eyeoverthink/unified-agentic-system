@@ -269,6 +269,7 @@ async function main() {
       { id: 'absorb', file: '12-absorb-knowledge.png' },
       { id: 'agents', file: '13-agents-teaching.png' },
       { id: 'media', file: '14-media-hub.png' },
+      { id: 'weights', file: '15-weights-training.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -329,6 +330,23 @@ async function main() {
           if (done?.result?.value) break;
           await sleep(150);
         }
+      }
+      if (tab.id === 'weights') {
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.getElementById('wt-scan-ollama-btn')?.click()`,
+        });
+        for (let i = 0; i < 60; i++) {
+          const done = await cdp.send('Runtime.evaluate', {
+            expression: `(document.getElementById('wt-output')?.textContent || '').includes('onDisk')`,
+            returnByValue: true,
+          });
+          if (done?.result?.value) break;
+          await sleep(500);
+        }
+        await cdp.send('Runtime.evaluate', {
+          expression: `(() => { const b = document.getElementById('wt-spec-base'); if (b) b.value = 'qwen3:8b'; document.getElementById('wt-validate-btn')?.click(); return true; })()`,
+        });
+        await sleep(700);
       }
       if (tab.scrollSelector) {
         await cdp.send('Runtime.evaluate', {

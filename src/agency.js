@@ -85,6 +85,10 @@ import { MediaAssets } from './media/assets.js';
 import { MediaEngine } from './media/engine.js';
 import { ComfyUiClient } from './media/comfyui.js';
 import { registerMediaTools } from './media/tools.js';
+import { WeightInventory } from './weights/inventory.js';
+import { DownloadManager } from './weights/downloads.js';
+import { TrainingEngine } from './weights/training.js';
+import { registerWeightTools } from './weights/tools.js';
 import { DevWorktrees } from './dev/worktrees.js';
 import { PrReview } from './dev/pr-review.js';
 import { PrepushScanner } from './dev/prepush.js';
@@ -364,6 +368,21 @@ export class Agency {
       allowRemote: Boolean(this.cfg.media?.comfyuiAllowRemote),
     });
     this.media = new MediaEngine({ store: this.store, assets: this.mediaAssets, comfyui: this.comfyui, ledger: this.ledger, bus: this.bus });
+    const weightsHome = path.join(this.cfg.home, 'weights');
+    fs.mkdirSync(weightsHome, { recursive: true });
+    this.weightInventory = new WeightInventory({
+      store: this.store, ledger: this.ledger, bus: this.bus, home: weightsHome,
+      ollama: {
+        url: this.cfg.ollama?.url || 'http://127.0.0.1:11434',
+        modelsDir: this.cfg.weights?.ollamaModelsDir || process.env.OLLAMA_MODELS || null,
+      },
+    });
+    this.downloads = new DownloadManager({ store: this.store, ledger: this.ledger, bus: this.bus, destDir: path.join(weightsHome, 'downloads') });
+    this.training = new TrainingEngine({
+      store: this.store, ledger: this.ledger, bus: this.bus, home: weightsHome,
+      inventory: this.weightInventory,
+      trainerCommand: this.cfg.weights?.trainerCommand || null,
+    });
     this.agentDb = new AgentDbSandbox({ cfg: this.cfg, home: this.cfg.home, ledger: this.ledger });
 
     const devWorktrees = new DevWorktrees({ cfg: this.cfg, store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
@@ -480,6 +499,7 @@ export class Agency {
     registerAbsorbTools(this.tools, this.absorb);
     registerAgentManagerTools(this.tools, { manager: this.agentManager, teaching: this.teaching });
     registerMediaTools(this.tools, { assets: this.mediaAssets, media: this.media, comfyui: this.comfyui });
+    registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
     registerWorkflowTools(this.tools, { workflows: this.workflows });
     registerSchedulerTools(this.tools, { scheduler: this.automation.scheduler });
     const m5RegistryAdapter = {
@@ -590,6 +610,7 @@ export class Agency {
     }
 
     await this.router.refresh();
+    try { this.trainingReconciled = this.training.reconcile(); } catch { this.trainingReconciled = 0; }
     this.ledger.append('agency.boot', { pid: process.pid, node: process.version, agents: this.agents.list().length }, 'agency');
     if (resume) this.resumed = this.missions.resumeInterrupted();
     if (schedulers) this.#startSchedulers();

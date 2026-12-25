@@ -806,6 +806,82 @@ export const MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS media_jobs_status ON media_jobs(status);
   CREATE INDEX IF NOT EXISTS media_jobs_created ON media_jobs(created);
   `,
+
+  // Weights & training: local weight inventory, download jobs, training job abstraction
+  `
+  CREATE TABLE IF NOT EXISTS weight_files (
+    id TEXT PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    filename TEXT NOT NULL,
+    format TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    sha256 TEXT,
+    hash_state TEXT NOT NULL DEFAULT 'unhashed',
+    source TEXT NOT NULL DEFAULT 'scan',
+    arch_json TEXT NOT NULL DEFAULT '{}',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    ollama_tag TEXT,
+    present INTEGER NOT NULL DEFAULT 1,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS weight_files_format ON weight_files(format);
+  CREATE INDEX IF NOT EXISTS weight_files_sha ON weight_files(sha256);
+  CREATE INDEX IF NOT EXISTS weight_files_source ON weight_files(source);
+
+  CREATE TABLE IF NOT EXISTS download_jobs (
+    id TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    dest_path TEXT NOT NULL,
+    status TEXT NOT NULL,
+    bytes_total INTEGER,
+    bytes_done INTEGER NOT NULL DEFAULT 0,
+    sha256_expected TEXT,
+    sha256_actual TEXT,
+    error TEXT,
+    weight_id TEXT,
+    actor TEXT NOT NULL,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    completed TEXT
+  );
+  CREATE INDEX IF NOT EXISTS download_jobs_status ON download_jobs(status);
+
+  CREATE TABLE IF NOT EXISTS training_jobs (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    method TEXT NOT NULL,
+    base_model TEXT NOT NULL,
+    dataset_id TEXT,
+    spec_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    executor TEXT NOT NULL,
+    job_dir TEXT,
+    pid INTEGER,
+    exit_code INTEGER,
+    error TEXT,
+    output_weight_id TEXT,
+    actor TEXT NOT NULL,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    started TEXT,
+    completed TEXT
+  );
+  CREATE INDEX IF NOT EXISTS training_jobs_status ON training_jobs(status);
+
+  CREATE TABLE IF NOT EXISTS training_datasets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    example_count INTEGER NOT NULL,
+    artifact_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    actor TEXT NOT NULL,
+    created TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS training_datasets_created ON training_datasets(created);
+  `,
 ];
 
 export class Store {

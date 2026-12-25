@@ -312,6 +312,49 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
   add('GET', '/api/media/comfyui/status', async () => a.media.status());
   add('GET', '/api/media/comfyui/nodes', async () => a.media.nodeInventory());
 
+  // ---------- Weights & Training ----------
+  add('GET', '/api/weights/capabilities', () => ({
+    inventory: a.weightInventory.stats(),
+    boundary: 'orchestration-only: the IDE scans, inventories, downloads with integrity proofs, builds datasets from real teachings, and runs the operator\'s own trainer command as a managed subprocess. No training math, GPU management, or weight merging happens inside the IDE.',
+    trainerConfigured: Boolean(a.training.trainerCommand),
+    caps: { scanDepth: 7, downloadMaxGB: 50, activeTrainingJobs: 3, datasetExamplesMax: 50000 },
+  }));
+  add('GET', '/api/weights', ({ url }) => a.weightInventory.list({
+    format: url.searchParams.get('format') || null, source: url.searchParams.get('source') || null,
+    present: url.searchParams.has('present') ? url.searchParams.get('present') !== '0' : null,
+    limit: Number(url.searchParams.get('limit')) || 200,
+  }));
+  add('POST', '/api/weights/scan', async ({ body }) => {
+    const dirs = Array.isArray(body.dirs) ? body.dirs.slice(0, 8) : null;
+    if (!dirs?.length) throw Object.assign(new Error('dirs array required'), { status: 400 });
+    return a.weightInventory.scanDirectories(dirs, { actor: 'operator' });
+  });
+  add('POST', '/api/weights/scan-ollama', async () => a.weightInventory.scanOllama({ actor: 'operator' }));
+  add('POST', '/api/weights/:id/hash', async ({ params }) => a.weightInventory.hashWeight(params.id, { actor: 'operator' }));
+
+  add('GET', '/api/weights/downloads', () => a.downloads.list({}));
+  add('POST', '/api/weights/downloads', async ({ body }) => a.downloads.start({
+    url: need(body.url, 'url required'), destPath: body.destPath || null, sha256: body.sha256 || null, actor: 'operator',
+  }));
+  add('POST', '/api/weights/downloads/:id/cancel', ({ params }) => a.downloads.cancel(params.id, { actor: 'operator' }));
+
+  add('GET', '/api/training/datasets', () => a.training.listDatasets({}));
+  add('POST', '/api/training/datasets', ({ body }) => a.training.buildDataset({
+    name: need(body.name, 'name required'), kinds: body.kinds || null, minConfidence: body.minConfidence, actor: 'operator',
+  }));
+  add('POST', '/api/training/validate', ({ body }) => a.training.validate(body.spec || {}));
+  add('GET', '/api/training/jobs', () => a.training.listJobs({}));
+  add('GET', '/api/training/jobs/:id', ({ params }) => {
+    const j = a.training.getJob(params.id);
+    if (!j) throw Object.assign(new Error('training job not found'), { status: 404 });
+    return j;
+  });
+  add('GET', '/api/training/jobs/:id/log', ({ params, url }) => a.training.logTail(params.id, { bytes: Number(url.searchParams.get('bytes')) || 8192 }));
+  add('POST', '/api/training/jobs', async ({ body }) => a.training.submit({
+    name: need(body.name, 'name required'), spec: body.spec || {}, datasetId: need(body.datasetId, 'datasetId required'), actor: 'operator',
+  }));
+  add('POST', '/api/training/jobs/:id/cancel', ({ params }) => a.training.cancel(params.id, { actor: 'operator' }));
+
   // ---------- Crystallized Skills & Show-Once Foundry ----------
   add('GET', '/api/skills', () => ({
     stats: a.crystallizer.stats(),

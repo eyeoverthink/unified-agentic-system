@@ -975,6 +975,34 @@ export const MIGRATIONS = [
     actor TEXT NOT NULL
   );
   `,
+  `
+  CREATE TABLE IF NOT EXISTS ouroboros_projects (
+    id TEXT PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL DEFAULT '',
+    verify_command TEXT NOT NULL,
+    pass_pattern TEXT,
+    fail_pattern TEXT,
+    created TEXT NOT NULL,
+    actor TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS ouroboros_cycles (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    started TEXT NOT NULL,
+    finished TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    mutation_label TEXT,
+    files TEXT NOT NULL DEFAULT '[]',
+    baseline_json TEXT NOT NULL DEFAULT '{}',
+    after_json TEXT NOT NULL DEFAULT '{}',
+    rolled_back INTEGER NOT NULL DEFAULT 0,
+    actor TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ouroboros_cycles_project ON ouroboros_cycles(project_id, started);
+  `,
 ];
 
 export class Store {

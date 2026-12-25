@@ -124,6 +124,27 @@ async function seedDemoData(agency) {
     });
   } catch { /* ignore */ }
 
+  // Seed a genuine Ouroboros fixture: real project with real tests, registered and
+  // measured once through the production loop so cycle history is authentic.
+  try {
+    const fixtureDir = path.join(agency.cfg.home, 'ouroboros-demo-project');
+    fs.mkdirSync(fixtureDir, { recursive: true });
+    fs.writeFileSync(path.join(fixtureDir, 'fib.js'), 'export function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }\n');
+    fs.writeFileSync(path.join(fixtureDir, 'fib.test.js'), [
+      'import test from "node:test";',
+      'import assert from "node:assert/strict";',
+      'import { fib } from "./fib.js";',
+      'test("fib sequence", () => assert.deepEqual([0,1,2,3,4,5].map(fib), [0,1,1,2,3,5]));',
+      '',
+    ].join('\n'));
+    const project = agency.ouroboros.registerProject({
+      path: fixtureDir,
+      name: 'fibonacci-demo',
+      verifyCommand: 'node --test fib.test.js',
+    });
+    await agency.ouroboros.cycle({ projectId: project.id, mutationLabel: 'baseline measurement' });
+  } catch { /* screenshot seeding is best-effort */ }
+
   // Seed a realistic Absorb evidence row for the visual tour. These rows are demo fixtures;
   // the executable verification scripts prove the live capture path separately.
   try {
@@ -291,6 +312,7 @@ async function main() {
       { id: 'feeds', file: '16-feeds.png' },
       { id: 'creations', file: '17-creations-export.png' },
       { id: 'companion', file: '18-companion.png' },
+      { id: 'ouroboros', file: '19-ouroboros.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },

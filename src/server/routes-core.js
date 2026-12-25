@@ -418,6 +418,23 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     return null;
   });
 
+  // ---------- Ouroboros measured-change loop ----------
+  add('GET', '/api/ouroboros', () => ({
+    projects: a.ouroboros.listProjects(),
+    stats: a.ouroboros.stats(),
+    boundary: 'the loop judges mutations by before/after measurement with the project verification command — it does not invent improvements, and regressed changes are rolled back byte-for-byte',
+  }));
+  add('POST', '/api/ouroboros/projects', ({ body }) => a.ouroboros.registerProject({
+    path: need(body.path, 'path required'), name: body.name || null, verifyCommand: need(body.verifyCommand, 'verifyCommand required'),
+    passPattern: body.passPattern || null, failPattern: body.failPattern || null, actor: 'operator',
+  }));
+  add('POST', '/api/ouroboros/projects/:id/unregister', ({ params }) => a.ouroboros.unregisterProject(params.id, { actor: 'operator' }));
+  add('GET', '/api/ouroboros/cycles', ({ url }) => a.ouroboros.cycles({ projectId: url.searchParams.get('projectId') || null }));
+  add('POST', '/api/ouroboros/cycle', async ({ body }) => a.ouroboros.cycle({
+    projectId: need(body.projectId, 'projectId required'),
+    mutation: body.mutation || null, mutationLabel: body.label || '', actor: 'operator',
+  }));
+
   // ---------- Companion (phone/tablet) management — loopback operator control only ----------
   add('GET', '/api/companion', () => ({
     running: Boolean(a.companionServer.server),

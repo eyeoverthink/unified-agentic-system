@@ -234,6 +234,18 @@ The **Companion** tab adds the phone/tablet foundation:
 
 Read [`docs/COMPANION.md`](COMPANION.md). Not a native app; no mirroring, no wipe — by design.
 
+## Ouroboros lane
+
+The **Ouroboros** tab is the measured-change loop for code itself:
+
+- register any project directory with its own verification command — that command is the judge;
+- every mutation is measured before and after in real subprocesses; pass/fail counts are parsed honestly;
+- regressions roll back byte-for-byte; broken baselines are reported instead of judged;
+- cycle history with verdicts lands in the signed ledger;
+- test-enforced honesty frame: **the loop does not invent improvements — it judges them**; it is not CI replacement, not deployment, not autonomous self-modification.
+
+Read [`docs/OUROBOROS.md`](OUROBOROS.md).
+
 ## Verification commands
 
 ```bash
@@ -263,6 +275,7 @@ npm run verify:creations
 
 # Companion two-surface smoke — a mobile-viewport phone pairs and approves a real pending approval
 npm run verify:companion
+npm run verify:ouroboros
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

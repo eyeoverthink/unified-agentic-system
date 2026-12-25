@@ -92,6 +92,8 @@ import { registerWeightTools } from './weights/tools.js';
 import { FeedEngine } from './feeds/engine.js';
 import { registerFeedTools } from './feeds/tools.js';
 import { CompanionPairing } from './companion/pairing.js';
+import { OuroborosLoop } from './ouroboros/loop.js';
+import { registerOuroborosTools } from './ouroboros/tools.js';
 import { CompanionServer } from './companion/server.js';
 import { CreationRegistry } from './creations/registry.js';
 import { SnapshotEngine } from './creations/snapshots.js';
@@ -396,6 +398,7 @@ export class Agency {
     });
     this.creations = new CreationRegistry({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
     this.companionPairing = new CompanionPairing({ store: this.store, ledger: this.ledger });
+    this.ouroboros = new OuroborosLoop({ store: this.store, ledger: this.ledger });
     this.companionServer = new CompanionServer({
       agency: this, pairing: this.companionPairing,
       host: this.cfg.companion?.host || '0.0.0.0',
@@ -521,6 +524,7 @@ export class Agency {
     registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
     registerFeedTools(this.tools, { feeds: this.feeds });
     registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });
+    registerOuroborosTools(this.tools, { ouroboros: this.ouroboros });
     registerWorkflowTools(this.tools, { workflows: this.workflows });
     registerSchedulerTools(this.tools, { scheduler: this.automation.scheduler });
     const m5RegistryAdapter = {

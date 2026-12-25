@@ -154,6 +154,12 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **Companion** is the phone/tablet lane: a scoped paired web surface for the Galaxy S8+ or any browser on your network. One-time pairing codes (5-minute expiry, single use), tokens stored as sha256 hashes only, immediate revocation — and a hard boundary verified in tests: **operator tokens are rejected on the companion surface, and companion tokens can never reach operator power.** What the phone gets is exactly what Vaughn asked for: watch the agents work, approve or deny from the couch with big touch targets, chat with agents. Approval decisions land in the production machinery with `companion:<session>` ledger attribution — browser-verified end to end with a mobile-viewport phone approving a real pending approval. Not a native app, no phone mirroring, no wipe — the honest guide is [`docs/COMPANION.md`](docs/COMPANION.md).
 
+### 12. Ouroboros — the measured-change loop
+
+![Ouroboros](docs/screenshots/19-ouroboros.png)
+
+**Ouroboros** is the continuous-improvement substrate for code itself — the loop that lets a system change itself and *survive it*. Register any project with its own verification command (`node --test`, `npm test`, anything); every mutation — operator-written or agent-proposed — is measured **before and after** in real subprocesses. Improvements and neutral changes survive; regressions are rolled back **byte-for-byte** (sha256-verified in tests), files a mutation created are removed, files it deleted are restored. Broken baselines are reported honestly instead of being judged against. Every cycle lands in the signed ledger with verdict, before/after metrics, and evidence tails. The honest frame is enforced in tests and printed in the UI: **the loop does not invent improvements — it judges them**; it is not CI replacement, not remote deployment, and not autonomous self-modification. Browser-verified end to end. The honest guide is [`docs/OUROBOROS.md`](docs/OUROBOROS.md).
+
 ### 12. Swarm Board & Git Worktree Coordinator
 ![Swarm Board](docs/screenshots/02-swarm-board.png)
 

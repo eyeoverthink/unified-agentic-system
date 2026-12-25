@@ -242,11 +242,17 @@ export class TrainingEngine {
     this.#event('start', { id, pid: child.pid, command: commandLine.slice(0, 300) });
 
     child.on('error', (e) => {
-      this.#finish(id, { status: 'failed', error: `trainer failed to start: ${e.message}`, logStream });
+      try {
+        this.#finish(id, { status: 'failed', error: `trainer failed to start: ${e.message}`, logStream });
+      } catch { /* runtime already shut down — nothing to reconcile */ }
     });
     child.on('exit', (code, signal) => {
-      if (code === 0) this.#finish(id, { status: 'completed', exitCode: 0, logStream });
-      else this.#finish(id, { status: 'failed', exitCode: code ?? null, error: `trainer exited ${signal ? `with signal ${signal}` : `with code ${code}`}`, logStream });
+      // the child can outlive the runtime (tests, shutdown) — reconciling state against a
+      // closed store must not throw asynchronously; there is simply nothing left to reconcile
+      try {
+        if (code === 0) this.#finish(id, { status: 'completed', exitCode: 0, logStream });
+        else this.#finish(id, { status: 'failed', exitCode: code ?? null, error: `trainer exited ${signal ? `with signal ${signal}` : `with code ${code}`}`, logStream });
+      } catch { /* runtime already shut down — nothing to reconcile */ }
     });
   }
 

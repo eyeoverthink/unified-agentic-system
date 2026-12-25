@@ -30,6 +30,7 @@
 - [Field Advisor Guide](docs/ADVISOR.md)
 - [Capture Studio Guide](docs/STUDIO.md)
 - [Media Editing Guide](docs/EDITING.md)
+- [Service Hosting Guide](docs/HOSTING.md)
 - [Absorb Guide](docs/ABSORB.md)
 - [Open Frontier — what is honestly not built yet](#open-frontier--what-is-honestly-not-built-yet)
 - [Clean-Room Parity Matrix (Devin · OpenBot · Kwant)](#clean-room-parity-matrix)
@@ -114,12 +115,12 @@ Every screenshot below was captured live against an isolated running `unified_ag
 ### 1. Scott OS Workbench — Intent · Canvas · Proof
 ![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
 
-The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **244 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **251 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
 
 ### 2. Vaughn IDE — Personal Sovereign Creation Environment
 ![Vaughn IDE](docs/screenshots/09-vaughn-ide.png)
 
-**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 244-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
+**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 251-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
 
 ### 3. Skydive Visual Operator — visible browser control
 ![Skydive Visual Operator](docs/screenshots/10-skydive-operator.png)
@@ -184,49 +185,55 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **Field Advisor** is the always-on layer: every text field in the IDE is watched, content is recognized deterministically — cron with human meaning and real range validation, URLs with loopback-vs-LAN reachability, paths with **real filesystem evidence** (exists? git repo? Node project?), JSON with error positions, shell commands with danger recognition (force-push cites the fleet rule), hardcoded secrets, error text with root-cause hints, code languages, dates, colors, IPs — and advice is specific to the field it lives in, including mismatch detection ("this field is for cron input, but the content recognizes as url"). No recognition theater: prose stays unrecognized, truncation is declared, and the popover carries its own honesty boundary — **advice only, never edits, never auto-applies, local-only**. A sidebar toggle disables it honestly. The honest guide is [`docs/ADVISOR.md`](docs/ADVISOR.md).
 
+### 15. Service Hosting — supervised dynamic services
+
+![Service Hosting](docs/screenshots/24-service-hosting.png)
+
+**Service Hosting** runs long-running services as supervised child processes: register a command, start it, health probes observe the real listening socket, bounded live logs, honest restart policy (`never`/`on-failure` with exponential backoff and crash-loop detection — fast crashers end in an honest `failed` state). Stop is SIGTERM with SIGKILL escalation — stop means stop, verified by port release. The honest boundary is visible: **unsandboxed supervision, not a security boundary** — no isolation, no TLS, no internet exposure, no boot resurrection. The honest guide is [`docs/HOSTING.md`](docs/HOSTING.md).
+
 ### 15. Media Editing — clip operations with probe-verified outputs
 
 ![Media Editing](docs/screenshots/23-media-editing.png)
 
 **Media Editing** runs one-shot clip transforms through real ffmpeg: trim (honest duration math — `-ss` resets the timeline, so ends become computed durations), concat, convert (mp4/webm/mp3/wav/ogg/gif), extract-audio (test-proven no video stream), extract-frames (each frame a registered asset), probe. Every job stores the exact ffmpeg argv, inspectable in the UI. Outputs are probe-verified and registered as assets with input provenance chains — they appear in the Media Hub. The honest boundary is visible: **not a timeline editor** — no tracks, transitions, effects, or preview rendering. The honest guide is [`docs/EDITING.md`](docs/EDITING.md).
 
-### 16. Capture Studio — OBS-like compositing on real substrate
+### 17. Capture Studio — OBS-like compositing on real substrate
 
 ![Capture Studio](docs/screenshots/22-capture-studio.png)
 
 **Capture Studio** records real composited video: scenes combine browser pages (CDP screencast), consented desktop regions, images, and text onto a canvas; recordings capture frames live and encode through ffmpeg's real filter engine. Frame timing uses measured per-frame durations — capture jitter appears as it actually happened, never a pretend constant fps. Encoding is honestly post-capture: no live stream, no audio in v1, and recording refuses outright when ffmpeg is absent. The output is probe-verified mp4 (h264, real resolution, silent-by-design) downloadable from the UI, with live capture thumbnails while recording. The honest guide is [`docs/STUDIO.md`](docs/STUDIO.md).
 
-### 17. Swarm Board & Git Worktree Coordinator
+### 18. Swarm Board & Git Worktree Coordinator
 ![Swarm Board](docs/screenshots/02-swarm-board.png)
 
 Live multi-agent coordination view backed by `board.jsonl` and `.uas/worktrees/swarm-*` git worktrees. Supports `@agent` and `@all` mention routing, 64-hop delegation bounds, **Work-Ahead** and **Self-Hiring**, **Kuramoto consensus**, plus tabbed views for `feed`, `members`, `graph`, `worktrees`, and `raw`. The **Narrator** strictly validates citations (`<=64KB`, valid `seq` references).
 
-### 18. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
+### 19. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
 ![Workflow Canvas](docs/screenshots/03-workflow-canvas.png)
 
 Combines OpenBot's **12-node visual workflow palette** (`trigger`, `agent`, `llm`, `condition`, `approval`, `output`, `prompt`, `image`, `asset`, `note`, `shape`, `text`) with Kwant's **Scheduled Routines** (`CRON_TZ` timezone-aware cron via `Intl.DateTimeFormat`, sidecar import/export that strictly defaults `enabled: false`, webhook `/hooks/:id`, and RFC 5545 `/routines/:token.ics` iCal feeds).
 
-### 19. SEP-1865 `ui://` MCP Apps Host
+### 20. SEP-1865 `ui://` MCP Apps Host
 ![MCP Apps Host](docs/screenshots/04-mcp-apps-host.png)
 
 Sandboxed host for **6 self-contained SEP-1865 `ui://` MCP Apps** (`text/html;profile=mcp-app`) supporting `inline`, `aux_pane`, and `global` entrypoints, CSP enforcement, `event.source` message checks, `ext-apps` SDK bridge (`updateModelContext`, `sendMessage`, app-only tool visibility), and XSS HTML escaping. Shown here running **Mission Control** (`ui://uas/mission-control.html`).
 
-### 20. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
+### 21. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
 ![Dev Mode and SDLC](docs/screenshots/05-dev-mode-sdlc.png)
 
 Full software-engineering cockpit featuring isolated `.uas/worktrees/dev-*` worktrees, all **5 SDLC frameworks** (`kwant` 8 stages, `bmad` 6 stages, `openspec` 6 stages, `spec-kit` 6 stages, `superpowers` 6 stages), the built-in **Trailhead Outfitters mock Jira server** (`TRAIL-101`, `TRAIL-102`, `TRAIL-103`), Fresh Eyes PR Review, and the **Pre-Push Security & Sloplint Gate** for catching secret leaks, weakened tests, and prose quality issues.
 
-### 21. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
+### 22. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
 ![Pocket Studio](docs/screenshots/06-pocket-studio.png)
 
 Launches interactive collaborative micro-apps (**7 built-in kits**: `quizmaster`, `split`, `gather`, `santa`, `queue`, `desk`, `wall`) with PIN protection, pure-Node RFC 6455 WebSocket rooms (`/api/pocket/:code/ws`), and PKZIP `/wall.zip` export — alongside **Made Kits**, an AI micro-app linter, dry-run sandbox, and rollback manager.
 
-### 22. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
+### 23. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
 ![Providers and Vault](docs/screenshots/07-providers-vault.png)
 
 Unified model gateway exposing all **18 OpenBot driver IDs** alongside local **Ollama**, **LM Studio**, **vLLM**, **llama.cpp**, **Gemini**, **Anthropic**, **ACP**, and **Edge** (Firebase AI Logic). Shows live role-to-model routing (`reason`, `plan`, `code`, `fast`, `critic`, `continuity`, `dna`, `vision`, `big`, `embed`) with 3-failure circuit breakers, `FAILOVER_CAUSES`, USD budgets, `limited_until` backoff, the **Sealed Credential Vault** (`obk1` & `kwant.sealed/1` AES-256-GCM), and **Enterprise Policy** JSON.
 
-### 23. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
+### 24. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
 ![Proof, Receipts and Rubric](docs/screenshots/08-proof-receipts-rubric.png)
 
 Live cryptographic verification surface showing real-time `ledger.verify()` status (`ok: true`, entry count, chain `head` hash, and `merkleRoot`), one-click **Run Selftest**, **Brain Dump**, and the **Mission Receipt Inspector** to issue and verify Ed25519-signed mission receipts and Merkle inclusion proofs.
@@ -245,7 +252,8 @@ The program's goal was the one-stop sovereign creation environment. What exists 
 - **Sales Navigator-style CRM automation**: the CRM exists (customers, pipeline), but there is no LinkedIn-style prospecting automation.
 - **Native mobile apps**: the companion is a scoped web surface; there is no native Android build and the Galaxy S8+ was not wiped or reimaged.
 - **Agentmail/mailbox hosting**: email channels exist through configured providers; the IDE does not host mailboxes.
-- **In-app server hosting surface**: MCP servers can be configured and granted, but there is no general "host a server in-app" panel beyond the companion/edge surfaces.
+- **Internet-facing hosting/mailboxes**: in-app service hosting (supervised child processes) and static sites are real, but there is no TLS termination, no reverse proxy, no internet exposure path, and no mail server — hosting is loopback/LAN convenience only.
+
 
 This list is part of the honesty contract: if it is not here and not in the verified tour, it does not exist.
 
@@ -275,7 +283,7 @@ Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`)
 | `O1` | Electron Shell & `openbot://` Deep Links | `electron/main.js`, `src/server/deep-links.js` | `RUB-OPENBOT-01` |
 | `O2` | 18 Provider Drivers, Circuit Breakers & 11 `FAILOVER_CAUSES` | `src/llm/{providers,router}.js` | `RUB-OPENBOT-01` |
 | `O3` | 66-Namespace Scoped IPC Preload Bridge | `electron/preload.js`, `src/server/routes-domains.js` | `RUB-OPENBOT-02` |
-| `O4` | Built-In Domain Tool Registries (244 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
+| `O4` | Built-In Domain Tool Registries (251 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
 | `O5` | Streamable HTTP `/mcp`, Scoped Grants & `McpServerStore` | `src/protocols/{mcp-server,mcp-client}.js`, `bin/uas-mcp.js` | `RUB-OPENBOT-03` |
 | `O6` | Automation CLI (`list`, `run`, `status`, `agent`, `routine`, `grant`) | `src/cli/*`, `bin/{uas,uas-mcp}.js` | `RUB-OPENBOT-03` |
 | `O7` | Team Sync WS, `SyncHub`, WebRTC Relay & E2EE `WatchRelay` | `src/protocols/team-sync.js`, `src/server/ws.js` | `RUB-OPENBOT-04` |
@@ -442,8 +450,8 @@ unified_agentic_system/
 │   ├── verify-absorb.mjs         # Real-browser Absorb capture/download/crawl smoke verification
 │   ├── verify-desktop-input.mjs  # Explicitly opt-in real owned-window Windows input proof
 │   ├── verify-agents-teaching.mjs / verify-media.mjs / verify-weights.mjs / verify-feeds.mjs
-│   ├── verify-creations.mjs / verify-companion.mjs / verify-ouroboros.mjs / verify-deploy.mjs / verify-advisor.mjs / verify-studio.mjs / verify-editing.mjs  # Lane smokes
-│   ├── verify-all.mjs            # Whole-program verification matrix (17 rows, serial)
+│   ├── verify-creations.mjs / verify-companion.mjs / verify-ouroboros.mjs / verify-deploy.mjs / verify-advisor.mjs / verify-studio.mjs / verify-editing.mjs / verify-hosting.mjs  # Lane smokes
+│   ├── verify-all.mjs            # Whole-program verification matrix (18 rows, serial)
 │   └── capture-screenshots.mjs   # Zero-dep headless Edge CDP screenshot tool
 ├── skills/                      # 17 SKILL.md files + 267-plugin catalog.json
 ├── src/
@@ -469,6 +477,7 @@ unified_agentic_system/
 │   ├── llm/                     # 18 OpenBot drivers, router, LayaRouter, EdgeHub
 │   ├── mcp-apps/                # 6 SEP-1865 ui:// MCP Apps & ext-apps bridge
 │   ├── media/                   # Hashed asset registry, versioned workflow graphs, ComfyUI bridge, ffmpeg clip editing
+│   ├── hosting/                 # Supervised service hosting: child lifecycle, health probes, bounded logs
 │   ├── memory/                  # Memory & knowledge_facts dispute engine
 │   ├── orchestrator/            # Missions, verifier, auditor, autofix, Kuramoto, goals, scenarios
 │   ├── ouroboros/               # Measured-change loop: before/after verification, byte-exact rollback
@@ -478,18 +487,18 @@ unified_agentic_system/
 │   ├── server/                  # Auth, deep links, HTTP/SSE, RFC 6455 WS, core/domain routes
 │   ├── skydive/                 # Visible browser operator, Windows desktop bridge, semantic UI Automation control
 │   ├── sites/                   # Hosted Sites publisher, widgets & NEAR Intents
-│   ├── storage/                 # node:sqlite migrations v1–v24
+│   ├── storage/                 # node:sqlite migrations v1–v25
 │   ├── studio/                  # Capture studio: scene composition, ffmpeg compositing, probe-verified recording
 │   ├── swarm/                   # SwarmBoard, Narrator, WorktreeCoordinator
 │   ├── teaching/                # User-centric lessons, signed memory mirrors, retrieval measurement
 │   ├── telemetry/               # Tracer, Bench, AttributionTracker
-│   ├── tools/                   # 244 built-in tools & AgentDbSandbox authorizer
+│   ├── tools/                   # 251 built-in tools & AgentDbSandbox authorizer
 │   ├── voice/                   # Silero VAD v5, ASR, TTS, dictation
 │   ├── weights/                 # Ollama weight inventory, verified downloads, training datasets/jobs
 │   ├── workflows/               # 12-node visual workflow engine & triggers
 │   └── zombie/                  # Stale thread hunter
-├── test/                        # 24 test suites (77 tests including Challenger security/parity tests)
-├── web/                         # Vaughn IDE / Scott OS PWA + 28 UI components + service worker
+├── test/                        # 25 test suites (79 tests including Challenger security/parity tests)
+├── web/                         # Vaughn IDE / Scott OS PWA + 29 UI components + service worker
 ├── LICENSE                      # Apache-2.0
 ├── package.json
 ├── RUBRIC.md
@@ -521,7 +530,7 @@ Results below are from the whole-program matrix run of the final verification pa
 
 | Verification | Result |
 | --- | --- |
-| `npm run verify:all` — whole-program matrix | **17 / 17 PASS** (all lanes + suite + selftest, one serial run) |
+| `npm run verify:all` — whole-program matrix | **18 / 18 PASS** (all lanes + suite + selftest, one serial run) |
 | `node --test` full suite | **65 / 65 PASS** (0 fail, 0 skipped) |
 | `node bin/uas.js selftest` | **11 / 11 PASS (`ALL_CLEAR`)** |
 | `node scripts/verify-rubric.js` | **21 / 21 `RUB-*` PASS** |
@@ -540,6 +549,7 @@ Results below are from the whole-program matrix run of the final verification pa
 | `verify:advisor` | **PASS** — cron meaning, force-push danger, real filesystem evidence, missing-path warning, invalid JSON, prose not misrecognized, toggle disables honestly |
 | `verify:studio` | **PASS** — scene composed through UI, live capture thumbnails, stop+encode, h264 probe in UI, non-blank evidence frame, ledger lifecycle |
 | `verify:editing` | **PASS** — trim through UI with probe-verified duration, inspectable ffmpeg argv, provenance-registered output, audio extraction strips video |
+| `verify:hosting` | **PASS** — register/start/probe/logs/stop through UI, real bytes over network, port-release verified, ledger lifecycle |
 | `node bin/uas.js bench` (local Ollama) | historical project baseline **7 / 8 PASS**; model benchmarking, not part of the lane matrix |
 
 "One-time evidence" means exactly what it says: the proof was executed and recorded once (fleet accountability ledger), but it depends on live machines/network/models and is not a repeatable offline gate.

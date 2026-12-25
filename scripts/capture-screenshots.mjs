@@ -184,6 +184,27 @@ async function seedDemoData(agency) {
     fixture.close();
   } catch { /* screenshot seeding is best-effort */ }
 
+  // Seed a genuine hosted service: real node child process serving real bytes, started and
+  // probed healthy — the screenshot shows live supervised state.
+  let hostedPort = null;
+  try {
+    const svcDir = path.join(agency.cfg.home, 'hosted-demo');
+    fs.mkdirSync(svcDir, { recursive: true });
+    hostedPort = 34800 + Math.floor(Math.random() * 400);
+    fs.writeFileSync(path.join(svcDir, 'server.js'), `
+const http = require('node:http');
+http.createServer((req, res) => {
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ service: 'demo-notes', ok: true, time: new Date().toISOString() }));
+}).listen(${hostedPort}, '127.0.0.1', () => console.log('demo-notes listening on ${hostedPort}'));
+`);
+    agency.hosting.register({
+      name: 'demo-notes', command: process.execPath, args: ['server.js'],
+      cwd: svcDir, port: hostedPort, restartPolicy: 'on-failure',
+    });
+    await agency.hosting.start('demo-notes');
+  } catch (e) { console.log('hosting seed skipped:', e.message); }
+
   // Seed a genuine Media Editing job: ffmpeg-generated source, real trim through the engine —
   // the screenshot shows a probe-verified finished job with its argv.
   try {
@@ -370,6 +391,7 @@ async function main() {
       { id: null, file: '21-field-advisor.png', advisor: true },
       { id: 'studio', file: '22-capture-studio.png' },
       { id: 'editing', file: '23-media-editing.png' },
+      { id: 'hosting', file: '24-service-hosting.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },

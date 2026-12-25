@@ -1090,6 +1090,33 @@ export const MIGRATIONS = [
 
   CREATE INDEX IF NOT EXISTS edit_jobs_created ON edit_jobs(created);
   `,
+
+  // v25: hosted services — supervised long-running child processes
+  `
+  CREATE TABLE IF NOT EXISTS hosted_services (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    command TEXT NOT NULL,
+    args_json TEXT NOT NULL DEFAULT '[]',
+    cwd TEXT NOT NULL,
+    env_json TEXT NOT NULL DEFAULT '{}',
+    port INTEGER,
+    health_path TEXT,
+    restart_policy TEXT NOT NULL DEFAULT 'never',
+    max_restarts INTEGER NOT NULL DEFAULT 5,
+    state TEXT NOT NULL DEFAULT 'registered',
+    pid INTEGER,
+    exit_code INTEGER,
+    exit_signal TEXT,
+    restart_count INTEGER NOT NULL DEFAULT 0,
+    last_exit TEXT,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    actor TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS hosted_services_state ON hosted_services(state);
+  `,
 ];
 
 export class Store {

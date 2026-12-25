@@ -104,7 +104,7 @@ function createDomShim() {
   return { document, window, makeEl };
 }
 
-test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-Node RFC 6455 WS echo, PWA/28 Web components, Docs & CLI E2E', async () => {
+test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-Node RFC 6455 WS echo, PWA/29 Web components, Docs & CLI E2E', async () => {
   const ctx = await createTestAgency({
     scriptedHandler: (req) => {
       if (req.role === 'plan') {
@@ -200,9 +200,9 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
     assert.equal(rootRes.status, 200);
     assert.match(rootRes.text, /<html/i);
 
-    // 5. All 28 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
+    // 5. All 29 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
     const compFiles = fs.readdirSync(path.join(ROOT, 'web', 'components')).filter((f) => f.endsWith('.js')).sort();
-    assert.equal(compFiles.length, 28);
+    assert.equal(compFiles.length, 29);
 
     const shim = createDomShim();
     const prevDoc = globalThis.document;
@@ -368,6 +368,11 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
       editing.renderEditingHub(edEl, { state: stubState, api: stubApi, onRefresh: () => {} });
       assert.match(edEl.innerHTML, /Media Editing/);
       assert.match(edEl.innerHTML, /not a timeline editor/);
+      const hosting = await import('../web/components/hosting-hub.js');
+      const hostingEl = shim.makeEl('div');
+      hosting.renderHostingHub(hostingEl, { state: stubState, api: stubApi, onRefresh: () => {} });
+      assert.match(hostingEl.innerHTML, /Service Hosting/);
+      assert.match(hostingEl.innerHTML, /unsandboxed/);
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;

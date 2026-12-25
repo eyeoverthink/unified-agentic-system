@@ -477,6 +477,29 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     return out.job;
   });
 
+  // ---------- Service hosting ----------
+  add('GET', '/api/hosting', () => ({
+    services: a.hosting.list(),
+    capabilities: a.hosting.capabilities(),
+  }));
+  add('POST', '/api/hosting/register', ({ body }) => a.hosting.register({
+    name: need(body.name, 'name required'),
+    command: need(body.command, 'command required'),
+    args: Array.isArray(body.args) ? body.args : [],
+    cwd: need(body.cwd, 'cwd required'),
+    env: body.env && typeof body.env === 'object' ? body.env : {},
+    port: body.port ?? null,
+    healthPath: body.healthPath || '/',
+    restartPolicy: body.restartPolicy || 'never',
+    maxRestarts: body.maxRestarts ?? 5,
+    actor: 'operator',
+  }));
+  add('POST', '/api/hosting/:id/start', ({ params }) => a.hosting.start(params.id, 'operator'));
+  add('POST', '/api/hosting/:id/stop', ({ params }) => a.hosting.stop(params.id, 'operator'));
+  add('POST', '/api/hosting/:id/restart', async ({ params }) => a.hosting.restart(params.id, 'operator'));
+  add('POST', '/api/hosting/:id/unregister', ({ params }) => a.hosting.unregister(params.id, 'operator'));
+  add('GET', '/api/hosting/:id/logs', ({ params }) => a.hosting.logs(params.id));
+
   // ---------- Capture studio ----------
   add('GET', '/api/studio', async () => ({
     scenes: a.studio.listScenes(),

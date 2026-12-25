@@ -22,6 +22,7 @@ const LANES = [
   { id: 'advisor', script: 'scripts/verify-advisor.mjs', lane: 'Field advisor: deterministic recognition + field-specific advice' },
   { id: 'studio', script: 'scripts/verify-studio.mjs', lane: 'Capture studio: real ffmpeg compositing + honest timing' },
   { id: 'editing', script: 'scripts/verify-editing.mjs', lane: 'Media editing: real ffmpeg clip operations + probe honesty' },
+  { id: 'hosting', script: 'scripts/verify-hosting.mjs', lane: 'Service hosting: supervised child processes + health probes' },
 ];
 
 function run(command, args) {
@@ -53,8 +54,12 @@ async function main() {
     process.stdout.write(`${ok ? 'PASS' : 'FAIL'} (${(res.durationMs / 1000).toFixed(1)}s)\n`);
   }
 
-  process.stdout.write('running full test suite (node --test)… ');
-  const suite = await run(process.execPath, ['--test']);
+  process.stdout.write('running full test suite (npm test equivalent)… ');
+  // must match the npm test invocation exactly: bare node --test parallelizes test files,
+  // which saturates the machine and produces rotating load flakes in time-budgeted lanes
+  // (sandboxed skill execution, PowerShell bridge startups). The suite is designed for
+  // serial file execution — concurrency=1 is the honest, deterministic configuration.
+  const suite = await run(process.execPath, ['--test', '--test-concurrency=1']);
   rows.push({ id: 'test-suite', lane: 'full node --test suite', ok: suite.code === 0, durationMs: suite.durationMs, tail: suite.code === 0 ? '' : suite.tail.slice(-600) });
   process.stdout.write(`${suite.code === 0 ? 'PASS' : 'FAIL'} (${(suite.durationMs / 1000).toFixed(1)}s)\n`);
   const suiteSummary = suite.tail.match(/ℹ pass (\d+)[\s\S]*?ℹ fail (\d+)/) || suite.tail.match(/pass (\d+)/);

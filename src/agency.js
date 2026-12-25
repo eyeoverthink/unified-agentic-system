@@ -100,6 +100,8 @@ import { registerAdvisorTools } from './advisor/tools.js';
 import { StudioEngine } from './studio/engine.js';
 import { MediaEditing } from './media/editing.js';
 import { registerEditingTools } from './media/editing-tools.js';
+import { HostEngine } from './hosting/engine.js';
+import { registerHostingTools } from './hosting/tools.js';
 import { StudioBrowserManager } from './studio/browser.js';
 import { registerStudioTools } from './studio/tools.js';
 import { CompanionServer } from './companion/server.js';
@@ -386,6 +388,7 @@ export class Agency {
     });
     this.media = new MediaEngine({ store: this.store, assets: this.mediaAssets, comfyui: this.comfyui, ledger: this.ledger, bus: this.bus });
     this.editing = new MediaEditing({ home: this.cfg.home, store: this.store, assets: this.mediaAssets, ledger: this.ledger, bus: this.bus, ffmpegPath: this.cfg.studio?.ffmpeg, ffprobePath: this.cfg.studio?.ffprobe });
+    this.hosting = new HostEngine({ store: this.store, ledger: this.ledger, bus: this.bus });
     const weightsHome = path.join(this.cfg.home, 'weights');
     fs.mkdirSync(weightsHome, { recursive: true });
     this.weightInventory = new WeightInventory({
@@ -538,6 +541,7 @@ export class Agency {
     registerAgentManagerTools(this.tools, { manager: this.agentManager, teaching: this.teaching });
     registerMediaTools(this.tools, { assets: this.mediaAssets, media: this.media, comfyui: this.comfyui });
     registerEditingTools(this.tools, { editing: this.editing });
+    registerHostingTools(this.tools, { hosting: this.hosting });
     registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
     registerFeedTools(this.tools, { feeds: this.feeds });
     registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });
@@ -877,6 +881,7 @@ export class Agency {
     try { await this.swarm.worktrees.shutdown(); } catch { /* ignore */ }
     try { this.dev.worktrees.shutdown(); } catch { /* ignore */ }
     try { await this.studioBrowser.shutdown(); } catch { /* ignore */ }
+    try { await this.hosting.shutdown(); } catch { /* ignore */ }
     try { this.ledger.append('agency.shutdown', { pid: process.pid }, 'agency'); } catch { /* ignore if already closed */ }
     this.store.close();
   }

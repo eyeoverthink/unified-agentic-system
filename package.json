@@ -34,6 +34,7 @@
     "verify:advisor": "node scripts/verify-advisor.mjs",
     "verify:studio": "node scripts/verify-studio.mjs",
     "verify:editing": "node scripts/verify-editing.mjs",
+    "verify:hosting": "node scripts/verify-hosting.mjs",
     "verify:all": "node scripts/verify-all.mjs",
     "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
   },

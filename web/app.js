@@ -20,6 +20,7 @@ import { renderEditingHub } from './components/editing-hub.js';
 import { renderHostingHub } from './components/hosting-hub.js';
 import { renderFabricationHub } from './components/fabrication-hub.js';
 import { renderMailHub } from './components/mail-hub.js';
+import { renderTimelineHub } from './components/timeline-hub.js';
 import { renderPocketStudio } from './components/pocket-studio.js';
 import { renderCrmMail } from './components/crm-mail.js';
 import { renderVoiceDock } from './components/voice-dock.js';
@@ -246,6 +247,7 @@ function renderActiveTab() {
     hosting: () => renderHostingHub(document.getElementById('view-hosting'), { state, api, onRefresh: refreshAll }),
     fabrication: () => renderFabricationHub(document.getElementById('view-fabrication'), { state, api, onRefresh: refreshAll }),
     mail: () => renderMailHub(document.getElementById('view-mail'), { state, api, onRefresh: refreshAll }),
+    timeline: () => renderTimelineHub(document.getElementById('view-timeline'), { state, api, onRefresh: refreshAll }),
     'dev-mode': () => renderDevMode(document.getElementById('view-dev-mode'), { state, api, onRefresh: refreshAll }),
     pocket: () => renderPocketStudio(document.getElementById('view-pocket'), { state, api, onRefresh: refreshAll }),
     'crm-mail': () => renderCrmMail(document.getElementById('view-crm-mail'), { state, api, onRefresh: refreshAll }),

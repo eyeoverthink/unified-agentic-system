@@ -477,6 +477,35 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     return out.job;
   });
 
+  // ---------- Timeline editing ----------
+  add('GET', '/api/timelines', () => ({
+    timelines: a.timeline.listTimelines(),
+    capabilities: a.timeline.capabilities(),
+  }));
+  add('POST', '/api/timelines', ({ body }) => a.timeline.createTimeline({ ...body, actor: 'operator' }));
+  add('POST', '/api/timelines/:id/delete', ({ params }) => a.timeline.deleteTimeline(params.id, 'operator'));
+  add('POST', '/api/timelines/:id/clips', ({ params, body }) => a.timeline.addClip(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/timelines/:id/clips/:clipId/remove', ({ params }) => a.timeline.removeClip(params.id, params.clipId));
+  add('POST', '/api/timelines/:id/compile', async ({ params }) => {
+    const plan = await a.timeline.compile(params.id);
+    return {
+      videoDurationMs: plan.videoDurationMs,
+      segments: plan.seq.map((s) => (s.kind === 'gap' ? { kind: 'gap', durMs: s.durMs } : {
+        kind: 'clip', title: s.src.title, durMs: s.durMs, positionMs: s.positionMs, transitionMs: s.transitionMs,
+      })),
+      audioOverlays: plan.audioSegs.map((x) => ({ title: x.src.title, durMs: x.durMs, positionMs: x.positionMs, volume: x.volume })),
+    };
+  });
+  add('POST', '/api/timelines/:id/render', async ({ params, body }) => {
+    const result = await a.timeline.render(params.id, { title: body?.title, actor: 'operator' });
+    return {
+      outputAsset: result.outputAsset,
+      probe: result.probe,
+      durationMath: result.durationMath,
+      argv: result.argv,
+    };
+  });
+
   // ---------- Fabrication workbench ----------
   add('GET', '/api/fabrication', () => ({ capabilities: a.fabrication.capabilities() }));
   add('POST', '/api/fabrication/generate', async ({ body }) => {

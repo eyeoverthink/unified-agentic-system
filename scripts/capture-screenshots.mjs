@@ -60,6 +60,7 @@ class CdpClient {
 
 let fabFile = null;
 let mailCaptureSeeded = false;
+let timelineCaptureId = null;
 
 async function seedDemoData(agency) {
   // Seed rich, authentic live records so every panel renders meaningful content
@@ -240,6 +241,29 @@ async function seedDemoData(agency) {
     mailSeeded = true;
     mailCaptureSeeded = true;
   } catch { /* screenshot seeding is best-effort */ }
+
+  // Seed a genuine timeline: real colored fixtures, a real compiled+rendered timeline —
+  // the screenshot shows proportional tracks from actual compiler output.
+  try {
+    const { execFileSync: execFx } = await import('node:child_process');
+    const fxdir = agency.cfg.home;
+    const mkfx = (name, args) => {
+      const f = path.join(fxdir, name);
+      execFx('ffmpeg', ['-y', ...args, f], { stdio: 'pipe' });
+      return f;
+    };
+    const redFx = mkfx('tl-red.mp4', ['-f', 'lavfi', '-i', 'color=c=red:s=640x360:r=30:d=2', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest']);
+    const blueFx = mkfx('tl-blue.mp4', ['-f', 'lavfi', '-i', 'color=c=blue:s=640x360:r=30:d=2', '-f', 'lavfi', '-i', 'sine=frequency=550:duration=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest']);
+    const greenFx = mkfx('tl-green.mp4', ['-f', 'lavfi', '-i', 'color=c=green:s=640x360:r=30:d=1.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
+    const toneFx = mkfx('tl-tone.wav', ['-f', 'lavfi', '-i', 'sine=frequency=880:duration=4']);
+    const tlDemo = agency.timeline.createTimeline({ title: 'launch teaser cut', width: 640, height: 360, fps: 30, actor: 'operator' });
+    agency.timeline.addClip(tlDemo.id, { track: 'video', assetRef: redFx, positionMs: 0, transitionMs: 600, actor: 'operator' });
+    agency.timeline.addClip(tlDemo.id, { track: 'video', assetRef: blueFx, positionMs: 2000, actor: 'operator' });
+    agency.timeline.addClip(tlDemo.id, { track: 'video', assetRef: greenFx, positionMs: 5000, actor: 'operator' });
+    agency.timeline.addClip(tlDemo.id, { track: 'audio', assetRef: toneFx, positionMs: 800, volume: 0.4, actor: 'operator' });
+    await agency.timeline.render(tlDemo.id, { actor: 'operator' });
+    timelineCaptureId = tlDemo.id;
+  } catch (e) { console.log('timeline seed skipped:', e.message); }
 
   // Seed a genuine hosted service: real node child process serving real bytes, started and
   // probed healthy — the screenshot shows live supervised state.
@@ -451,6 +475,7 @@ async function main() {
       { id: 'hosting', file: '24-service-hosting.png' },
       { id: 'fabrication', file: '25-fabrication.png' },
       { id: 'mail', file: '26-mail-hosting.png' },
+      { id: 'timeline', file: '27-timeline-editing.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -521,6 +546,33 @@ async function main() {
         await cdp.send('Runtime.evaluate', {
           expression: `document.querySelector('#ide-tabs .ide-tab-open[data-path="personal/vaughn-ide-notes.md"]')?.click()`,
         });
+      }
+      if (tab.id === 'timeline' && timelineCaptureId) {
+        // genuine timeline capture: open the seeded timeline and compile, so the track
+        // layout renders proportional blocks from real compiler output
+        for (let i = 0; i < 25; i++) {
+          const ready = await cdp.send('Runtime.evaluate', {
+            expression: `Boolean([...document.querySelectorAll('#tl-list [data-action="select"]')].length)`,
+            returnByValue: true,
+          });
+          if (ready?.result?.value) break;
+          await sleep(200);
+        }
+        await cdp.send('Runtime.evaluate', {
+          expression: `[...document.querySelectorAll('#tl-list [data-action="select"]')][0]?.click()`,
+        });
+        await sleep(400);
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.querySelector('#view-timeline [data-action="compile"]')?.click()`,
+        });
+        for (let i = 0; i < 25; i++) {
+          const shown = await cdp.send('Runtime.evaluate', {
+            expression: `document.querySelectorAll('#tl-track .tl-clip').length >= 3`,
+            returnByValue: true,
+          });
+          if (shown?.result?.value) break;
+          await sleep(200);
+        }
       }
       if (tab.id === 'mail' && mailCaptureSeeded) {
         // genuine mail capture: browse the seeded mailbox so real delivered messages render

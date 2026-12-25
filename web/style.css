@@ -606,3 +606,15 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11px;
 .mail-raw { max-height: 320px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 .credential-once { margin: 8px 0; padding: 8px; border: 1px dashed var(--color-warn, #a80); border-radius: 6px; }
 .credential-once code { user-select: all; }
+
+/* timeline editing */
+.tl-ruler { display: flex; justify-content: space-between; font-size: 11px; color: var(--color-dim, #888); margin-bottom: 2px; }
+.tl-track-row { display: flex; align-items: stretch; gap: 6px; margin: 4px 0; }
+.tl-label { width: 16px; font-weight: 700; color: var(--color-dim, #888); align-self: center; }
+.tl-track-lane { position: relative; flex: 1; height: 34px; background: var(--color-inset, #101014); border: 1px solid var(--color-border, #333); border-radius: 4px; overflow: hidden; }
+.tl-seg { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; font-size: 10px; padding: 2px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tl-clip { background: #274a6d; border: 1px solid #4a80b4; color: #cfe6fa; }
+.tl-audio { background: #3d5a3a; border: 1px solid #5d8a58; color: #d5ecd2; }
+.tl-gap { background: repeating-linear-gradient(45deg, #0a0a0c, #0a0a0c 4px, #17171c 4px, #17171c 8px); border: 1px dashed #333; }
+.tl-trans { float: right; color: #ffd479; }
+.at-row.selected { outline: 1px solid var(--color-accent, #4a80b4); }

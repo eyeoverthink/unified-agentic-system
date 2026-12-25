@@ -37,6 +37,7 @@
     "verify:hosting": "node scripts/verify-hosting.mjs",
     "verify:fabrication": "node scripts/verify-fabrication.mjs",
     "verify:mail": "node scripts/verify-mail.mjs",
+    "verify:timeline": "node scripts/verify-timeline.mjs",
     "verify:all": "node scripts/verify-all.mjs",
     "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
   },

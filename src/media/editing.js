@@ -23,7 +23,7 @@ const MAX_INPUTS = 12;
 const MAX_DURATION_S = 4 * 3600;
 const MAX_FRAMES_EXTRACT = 200;
 
-function runProcess(cmd, args, { timeoutMs = 300000 } = {}) {
+export function runProcess(cmd, args, { timeoutMs = 300000 } = {}) {
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) return reject(new Error(`${path.basename(cmd)} failed: ${(stderr || err.message).slice(-500)}`));

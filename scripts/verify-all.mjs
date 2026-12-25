@@ -25,6 +25,7 @@ const LANES = [
   { id: 'hosting', script: 'scripts/verify-hosting.mjs', lane: 'Service hosting: supervised child processes + health probes' },
   { id: 'fabrication', script: 'scripts/verify-fabrication.mjs', lane: 'Fabrication: parametric STL + exact mesh analysis + wireframe bitmap proof' },
   { id: 'mail', script: 'scripts/verify-mail.mjs', lane: 'Mail hosting: byte-level SMTP/IMAP socket conversations + anti-relay invariant' },
+  { id: 'timeline', script: 'scripts/verify-timeline.mjs', lane: 'Timeline editing: filter_complex compilation + byte-verified frame compositing' },
 ];
 
 function run(command, args) {

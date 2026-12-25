@@ -1149,6 +1149,36 @@ export const MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS hosted_messages_mailbox ON hosted_messages(mailbox_id, folder, uid);
   CREATE UNIQUE INDEX IF NOT EXISTS hosted_messages_uid ON hosted_messages(mailbox_id, folder, uid);
   `,
+
+  // v27: timeline editing — multi-track timelines compiling to ffmpeg filter_complex
+  `
+  CREATE TABLE IF NOT EXISTS timelines (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    width INTEGER NOT NULL DEFAULT 1280,
+    height INTEGER NOT NULL DEFAULT 720,
+    fps INTEGER NOT NULL DEFAULT 30,
+    created TEXT NOT NULL,
+    actor TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS timeline_clips (
+    id TEXT PRIMARY KEY,
+    timeline_id TEXT NOT NULL,
+    track TEXT NOT NULL,             -- 'video' | 'audio'
+    track_index INTEGER NOT NULL DEFAULT 0,
+    asset_ref TEXT NOT NULL,         -- media asset id or absolute file path
+    in_ms INTEGER NOT NULL DEFAULT 0,
+    out_ms INTEGER,                  -- null means to end of source
+    position_ms INTEGER NOT NULL DEFAULT 0,
+    transition_ms INTEGER NOT NULL DEFAULT 0,  -- xfade overlap with the NEXT video clip
+    volume REAL NOT NULL DEFAULT 1.0,
+    created TEXT NOT NULL,
+    FOREIGN KEY (timeline_id) REFERENCES timelines(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS timeline_clips_tl ON timeline_clips(timeline_id, track, position_ms);
+  `,
 ];
 
 export class Store {

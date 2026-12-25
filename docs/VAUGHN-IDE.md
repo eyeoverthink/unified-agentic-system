@@ -302,6 +302,7 @@ npm run verify:editing      # media editing: clip operations, duration honesty, 
 npm run verify:hosting      # service hosting: supervised lifecycle, health probes, real bytes
 npm run verify:fabrication  # fabrication: exact mesh analysis, parametric STL, wireframe bitmap proof
 npm run verify:mail         # mail hosting: byte-level SMTP/IMAP socket conversations, anti-relay invariant
+npm run verify:timeline     # timeline: byte-verified filter_complex compilation, frame color proof, exact duration math
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

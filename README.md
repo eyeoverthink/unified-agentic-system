@@ -282,7 +282,7 @@ The program's goal was the one-stop sovereign creation environment. What exists 
 - **Social-media posting and Google Drive sync**: not built. Feeds are read-only public RSS/Atom/YouTube; there is no OAuth-posting surface and no cloud-drive bridge.
 - **Sales Navigator-style CRM automation**: the CRM exists (customers, pipeline), but there is no LinkedIn-style prospecting automation.
 - **Native mobile apps**: the companion is a scoped web surface; there is no native Android build and the Galaxy S8+ was not wiped or reimaged.
-- **Internet mailbox exchange**: local mailbox hosting is real (SMTP/IMAP subsets, byte-verified), but there is no internet MX reception — that needs owner DNS, port 25, static IP, and TLS, none of which this system controls; TLS termination now exists as a lane (section 21: local CA + reverse proxies, byte-verified) but is not yet wired into the mail protocol handlers themselves.
+- **Internet mailbox exchange**: local mailbox hosting is real (SMTP/IMAP subsets, byte-verified), but there is no internet MX reception — that needs owner DNS, port 25, static IP, and TLS, none of which this system controls; TLS termination exists as a lane (section 21) and is wired into the mail lane as implicit TLS (SMTPS/IMAPS pattern, byte-verified inside the tunnel); STARTTLS negotiation and internet MX reception remain unbuilt.
 - **Internet-facing hosting**: in-app service hosting (supervised child processes), static sites, and local mail hosting are real, TLS termination and reverse proxying now exist as a lane (section 21, byte-verified), but there is still no internet exposure path — hosting is loopback/LAN convenience only.
 
 
@@ -568,7 +568,7 @@ Results below are from the whole-program matrix run of the final verification pa
 | Verification | Result |
 | --- | --- |
 | `npm run verify:all` — whole-program matrix | **23 / 23 PASS** (all lanes + suite + selftest, one serial run) |
-| `node --test` full suite | **94 / 94 PASS** (0 fail, 0 skipped) |
+| `node --test` full suite | **95 / 95 PASS** (0 fail, 0 skipped) |
 | `node bin/uas.js selftest` | **11 / 11 PASS (`ALL_CLEAR`)** |
 | `node scripts/verify-rubric.js` | **21 / 21 `RUB-*` PASS** |
 | `verify:vaughn-ide` | **PASS** — authenticated UI, file tree, project-root mounting, multi-tab editor/session persistence, approval terminal, bounded consent, universal tool console, MCP, sidecar |

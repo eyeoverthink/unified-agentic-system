@@ -6,9 +6,9 @@ export function registerMailTools(registry, { mail }) {
 
   reg({
     name: 'mail_servers_start',
-    description: 'Start the local SMTP and IMAP servers (loopback). Honest boundary: plaintext, no TLS in v1, accepts mail ONLY for hosted mailboxes — never an open relay by construction; no internet MX reception (that needs DNS/port 25/static IP — owner infrastructure).',
-    params: { type: 'object', properties: {} },
-    run: async (_params = {}, ctx = {}) => mail.start({}),
+    description: 'Start the local SMTP and IMAP servers (loopback). Pass tlsCertName for implicit TLS (SMTPS/IMAPS pattern) with a local-CA cert — missing CA/cert refuses honestly, never silent plaintext fallback. Accepts mail ONLY for hosted mailboxes — never an open relay by construction; no internet MX reception; no STARTTLS negotiation.',
+    params: { type: 'object', properties: { tlsCertName: { type: 'string' } } },
+    run: async (params = {}, ctx = {}) => mail.start({ tlsCertName: params.tlsCertName || null }),
   });
 
   reg({

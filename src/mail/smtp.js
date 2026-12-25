@@ -7,6 +7,7 @@
 // PIPELINING, AUTH (local trust model), relaying (this server ONLY accepts mail for
 // hosted mailboxes — it is never an open relay, by construction not configuration).
 import net from 'node:net';
+import tls from 'node:tls';
 
 const MAX_MESSAGE_BYTES = 10 * 1024 * 1024; // 10 MiB
 const MAX_LINE = 8192;
@@ -22,7 +23,7 @@ function extractAddress(spec) {
 }
 
 export class SmtpServer {
-  constructor({ mailStore, hostname = 'uas-mail.local', host = '127.0.0.1', port = 0, ledger = null, bus = null } = {}) {
+  constructor({ mailStore, hostname = 'uas-mail.local', host = '127.0.0.1', port = 0, ledger = null, bus = null, tlsOptions = null } = {}) {
     if (!mailStore) throw new Error('SmtpServer requires a mailStore');
     this.mailStore = mailStore;
     this.hostname = hostname;
@@ -30,14 +31,20 @@ export class SmtpServer {
     this.port = port;
     this.ledger = ledger;
     this.bus = bus;
+    this.tlsOptions = tlsOptions;
     this.server = null;
     this.sessions = new Set();
   }
 
   async start() {
     if (this.server) throw new Error('SMTP server already running');
-    this.server = net.createServer((socket) => this.#onConnection(socket));
-    this.server.on('connection', (socket) => this.sessions.add(socket));
+    // when tlsOptions exist the listener is implicit-TLS (the SMTPS pattern): the handshake
+    // completes before any protocol bytes move. STARTTLS negotiation is honestly NOT implemented.
+    this.tlsEnabled = Boolean(this.tlsOptions);
+    this.server = this.tlsOptions
+      ? tls.createServer(this.tlsOptions, (socket) => this.#onConnection(socket))
+      : net.createServer((socket) => this.#onConnection(socket));
+    this.server.on(this.tlsOptions ? 'secureConnection' : 'connection', (socket) => this.sessions.add(socket));
     await new Promise((resolve, reject) => {
       this.server.once('error', reject);
       this.server.listen(this.port, this.host, resolve);
@@ -244,7 +251,7 @@ export class SmtpServer {
       implemented: ['EHLO', 'HELO', 'MAIL FROM', 'RCPT TO (hosted-only)', 'DATA', 'RSET', 'NOOP', 'QUIT'],
       refused: ['VRFY (enumeration resistance)', 'STARTTLS', 'AUTH', 'relaying of any kind'],
       maxMessageBytes: MAX_MESSAGE_BYTES,
-      boundary: 'plaintext loopback/LAN SMTP subset — accepts mail ONLY for hosted mailboxes, making open relaying impossible by construction; no TLS, no internet MX reception (requires DNS/port 25/static IP — owner infrastructure)',
+      boundary: 'plaintext loopback/LAN SMTP subset — accepts mail ONLY for hosted mailboxes, making open relaying impossible by construction; implicit TLS available (SMTPS pattern) with local-CA certs; no STARTTLS negotiation, no internet MX reception (requires DNS/port 25/static IP — owner infrastructure)',
     };
   }
 }

@@ -8,6 +8,7 @@
 // IDLE, APPEND, COPY, EXPUNGE semantics beyond \\Deleted flagging, folders other than
 // INBOX, ACLs, namespaces, literals in SEARCH beyond simple atoms.
 import net from 'node:net';
+import tls from 'node:tls';
 
 const SESSION_TIMEOUT_MS = 300_000;
 const MAX_LINE = 8192;
@@ -47,20 +48,24 @@ function envelopeFor(msg) {
 }
 
 export class ImapServer {
-  constructor({ mailStore, hostname = 'uas-mail.local', host = '127.0.0.1', port = 0, ledger = null } = {}) {
+  constructor({ mailStore, hostname = 'uas-mail.local', host = '127.0.0.1', port = 0, ledger = null, tlsOptions = null } = {}) {
     if (!mailStore) throw new Error('ImapServer requires a mailStore');
     this.mailStore = mailStore;
     this.hostname = hostname;
     this.host = host;
     this.port = port;
     this.ledger = ledger;
+    this.tlsOptions = tlsOptions;
     this.server = null;
     this.sessions = new Set();
   }
 
   async start() {
     if (this.server) throw new Error('IMAP server already running');
-    this.server = net.createServer((socket) => this.#onConnection(socket));
+    this.tlsEnabled = Boolean(this.tlsOptions);
+    this.server = this.tlsOptions
+      ? tls.createServer(this.tlsOptions, (socket) => this.#onConnection(socket))
+      : net.createServer((socket) => this.#onConnection(socket));
     await new Promise((resolve, reject) => {
       this.server.once('error', reject);
       this.server.listen(this.port, this.host, resolve);

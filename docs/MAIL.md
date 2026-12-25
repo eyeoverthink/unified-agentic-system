@@ -38,9 +38,14 @@ confirm whether an address exists to unauthenticated probes.
 
 ## Honest boundary — read this before trusting the lane
 
-- **Plaintext only.** No TLS, no STARTTLS — both servers say so in their greetings.
-  Credentials and mail bytes are visible to anyone who can sniff the traffic. This is
-  acceptable on loopback; on a LAN it means "anyone on the LAN can read it."
+- **Plaintext by default; implicit TLS optional.** With no cert the listeners are
+  plaintext and say so. Pass a local-CA cert name at start (UI field or
+  `mail_servers_start` `tlsCertName`) and both listeners become implicit-TLS
+  (the SMTPS/IMAPS pattern — TLS handshake first, protocol inside the tunnel).
+  **STARTTLS negotiation is not implemented** — upgrading a plaintext connection
+  mid-session is a different, unbuilt mechanism. TLS trust requires the self-signed
+  CA: clients must pin `ca.pem`. Missing CA/cert at start is an honest refusal,
+  never a silent plaintext fallback.
 - **Loopback/LAN scope.** The servers bind where the operator starts them (loopback by
   default). There is **no internet mail reception**: real MX delivery needs DNS records,
   port 25 reachability, a static IP, and reverse DNS — that is owner infrastructure

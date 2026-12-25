@@ -169,3 +169,87 @@ test('RUB-MAIL-03: byte-level IMAP conversation — auth, select, fetch envelope
     await cleanup();
   }
 });
+
+test('RUB-MAIL-04: implicit TLS — SMTP/IMAP inside a real TLS tunnel, plaintext refused at the port, honest fallbacks never silent', async () => {
+  const { LocalCA, opensslAvailable } = await import('../src/net/ca.js');
+  if (!opensslAvailable()) return; // substrate absent — the refusal path is covered in verify-tls
+  const tls = await import('node:tls');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-mailtls-test-'));
+  const store = new Store(path.join(home, 't.db'));
+  const ledger = new Ledger(store, new Keyring(path.join(home, 'keys')), 'test');
+  const ca = new LocalCA({ home, store, ledger });
+  const mail = new MailEngine({ store, ledger, ca });
+  try {
+    ca.create({ commonName: 'Test CA' });
+    ca.issue({ name: 'mail-test', sans: ['localhost', '127.0.0.1'] });
+    const { credential } = await mail.mailStore.createMailbox({ address: 'vaughn@local', actor: 'operator' });
+
+    // honest refusal: bogus cert name never silently falls back to plaintext
+    await assert.rejects(mail.start({ tlsCertName: 'does-not-exist' }), /no certificate named/);
+    assert.deepEqual(mail.running(), { smtp: null, imap: null }, 'failed TLS start leaves nothing running');
+
+    await mail.start({ tlsCertName: 'mail-test' });
+    const running = mail.running();
+    assert.equal(running.smtp.tls, true, 'running state honestly reports tls');
+    assert.equal(running.imap.tls, true);
+
+    // full SMTP conversation inside the TLS tunnel
+    const caPem = fs.readFileSync(ca.caPaths().cert, 'utf8');
+    const CRLF = '\r\n';
+    const smtpResult = await new Promise((resolve, reject) => {
+      const sock = tls.connect(running.smtp.port, '127.0.0.1', { ca: [caPem], servername: 'localhost' }, () => {
+        assert.ok(sock.authorized);
+        let buf = '';
+        const steps = ['EHLO tlstest', 'MAIL FROM:<vaughn@local>', 'RCPT TO:<vaughn@local>', 'DATA', 'tls test body' + CRLF + '.', 'QUIT'];
+        let i = 0;
+        sock.on('data', (c) => {
+          buf += c.toString();
+          if (i < steps.length) { sock.write(steps[i] + CRLF); i++; }
+          if (buf.includes('221')) resolve(buf);
+        });
+      });
+      sock.on('error', reject);
+      setTimeout(() => reject(new Error('smtp tls timeout')), 8000);
+    });
+    assert.match(smtpResult, /queued as uid 1/, 'delivery inside the tunnel confirmed by uid');
+
+    // IMAP inside the tunnel — the mail delivered over TLS reads back over TLS
+    const imapResult = await new Promise((resolve, reject) => {
+      const sock = tls.connect(running.imap.port, '127.0.0.1', { ca: [caPem], servername: 'localhost' }, () => {
+        let buf = '';
+        const steps = [`a LOGIN vaughn@local ${credential}`, 'b SELECT INBOX', 'c FETCH 1 BODY[]', 'd LOGOUT'];
+        let i = 0;
+        sock.on('data', (c) => {
+          buf += c.toString();
+          if (i < steps.length) { sock.write(steps[i] + CRLF); i++; }
+          if (buf.includes('d OK')) resolve(buf);
+        });
+      });
+      sock.on('error', reject);
+      setTimeout(() => reject(new Error('imap tls timeout')), 8000);
+    });
+    assert.match(imapResult, /tls test body/, 'TLS-delivered body reads back through the TLS IMAP tunnel');
+
+    // negative: plaintext client gets no SMTP banner on the TLS port
+    const plain = await new Promise((resolve) => {
+      const s = net.connect(running.smtp.port, '127.0.0.1', () => {
+        let got = '';
+        s.on('data', (c) => { got += c.toString(); });
+        setTimeout(() => { s.destroy(); resolve(got); }, 1200);
+      });
+      s.on('error', () => resolve('err'));
+    });
+    assert.ok(!String(plain).includes('220'), 'no SMTP banner for plaintext on the TLS port');
+
+    // ledger carries tls truth
+    const startRow = store.all("SELECT * FROM ledger WHERE kind = 'mail.servers.start'").pop();
+    const data = JSON.parse(startRow.data || '{}');
+    assert.equal(data.tls, true, 'ledger records tls mode honestly');
+    assert.equal(data.tlsCertName, 'mail-test');
+  } finally {
+    await mail.shutdown().catch(() => {});
+    for (let i = 0; i < 3; i++) {
+      try { fs.rmSync(home, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 250)); }
+    }
+  }
+});

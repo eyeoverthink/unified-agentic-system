@@ -401,8 +401,6 @@ export class Agency {
     this.editing = new MediaEditing({ home: this.cfg.home, store: this.store, assets: this.mediaAssets, ledger: this.ledger, bus: this.bus, ffmpegPath: this.cfg.studio?.ffmpeg, ffprobePath: this.cfg.studio?.ffprobe });
     this.timeline = new TimelineEngine({ home: this.cfg.home, store: this.store, assets: this.mediaAssets, editing: this.editing, ledger: this.ledger, bus: this.bus });
     this.music = new MusicEngine({ home: this.cfg.home, store: this.store, assets: this.mediaAssets, ledger: this.ledger, bus: this.bus });
-    this.localCA = new LocalCA({ home: this.cfg.home, store: this.store, ledger: this.ledger });
-    this.tlsProxy = new TlsProxyEngine({ home: this.cfg.home, store: this.store, ca: this.localCA, ledger: this.ledger, bus: this.bus });
     this.hosting = new HostEngine({ store: this.store, ledger: this.ledger, bus: this.bus });
     const weightsHome = path.join(this.cfg.home, 'weights');
     fs.mkdirSync(weightsHome, { recursive: true });
@@ -425,7 +423,9 @@ export class Agency {
     });
     this.creations = new CreationRegistry({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
     this.fabrication = new FabricationEngine({ home: this.cfg.home, store: this.store, creations: this.creations, ledger: this.ledger, bus: this.bus });
-    this.mail = new MailEngine({ store: this.store, ledger: this.ledger, bus: this.bus, cfg: this.cfg.mail || {} });
+    this.localCA = new LocalCA({ home: this.cfg.home, store: this.store, ledger: this.ledger });
+    this.tlsProxy = new TlsProxyEngine({ home: this.cfg.home, store: this.store, ca: this.localCA, ledger: this.ledger, bus: this.bus });
+    this.mail = new MailEngine({ store: this.store, ledger: this.ledger, bus: this.bus, cfg: this.cfg.mail || {}, ca: this.localCA });
     this.companionPairing = new CompanionPairing({ store: this.store, ledger: this.ledger });
     this.ouroboros = new OuroborosLoop({ store: this.store, ledger: this.ledger });
     this.deploy = new DeployEngine({ store: this.store, ledger: this.ledger, home: this.cfg.home });

@@ -45,7 +45,7 @@ export function renderMailHub(container, { state, api, onRefresh }) {
     const el = container.querySelector('#mail-servers');
     if (!el || !ui.data) return;
     const r = ui.data.running || {};
-    const smtp = r.smtp ? `<span class="sky-pill ok" data-role="smtp-state">smtp on ${escapeHtml(r.smtp.host)}:${r.smtp.port}</span>` : '<span class="sky-pill" data-role="smtp-state">smtp stopped</span>';
+    const smtp = r.smtp ? `<span class="sky-pill ok" data-role="smtp-state">smtp on ${escapeHtml(r.smtp.host)}:${r.smtp.port}${r.smtp.tls ? ' — implicit TLS' : ' — plaintext'}</span>` : '<span class="sky-pill" data-role="smtp-state">smtp stopped</span>';
     const imap = r.imap ? `<span class="sky-pill ok" data-role="imap-state">imap on ${escapeHtml(r.imap.host)}:${r.imap.port}</span>` : '<span class="sky-pill" data-role="imap-state">imap stopped</span>';
     el.innerHTML = `${smtp} ${imap}`;
   }
@@ -117,12 +117,18 @@ export function renderMailHub(container, { state, api, onRefresh }) {
   }
 
   function render() {
+    // in-flight form input is operator data — snapshot before re-render, restore after
+    const inflight = {};
+    container.querySelectorAll('input[id], select[id]').forEach((el) => {
+      if (el.value) inflight[el.id] = el.value;
+    });
     container.innerHTML = `
       <div class="hub-grid">
         <div class="panel">
           <h3>servers</h3>
           <div class="sky-row" id="mail-servers"></div>
           <div class="sky-row">
+            <input id="mail-tls-cert" placeholder="tls cert name (empty = plaintext)" style="width: 210px" />
             <button class="primary" data-action="start" data-mail-busy>start servers</button>
             <button class="ghost" data-action="stop" data-mail-busy>stop servers</button>
           </div>
@@ -147,10 +153,16 @@ export function renderMailHub(container, { state, api, onRefresh }) {
         </div>
       </div>`;
 
+    for (const [id, value] of Object.entries(inflight)) {
+      const el = container.querySelector(`#${CSS.escape(id)}`);
+      if (el && !el.value) el.value = value;
+    }
+
     container.querySelector('[data-action="start"]')?.addEventListener('click', async () => {
       setBusy(true);
       try {
-        const res = await api('/api/mail/start', { method: 'POST', body: '{}' });
+        const tlsCertName = container.querySelector('#mail-tls-cert')?.value.trim() || null;
+        const res = await api('/api/mail/start', { method: 'POST', body: JSON.stringify(tlsCertName ? { tlsCertName } : {}) });
         setOutput(`servers started — smtp ${res.smtp.host}:${res.smtp.port}, imap ${res.imap.host}:${res.imap.port}\npoint any client at these; mail is accepted ONLY for hosted mailboxes`);
         await refresh();
       } catch (e) { setOutput(`start refused: ${e.message}`); } finally { setBusy(false); }

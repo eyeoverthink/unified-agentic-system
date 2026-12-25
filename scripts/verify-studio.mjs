@@ -228,13 +228,18 @@ async function main() {
     // full connection close the listener keeps the event loop alive and the verifier hangs
     // long after every check has passed (the matrix caught exactly this)
     try { server.closeAllConnections?.(); server.closeIdleConnections?.(); server.close(); } catch { /* ignore */ }
-    try { fixture.close(); } catch { /* ignore */ }
+    try { fixture.closeAllConnections?.(); fixture.closeIdleConnections?.(); fixture.close(); } catch { /* ignore */ }
     // temp dirs: Windows file-lock hygiene only — never part of verification
     for (const dir of [tmpHome, tmpProfile]) {
       for (let i = 0; i < 3; i++) {
         try { fs.rmSync(dir, { recursive: true, force: true }); break; } catch { await sleep(300); }
       }
     }
+    // Windows edge.kill() terminates the parent but not the renderer/gpu children, which can
+    // hold fixture keep-alive sockets open and keep this event loop alive after every check
+    // has already printed. The verdict is complete at this point — exit explicitly rather
+    // than zombie (the matrix caught a studio zombie poisoning later lanes exactly this way).
+    process.exit(process.exitCode || 0);
   }
 }
 

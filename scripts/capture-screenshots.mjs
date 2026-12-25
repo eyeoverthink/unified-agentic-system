@@ -61,6 +61,7 @@ class CdpClient {
 let fabFile = null;
 let mailCaptureSeeded = false;
 let timelineCaptureId = null;
+let musicSongCaptureId = null;
 
 async function seedDemoData(agency) {
   // Seed rich, authentic live records so every panel renders meaningful content
@@ -264,6 +265,23 @@ async function seedDemoData(agency) {
     await agency.timeline.render(tlDemo.id, { actor: 'operator' });
     timelineCaptureId = tlDemo.id;
   } catch (e) { console.log('timeline seed skipped:', e.message); }
+
+  // Seed a genuine song: real notes on the beat grid, compiled and rendered to a real WAV —
+  // the screenshot shows the note grid with real cells and the exactness verdict.
+  try {
+    const etude = agency.music.createSong({ title: 'meridian etude', bpm: 96, actor: 'operator' });
+    let s = agency.music.addTrack(etude.id, { name: 'melody', osc: 'sine', volume: 0.85 });
+    const melody = s.tracks[0];
+    for (const [pitch, at, dur] of [['c4', 0, 1], ['e4', 1, 1], ['g4', 2, 1], ['c5', 3, 1], ['g4', 4, 2], ['e4', 6, 2]]) {
+      s = agency.music.addNote(etude.id, melody.id, { pitch, atBeat: at, durBeats: dur });
+    }
+    s = agency.music.addTrack(etude.id, { name: 'bass', osc: 'triangle', volume: 0.6 });
+    const bass = s.tracks[1];
+    agency.music.addNote(etude.id, bass.id, { pitch: 'c3', atBeat: 0, durBeats: 4 });
+    agency.music.addNote(etude.id, bass.id, { pitch: 'g2', atBeat: 4, durBeats: 4 });
+    await agency.music.render(etude.id, { actor: 'operator' });
+    musicSongCaptureId = etude.id;
+  } catch (e) { console.log('music seed skipped:', e.message); }
 
   // Seed a genuine hosted service: real node child process serving real bytes, started and
   // probed healthy — the screenshot shows live supervised state.
@@ -476,6 +494,7 @@ async function main() {
       { id: 'fabrication', file: '25-fabrication.png' },
       { id: 'mail', file: '26-mail-hosting.png' },
       { id: 'timeline', file: '27-timeline-editing.png' },
+      { id: 'music', file: '28-music-production.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -568,6 +587,33 @@ async function main() {
         for (let i = 0; i < 25; i++) {
           const shown = await cdp.send('Runtime.evaluate', {
             expression: `document.querySelectorAll('#tl-track .tl-clip').length >= 3`,
+            returnByValue: true,
+          });
+          if (shown?.result?.value) break;
+          await sleep(200);
+        }
+      }
+      if (tab.id === 'music' && musicSongCaptureId) {
+        // genuine music capture: open the seeded song and compile, so the note grid
+        // renders real cells and the exact sample math line is visible
+        for (let i = 0; i < 25; i++) {
+          const ready = await cdp.send('Runtime.evaluate', {
+            expression: `Boolean([...document.querySelectorAll('#music-list [data-action="select"]')].length)`,
+            returnByValue: true,
+          });
+          if (ready?.result?.value) break;
+          await sleep(200);
+        }
+        await cdp.send('Runtime.evaluate', {
+          expression: `[...document.querySelectorAll('#music-list [data-action="select"]')][0]?.click()`,
+        });
+        await sleep(400);
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.querySelector('#view-music [data-action="compile"]')?.click()`,
+        });
+        for (let i = 0; i < 25; i++) {
+          const shown = await cdp.send('Runtime.evaluate', {
+            expression: `document.querySelectorAll('#music-grid .music-note').length >= 6`,
             returnByValue: true,
           });
           if (shown?.result?.value) break;

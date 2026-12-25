@@ -106,10 +106,15 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
   }
 
   function render() {
+    // in-flight form input is operator data — a refresh re-render must not destroy it.
+    // Snapshot every input/select value by id before replacing the DOM and restore after.
+    // (A refresh that wipes half-typed clip parameters is data loss for a real operator,
+    // not a test artifact — the matrix caught exactly this as "asset reference required".)
+    const inflight = {};
+    container.querySelectorAll('input[id], select[id]').forEach((el) => {
+      if (el.value) inflight[el.id] = el.value;
+    });
     container.innerHTML = `
-      <div class="hub-grid">
-        <div class="panel">
-          <h3>timelines</h3>
           <div class="sky-row">
             <input id="tl-title" placeholder="timeline title" />
             <input id="tl-dims" placeholder="WxH@fps (default 1280x720@30)" style="width: 220px" />
@@ -147,6 +152,11 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
           <p class="boundary" data-role="boundary">honest boundary: one video track + one audio track, fade transitions only — no effects, no keyframes, no speed ramps, no overlays, no live preview scrubbing. gaps are auto-filled with black+silence and shown in the layout. every render stores the exact ffmpeg argv and the compiler's duration math next to the probe measurement — the render is judged, not assumed.</p>
         </div>
       </div>`;
+
+    for (const [id, value] of Object.entries(inflight)) {
+      const el = container.querySelector(`#${CSS.escape(id)}`);
+      if (el && !el.value) el.value = value;
+    }
 
     container.querySelector('[data-action="create"]')?.addEventListener('click', async () => {
       const title = container.querySelector('#tl-title').value.trim();

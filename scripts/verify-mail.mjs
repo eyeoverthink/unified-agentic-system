@@ -179,8 +179,15 @@ async function main() {
     await evaluate(cdp, `document.querySelector('#view-mail [data-action="start"]').click()`);
     const started = await waitFor(cdp, `document.querySelector('[data-role="smtp-state"]')?.textContent.includes('smtp on 127.0.0.1:')`, 8000);
     if (!started) throw new Error('servers did not start through UI');
-    const smtpPort = Number(await evaluate(cdp, `document.querySelector('[data-role="smtp-state"]').textContent.match(/:(\\d+)/)[1]`));
-    const imapPort = Number(await evaluate(cdp, `document.querySelector('[data-role="imap-state"]').textContent.match(/:(\\d+)/)[1]`));
+    // DOM nodes are replaced by refresh re-renders — readback must retry like waitFor does
+    // (assertion content unchanged: real ports must appear). Unguarded .textContent on a
+    // momentarily-absent node throws Uncaught inside the page — a harness race, not a verdict.
+    let smtpPort = 0; let imapPort = 0;
+    for (let i = 0; i < 30 && (!smtpPort || !imapPort); i++) {
+      smtpPort = smtpPort || Number(await evaluate(cdp, `document.querySelector('[data-role="smtp-state"]')?.textContent?.match(/:(\\d+)/)?.[1] || 0`).catch(() => 0));
+      imapPort = imapPort || Number(await evaluate(cdp, `document.querySelector('[data-role="imap-state"]')?.textContent?.match(/:(\\d+)/)?.[1] || 0`).catch(() => 0));
+      if (!smtpPort || !imapPort) await sleep(250);
+    }
     if (!smtpPort || !imapPort) throw new Error('ports not visible in UI');
     done(`servers started through UI — real listening ports visible (smtp ${smtpPort}, imap ${imapPort})`);
 

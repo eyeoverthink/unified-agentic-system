@@ -26,6 +26,7 @@ const LANES = [
   { id: 'fabrication', script: 'scripts/verify-fabrication.mjs', lane: 'Fabrication: parametric STL + exact mesh analysis + wireframe bitmap proof' },
   { id: 'mail', script: 'scripts/verify-mail.mjs', lane: 'Mail hosting: byte-level SMTP/IMAP socket conversations + anti-relay invariant' },
   { id: 'timeline', script: 'scripts/verify-timeline.mjs', lane: 'Timeline editing: filter_complex compilation + byte-verified frame compositing' },
+  { id: 'music', script: 'scripts/verify-music.mjs', lane: 'Music production: exact PCM synthesis + byte-verified frequency proof' },
 ];
 
 function run(command, args) {

@@ -506,6 +506,25 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     };
   });
 
+  // ---------- Music production ----------
+  add('GET', '/api/music', () => ({ songs: a.music.listSongs(), capabilities: a.music.capabilities() }));
+  add('POST', '/api/music/songs', ({ body }) => a.music.createSong({ ...body, actor: 'operator' }));
+  add('POST', '/api/music/songs/:id/delete', ({ params }) => a.music.deleteSong(params.id, 'operator'));
+  add('POST', '/api/music/songs/:id/tracks', ({ params, body }) => a.music.addTrack(params.id, body || {}));
+  add('POST', '/api/music/songs/:id/tracks/:trackId/remove', ({ params }) => a.music.removeTrack(params.id, params.trackId));
+  add('POST', '/api/music/songs/:id/tracks/:trackId/notes', ({ params, body }) => a.music.addNote(params.id, params.trackId, body || {}));
+  add('POST', '/api/music/songs/:id/compile', ({ params }) => {
+    const plan = a.music.compile(params.id);
+    return {
+      totalSec: plan.totalSec, musicEndSec: plan.musicEndSec, totalSamples: plan.totalSamples,
+      tracks: plan.tracks.map((t) => ({ name: t.track.name, osc: t.track.osc, notes: t.events.length, endSec: t.endSec })),
+    };
+  });
+  add('POST', '/api/music/songs/:id/render', async ({ params, body }) => {
+    const result = await a.music.render(params.id, { title: body?.title, actor: 'operator' });
+    return { outputAsset: result.outputAsset, durationMath: result.durationMath, compile: result.compile };
+  });
+
   // ---------- Fabrication workbench ----------
   add('GET', '/api/fabrication', () => ({ capabilities: a.fabrication.capabilities() }));
   add('POST', '/api/fabrication/generate', async ({ body }) => {

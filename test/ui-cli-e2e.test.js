@@ -202,7 +202,7 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
 
     // 5. All 32 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
     const compFiles = fs.readdirSync(path.join(ROOT, 'web', 'components')).filter((f) => f.endsWith('.js')).sort();
-    assert.equal(compFiles.length, 32);
+    assert.equal(compFiles.length, 33);
 
     const shim = createDomShim();
     const prevDoc = globalThis.document;
@@ -390,6 +390,12 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
       tl.renderTimelineHub(tlEl, { state: stubState, api: stubApi, onRefresh: () => {} });
       assert.match(tlEl.innerHTML, /timeline title/);
       assert.match(tlEl.innerHTML, /no keyframes/);
+
+      const mu = await import('../web/components/music-hub.js');
+      const muEl = shim.makeEl('div');
+      mu.renderMusicHub(muEl, { state: stubState, api: stubApi, onRefresh: () => {} });
+      assert.match(muEl.innerHTML, /song title/);
+      assert.match(muEl.innerHTML, /no MIDI hardware/);
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;

@@ -28,6 +28,7 @@
 - [Ouroboros Guide](docs/OUROBOROS.md)
 - [Deploy Guide](docs/DEPLOY.md)
 - [Field Advisor Guide](docs/ADVISOR.md)
+- [Music Production](#20-music-production--exact-pcm-synthesis-byte-proven-frequencies)
 - [Capture Studio Guide](docs/STUDIO.md)
 - [Media Editing Guide](docs/EDITING.md)
 - [Service Hosting Guide](docs/HOSTING.md)
@@ -118,12 +119,12 @@ Every screenshot below was captured live against an isolated running `unified_ag
 ### 1. Scott OS Workbench — Intent · Canvas · Proof
 ![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
 
-The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **265 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **271 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
 
 ### 2. Vaughn IDE — Personal Sovereign Creation Environment
 ![Vaughn IDE](docs/screenshots/09-vaughn-ide.png)
 
-**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 265-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
+**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 271-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
 
 ### 3. Skydive Visual Operator — visible browser control
 ![Skydive Visual Operator](docs/screenshots/10-skydive-operator.png)
@@ -216,43 +217,48 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **Timeline Editing** is the NLE surface: clips positioned on one video track (gaps auto-filled with black+silence and shown in the layout) plus one audio track mixed over the video audio with per-clip volume. Crossfade transitions chain real `xfade`/`acrossfade` pairs; overlapping video is refused with the reason, not blended. Verification is byte-level, not screenshot-level: the compiler's duration math is probe-checked on every render (2+2+1s with a 0.5s crossfade compiles to exactly 4500ms — ffprobe agrees exactly), and frames extracted from rendered output are byte-verified for correct content at exact positions, including the purple crossfade midpoint that proves real compositing. The exact ffmpeg argv is inspectable in the UI. Honest boundary visible: no effects, no keyframes, no overlays, no live scrubbing — fade is the only transition. The honest guide is [`docs/TIMELINE.md`](docs/TIMELINE.md).
 
-### 20. Capture Studio — OBS-like compositing on real substrate
+### 20. Music Production — exact PCM synthesis, byte-proven frequencies
+![Music Production](docs/screenshots/28-music-production.png)
+
+**Music Production** compiles songs — tracks of notes on a BPM grid — to real audio through a dependency-free synthesizer: phase-accurate oscillators (sine/square/saw/triangle/noise), per-note ADSR envelopes, additive mixing with honestly-labeled clip protection. Exactness is integer arithmetic, not codec behavior: the compile fixes the sample count before audio exists (2.1s at 44.1kHz = exactly 92,610 samples) and the rendered canonical WAV matches it to the sample. The endgame proof is in the bytes — the first note of the verification song measures **440.02 Hz** when the artifact's PCM is decoded and zero-crossing analyzed. Playback serves the rendered artifact itself, never a parallel browser synthesis. Honest boundary visible: oscillators are the only instruments, no MIDI/VST/samples/effects/live recording. The honest guide is [`docs/MUSIC.md`](docs/MUSIC.md).
+
+### 21. Capture Studio — OBS-like compositing on real substrate
 
 ![Capture Studio](docs/screenshots/22-capture-studio.png)
 
 **Capture Studio** records real composited video: scenes combine browser pages (CDP screencast), consented desktop regions, images, and text onto a canvas; recordings capture frames live and encode through ffmpeg's real filter engine. Frame timing uses measured per-frame durations — capture jitter appears as it actually happened, never a pretend constant fps. Encoding is honestly post-capture: no live stream, no audio in v1, and recording refuses outright when ffmpeg is absent. The output is probe-verified mp4 (h264, real resolution, silent-by-design) downloadable from the UI, with live capture thumbnails while recording. The honest guide is [`docs/STUDIO.md`](docs/STUDIO.md).
 
-### 21. Swarm Board & Git Worktree Coordinator
+### 22. Swarm Board & Git Worktree Coordinator
 ![Swarm Board](docs/screenshots/02-swarm-board.png)
 
 Live multi-agent coordination view backed by `board.jsonl` and `.uas/worktrees/swarm-*` git worktrees. Supports `@agent` and `@all` mention routing, 64-hop delegation bounds, **Work-Ahead** and **Self-Hiring**, **Kuramoto consensus**, plus tabbed views for `feed`, `members`, `graph`, `worktrees`, and `raw`. The **Narrator** strictly validates citations (`<=64KB`, valid `seq` references).
 
-### 22. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
+### 23. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
 ![Workflow Canvas](docs/screenshots/03-workflow-canvas.png)
 
 Combines OpenBot's **12-node visual workflow palette** (`trigger`, `agent`, `llm`, `condition`, `approval`, `output`, `prompt`, `image`, `asset`, `note`, `shape`, `text`) with Kwant's **Scheduled Routines** (`CRON_TZ` timezone-aware cron via `Intl.DateTimeFormat`, sidecar import/export that strictly defaults `enabled: false`, webhook `/hooks/:id`, and RFC 5545 `/routines/:token.ics` iCal feeds).
 
-### 23. SEP-1865 `ui://` MCP Apps Host
+### 24. SEP-1865 `ui://` MCP Apps Host
 ![MCP Apps Host](docs/screenshots/04-mcp-apps-host.png)
 
 Sandboxed host for **6 self-contained SEP-1865 `ui://` MCP Apps** (`text/html;profile=mcp-app`) supporting `inline`, `aux_pane`, and `global` entrypoints, CSP enforcement, `event.source` message checks, `ext-apps` SDK bridge (`updateModelContext`, `sendMessage`, app-only tool visibility), and XSS HTML escaping. Shown here running **Mission Control** (`ui://uas/mission-control.html`).
 
-### 24. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
+### 25. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
 ![Dev Mode and SDLC](docs/screenshots/05-dev-mode-sdlc.png)
 
 Full software-engineering cockpit featuring isolated `.uas/worktrees/dev-*` worktrees, all **5 SDLC frameworks** (`kwant` 8 stages, `bmad` 6 stages, `openspec` 6 stages, `spec-kit` 6 stages, `superpowers` 6 stages), the built-in **Trailhead Outfitters mock Jira server** (`TRAIL-101`, `TRAIL-102`, `TRAIL-103`), Fresh Eyes PR Review, and the **Pre-Push Security & Sloplint Gate** for catching secret leaks, weakened tests, and prose quality issues.
 
-### 25. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
+### 26. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
 ![Pocket Studio](docs/screenshots/06-pocket-studio.png)
 
 Launches interactive collaborative micro-apps (**7 built-in kits**: `quizmaster`, `split`, `gather`, `santa`, `queue`, `desk`, `wall`) with PIN protection, pure-Node RFC 6455 WebSocket rooms (`/api/pocket/:code/ws`), and PKZIP `/wall.zip` export — alongside **Made Kits**, an AI micro-app linter, dry-run sandbox, and rollback manager.
 
-### 26. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
+### 27. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
 ![Providers and Vault](docs/screenshots/07-providers-vault.png)
 
 Unified model gateway exposing all **18 OpenBot driver IDs** alongside local **Ollama**, **LM Studio**, **vLLM**, **llama.cpp**, **Gemini**, **Anthropic**, **ACP**, and **Edge** (Firebase AI Logic). Shows live role-to-model routing (`reason`, `plan`, `code`, `fast`, `critic`, `continuity`, `dna`, `vision`, `big`, `embed`) with 3-failure circuit breakers, `FAILOVER_CAUSES`, USD budgets, `limited_until` backoff, the **Sealed Credential Vault** (`obk1` & `kwant.sealed/1` AES-256-GCM), and **Enterprise Policy** JSON.
 
-### 27. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
+### 28. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
 ![Proof, Receipts and Rubric](docs/screenshots/08-proof-receipts-rubric.png)
 
 Live cryptographic verification surface showing real-time `ledger.verify()` status (`ok: true`, entry count, chain `head` hash, and `merkleRoot`), one-click **Run Selftest**, **Brain Dump**, and the **Mission Receipt Inspector** to issue and verify Ed25519-signed mission receipts and Merkle inclusion proofs.
@@ -264,10 +270,10 @@ Live cryptographic verification surface showing real-time `ledger.verify()` stat
 The program's goal was the one-stop sovereign creation environment. What exists is real and verified (see the visual tour and the verification matrix below). What does **not** exist yet, in plain terms:
 
 - **Remote deployment and self-update**: the Deploy lane delivers measured, rollback-verified updates to local targets, but there is no remote-server transport, no release pipeline for teams, no upstream watcher firing cycles automatically, and no supervisor that swaps this runtime's own running process.
-- **Full NLE editing**: the Timeline lane is real (one video track + one audio track, crossfades, byte-verified compilation), but there are no effects, keyframes, speed ramps, overlays/picture-in-picture, titles, color grading, or live preview scrubbing — and fade is the only transition. Music production surfaces (multitrack arrangement, MIDI, instruments) do not exist at all.
+- **Full NLE editing**: the Timeline lane is real (one video track + one audio track, crossfades, byte-verified compilation), but there are no effects, keyframes, speed ramps, overlays/picture-in-picture, titles, color grading, or live preview scrubbing — and fade is the only transition. Music production exists as a composition lane (oscillator synthesis, byte-verified), but MIDI input, VST/plugins, sample libraries, effects racks and live recording do not.
 - **Circuit design and slicing**: the Fabrication Workbench analyzes meshes/G-code and generates parametric primitives, but there is no slicer (no toolpath generation), no CAD kernel (no booleans/sketches), and no circuit schematic/PCB editor anywhere.
 
-- **Music playback / Spotify login**: not built. Provider sign-in exists for LLM providers only.
+- **Music playback / Spotify login**: streaming-service playback is not built — provider sign-in exists for LLM providers only. Local composition and WAV rendering are real (section 20).
 - **Social-media posting and Google Drive sync**: not built. Feeds are read-only public RSS/Atom/YouTube; there is no OAuth-posting surface and no cloud-drive bridge.
 - **Sales Navigator-style CRM automation**: the CRM exists (customers, pipeline), but there is no LinkedIn-style prospecting automation.
 - **Native mobile apps**: the companion is a scoped web surface; there is no native Android build and the Galaxy S8+ was not wiped or reimaged.
@@ -303,7 +309,7 @@ Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`)
 | `O1` | Electron Shell & `openbot://` Deep Links | `electron/main.js`, `src/server/deep-links.js` | `RUB-OPENBOT-01` |
 | `O2` | 18 Provider Drivers, Circuit Breakers & 11 `FAILOVER_CAUSES` | `src/llm/{providers,router}.js` | `RUB-OPENBOT-01` |
 | `O3` | 66-Namespace Scoped IPC Preload Bridge | `electron/preload.js`, `src/server/routes-domains.js` | `RUB-OPENBOT-02` |
-| `O4` | Built-In Domain Tool Registries (265 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
+| `O4` | Built-In Domain Tool Registries (271 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
 | `O5` | Streamable HTTP `/mcp`, Scoped Grants & `McpServerStore` | `src/protocols/{mcp-server,mcp-client}.js`, `bin/uas-mcp.js` | `RUB-OPENBOT-03` |
 | `O6` | Automation CLI (`list`, `run`, `status`, `agent`, `routine`, `grant`) | `src/cli/*`, `bin/{uas,uas-mcp}.js` | `RUB-OPENBOT-03` |
 | `O7` | Team Sync WS, `SyncHub`, WebRTC Relay & E2EE `WatchRelay` | `src/protocols/team-sync.js`, `src/server/ws.js` | `RUB-OPENBOT-04` |
@@ -470,8 +476,8 @@ unified_agentic_system/
 │   ├── verify-absorb.mjs         # Real-browser Absorb capture/download/crawl smoke verification
 │   ├── verify-desktop-input.mjs  # Explicitly opt-in real owned-window Windows input proof
 │   ├── verify-agents-teaching.mjs / verify-media.mjs / verify-weights.mjs / verify-feeds.mjs
-│   ├── verify-creations.mjs / verify-companion.mjs / verify-ouroboros.mjs / verify-deploy.mjs / verify-advisor.mjs / verify-studio.mjs / verify-editing.mjs / verify-hosting.mjs / verify-fabrication.mjs  # Lane smokes
-│   ├── verify-all.mjs            # Whole-program verification matrix (21 rows, serial)
+│   ├── verify-creations.mjs / verify-companion.mjs / verify-ouroboros.mjs / verify-deploy.mjs / verify-advisor.mjs / verify-studio.mjs / verify-editing.mjs / verify-hosting.mjs / verify-fabrication.mjs / verify-timeline.mjs / verify-music.mjs  # Lane smokes
+│   ├── verify-all.mjs            # Whole-program verification matrix (22 rows, serial)
 │   └── capture-screenshots.mjs   # Zero-dep headless Edge CDP screenshot tool
 ├── skills/                      # 17 SKILL.md files + 267-plugin catalog.json
 ├── src/
@@ -500,6 +506,7 @@ unified_agentic_system/
 │   ├── hosting/                 # Supervised service hosting: child lifecycle, health probes, bounded logs
 │   ├── fabrication/             # Mesh analysis, parametric STL generation, G-code statistics
 │   ├── mail/                     # Mail hosting: SMTP/IMAP servers, mailboxes, byte-verified protocol subsets
+│   ├── music/                    # Music production: dependency-free PCM synthesis, exact sample math, WAV rendering
 │   ├── memory/                  # Memory & knowledge_facts dispute engine
 │   ├── orchestrator/            # Missions, verifier, auditor, autofix, Kuramoto, goals, scenarios
 │   ├── ouroboros/               # Measured-change loop: before/after verification, byte-exact rollback
@@ -547,15 +554,15 @@ npm run verify:ide        verify:skydive   verify:absorb    verify:agents-teachi
 npm run verify:media      verify:weights   verify:feeds     verify:creations
 npm run verify:companion  verify:ouroboros verify:deploy   verify:advisor
 npm run verify:studio     verify:editing   verify:hosting  verify:fabrication
-npm run verify:mail      verify:timeline
+npm run verify:mail      verify:timeline verify:music
 ```
 
 Results below are from the whole-program matrix run of the final verification pass — every row a real subprocess executed in that run:
 
 | Verification | Result |
 | --- | --- |
-| `npm run verify:all` — whole-program matrix | **21 / 21 PASS** (all lanes + suite + selftest, one serial run) |
-| `node --test` full suite | **88 / 88 PASS** (0 fail, 0 skipped) |
+| `npm run verify:all` — whole-program matrix | **22 / 22 PASS** (all lanes + suite + selftest, one serial run) |
+| `node --test` full suite | **91 / 91 PASS** (0 fail, 0 skipped) |
 | `node bin/uas.js selftest` | **11 / 11 PASS (`ALL_CLEAR`)** |
 | `node scripts/verify-rubric.js` | **21 / 21 `RUB-*` PASS** |
 | `verify:vaughn-ide` | **PASS** — authenticated UI, file tree, project-root mounting, multi-tab editor/session persistence, approval terminal, bounded consent, universal tool console, MCP, sidecar |
@@ -577,6 +584,7 @@ Results below are from the whole-program matrix run of the final verification pa
 | `verify:fabrication` | **PASS** — parametric STL with analytically-exact volume through UI, canvas bitmap readback proof, creation registration, G-code honest time labels |
 | `verify:mail` | **PASS** — byte-level SMTP/IMAP socket conversations, anti-relay 550 on the wire, credential hash-only persistence, port closure after stop |
 | `verify:timeline` | **PASS** — exact compile math (4500ms) probe-confirmed, frame colors byte-verified at exact positions incl. crossfade midpoint, overlap refusal visible |
+| `verify:music` | **PASS** — exact compile sample math (92,610 samples), artifact byte structure, A440 measured from rendered PCM, byte-identical artifact serving, ledger exactness |
 | `node bin/uas.js bench` (local Ollama) | historical project baseline **7 / 8 PASS**; model benchmarking, not part of the lane matrix |
 
 "One-time evidence" means exactly what it says: the proof was executed and recorded once (fleet accountability ledger), but it depends on live machines/network/models and is not a repeatable offline gate.

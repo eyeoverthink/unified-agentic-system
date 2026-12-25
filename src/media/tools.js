@@ -1,0 +1,109 @@
+// Tool registrations for the media creation hub.
+export function registerMediaTools(registry, { assets, media, comfyui }) {
+  if (!registry) return;
+
+  if (assets) {
+    registry.register({
+      name: 'media_assets',
+      category: 'media',
+      description: 'List hashed media assets (image/audio/video/model3d/document) with provenance and dimensions.',
+      params: { type: 'object', properties: { kind: { type: 'string' }, limit: { type: 'integer' } } },
+      run: ({ kind = null, limit = 40 } = {}) => ({ assets: assets.list({ kind, limit }), stats: assets.stats() }),
+    });
+
+    registry.register({
+      name: 'media_import',
+      category: 'media',
+      risk: 'approval',
+      description: 'Import a file from disk into the hashed media registry. Assets are data — never executed.',
+      params: {
+        type: 'object',
+        required: ['path'],
+        properties: { path: { type: 'string', minLength: 2 }, title: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } },
+      },
+      run: ({ path: p, title, tags = [] }, ctx) => assets.importFile(p, { title, tags, actor: ctx.agentId || 'operator' }),
+    });
+  }
+
+  if (media) {
+    registry.register({
+      name: 'media_graphs',
+      category: 'media',
+      description: 'List versioned media workflow graphs with validation status.',
+      params: { type: 'object', properties: { limit: { type: 'integer' } } },
+      run: ({ limit = 40 } = {}) => media.listGraphs({ limit }),
+    });
+
+    registry.register({
+      name: 'media_graph_save',
+      category: 'media',
+      description: 'Save a ComfyUI API-format workflow graph with structural validation. Versioned; parent linkage keeps lineage.',
+      params: {
+        type: 'object',
+        required: ['name', 'graph'],
+        properties: {
+          name: { type: 'string', minLength: 2 },
+          graph: { type: 'object', description: 'ComfyUI API-format workflow object (node ids -> class_type/inputs).' },
+          parentId: { type: 'string' },
+          notes: { type: 'string' },
+        },
+      },
+      run: ({ name, graph, parentId = null, notes = '' }, ctx) => media.saveGraph({ name, graph, parentId, notes, actor: ctx.agentId || 'operator' }),
+    });
+
+    registry.register({
+      name: 'media_graph_validate',
+      category: 'media',
+      description: 'Structurally validate a ComfyUI workflow graph without saving or executing it.',
+      params: { type: 'object', required: ['graph'], properties: { graph: { type: 'object' } } },
+      run: ({ graph }) => media.validateGraphSource(graph),
+    });
+
+    registry.register({
+      name: 'media_generate',
+      category: 'media',
+      risk: 'approval',
+      timeoutMs: 60000,
+      description: 'Submit a validated workflow to the configured ComfyUI server. Execution belongs to that owner-configured server.',
+      params: {
+        type: 'object',
+        properties: {
+          graphId: { type: 'string', description: 'Saved graph id; alternatively pass graph.' },
+          graph: { type: 'object' },
+        },
+      },
+      run: async ({ graphId = null, graph = null }, ctx) => {
+        if (!graphId && !graph) throw new Error('graphId or graph required');
+        const out = await media.generate({ graphId, graph, actor: ctx.agentId || 'operator' });
+        return { job: out.job, validation: out.validation };
+      },
+    });
+
+    registry.register({
+      name: 'media_job',
+      category: 'media',
+      timeoutMs: 120000,
+      description: 'Refresh a generation job and collect finished outputs as provenance-linked assets.',
+      params: { type: 'object', required: ['jobId'], properties: { jobId: { type: 'string' } } },
+      run: async ({ jobId }, ctx) => media.collect(jobId, { actor: ctx.agentId || 'operator' }),
+    });
+
+    registry.register({
+      name: 'comfyui_status',
+      category: 'media',
+      timeoutMs: 20000,
+      description: 'Check connectivity to the configured ComfyUI server, queue depth, and recent jobs.',
+      params: { type: 'object', properties: {} },
+      run: () => media.status(),
+    });
+
+    registry.register({
+      name: 'comfyui_nodes',
+      category: 'media',
+      timeoutMs: 45000,
+      description: 'Inventory the ComfyUI server node types and installed checkpoints/loras/VAEs.',
+      params: { type: 'object', properties: {} },
+      run: () => media.nodeInventory(),
+    });
+  }
+}

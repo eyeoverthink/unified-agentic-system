@@ -81,6 +81,10 @@ import { registerAbsorbTools } from './absorb/tools.js';
 import { AgentManager } from './agents/manager.js';
 import { registerAgentManagerTools } from './agents/manager-tools.js';
 import { TeachingEngine } from './teaching/engine.js';
+import { MediaAssets } from './media/assets.js';
+import { MediaEngine } from './media/engine.js';
+import { ComfyUiClient } from './media/comfyui.js';
+import { registerMediaTools } from './media/tools.js';
 import { DevWorktrees } from './dev/worktrees.js';
 import { PrReview } from './dev/pr-review.js';
 import { PrepushScanner } from './dev/prepush.js';
@@ -354,6 +358,12 @@ export class Agency {
     this.desktopBridge = new DesktopBridge({ home: this.cfg.home, router: this.router, ledger: this.ledger, bus: this.bus });
     this.skydive.desktopBridge = this.desktopBridge;
     this.absorb = new AbsorbEngine({ home: this.cfg.home, store: this.store, sandbox: this.sandbox, router: this.router, memory: this.memory, knowledgeFacts: this.knowledgeFacts, identity: browserIdentity, ledger: this.ledger, bus: this.bus });
+    this.mediaAssets = new MediaAssets({ store: this.store, home: this.cfg.home, ledger: this.ledger, bus: this.bus });
+    this.comfyui = new ComfyUiClient({
+      baseUrl: this.cfg.media?.comfyuiUrl || undefined,
+      allowRemote: Boolean(this.cfg.media?.comfyuiAllowRemote),
+    });
+    this.media = new MediaEngine({ store: this.store, assets: this.mediaAssets, comfyui: this.comfyui, ledger: this.ledger, bus: this.bus });
     this.agentDb = new AgentDbSandbox({ cfg: this.cfg, home: this.cfg.home, ledger: this.ledger });
 
     const devWorktrees = new DevWorktrees({ cfg: this.cfg, store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
@@ -469,6 +479,7 @@ export class Agency {
     registerSkydiveTools(this.tools, { skydive: this.skydive, desktop: this.desktopBridge });
     registerAbsorbTools(this.tools, this.absorb);
     registerAgentManagerTools(this.tools, { manager: this.agentManager, teaching: this.teaching });
+    registerMediaTools(this.tools, { assets: this.mediaAssets, media: this.media, comfyui: this.comfyui });
     registerWorkflowTools(this.tools, { workflows: this.workflows });
     registerSchedulerTools(this.tools, { scheduler: this.automation.scheduler });
     const m5RegistryAdapter = {

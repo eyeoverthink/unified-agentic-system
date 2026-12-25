@@ -745,6 +745,67 @@ export const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS teaching_evals_teaching ON teaching_evals(teaching_id, created);
   `,
+
+  // Media creation hub: hashed asset registry, versioned media graphs, generation jobs
+  `
+  CREATE TABLE IF NOT EXISTS media_assets (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    title TEXT,
+    bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    artifact_path TEXT NOT NULL,
+    source TEXT NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    duration_ms INTEGER,
+    provenance_json TEXT NOT NULL DEFAULT '{}',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS media_assets_kind ON media_assets(kind, created);
+  CREATE INDEX IF NOT EXISTS media_assets_sha ON media_assets(sha256);
+  CREATE INDEX IF NOT EXISTS media_assets_source ON media_assets(source, created);
+
+  CREATE TABLE IF NOT EXISTS media_graphs (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    format TEXT NOT NULL,
+    graph_json TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    parent_id TEXT,
+    status TEXT NOT NULL DEFAULT 'draft',
+    validation_json TEXT NOT NULL DEFAULT '{}',
+    notes TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS media_graphs_status ON media_graphs(status);
+  CREATE INDEX IF NOT EXISTS media_graphs_parent ON media_graphs(parent_id);
+
+  CREATE TABLE IF NOT EXISTS media_jobs (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    server TEXT,
+    graph_id TEXT,
+    prompt_id TEXT,
+    client_id TEXT,
+    inputs_json TEXT NOT NULL DEFAULT '{}',
+    outputs_json TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    actor TEXT NOT NULL,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    completed TEXT
+  );
+  CREATE INDEX IF NOT EXISTS media_jobs_status ON media_jobs(status);
+  CREATE INDEX IF NOT EXISTS media_jobs_created ON media_jobs(created);
+  `,
 ];
 
 export class Store {

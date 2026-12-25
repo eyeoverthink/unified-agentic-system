@@ -268,6 +268,7 @@ async function main() {
       { id: null, file: '11-real-desktop-control.png', scrollSelector: '.desk-shell' },
       { id: 'absorb', file: '12-absorb-knowledge.png' },
       { id: 'agents', file: '13-agents-teaching.png' },
+      { id: 'media', file: '14-media-hub.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -307,6 +308,27 @@ async function main() {
         await cdp.send('Runtime.evaluate', {
           expression: `document.querySelector('#ide-tabs .ide-tab-open[data-path="personal/vaughn-ide-notes.md"]')?.click()`,
         });
+      }
+      if (tab.id === 'media') {
+        for (let i = 0; i < 20; i++) {
+          const ready = await cdp.send('Runtime.evaluate', {
+            expression: `(document.getElementById('mh-caps')?.innerText || '').includes('ComfyUI:')`,
+            returnByValue: true,
+          });
+          if (ready?.result?.value) break;
+          await sleep(150);
+        }
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.getElementById('mh-validate-btn')?.click()`,
+        });
+        for (let i = 0; i < 20; i++) {
+          const done = await cdp.send('Runtime.evaluate', {
+            expression: `(document.getElementById('mh-output')?.textContent || '').includes('"valid"')`,
+            returnByValue: true,
+          });
+          if (done?.result?.value) break;
+          await sleep(150);
+        }
       }
       if (tab.scrollSelector) {
         await cdp.send('Runtime.evaluate', {

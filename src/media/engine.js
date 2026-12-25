@@ -1,0 +1,238 @@
+// Media engine: versioned media graphs + generation job lifecycle over the ComfyUI bridge.
+// Jobs are durable rows — submit, poll, collect outputs as hashed registry assets with
+// provenance linking asset -> job -> graph version.
+import { newId, nowIso, sha256, truncate } from '../core/util.js';
+import { validateComfyGraph } from './comfyui.js';
+
+export class MediaEngine {
+  constructor({ store, assets, comfyui, ledger = null, bus = null }) {
+    Object.assign(this, { store, assets, comfyui, ledger, bus });
+  }
+
+  // ---------- media graphs ----------
+
+  #graphRow(r) {
+    if (!r) return null;
+    return {
+      id: r.id, name: r.name, format: r.format, sha256: r.sha256, version: r.version,
+      parentId: r.parent_id, status: r.status, validation: JSON.parse(r.validation_json || '{}'),
+      notes: r.notes, created: r.created, updated: r.updated,
+      graphBytes: Buffer.byteLength(r.graph_json || '', 'utf8'),
+    };
+  }
+
+  graph(id) { return this.#graphRow(this.store.get('SELECT * FROM media_graphs WHERE id = ?', id)); }
+
+  graphWithSource(id) {
+    const row = this.store.get('SELECT * FROM media_graphs WHERE id = ?', id);
+    if (!row) return null;
+    return { ...this.#graphRow(row), graph: JSON.parse(row.graph_json) };
+  }
+
+  /**
+   * Save a media graph (ComfyUI API format). Validated structurally before storage;
+   * saving a child version of an existing graph keeps the lineage chain.
+   */
+  saveGraph({ name, graph, format = 'comfyui-api', parentId = null, notes = '', actor = 'operator' }) {
+    const text = typeof graph === 'string' ? graph : JSON.stringify(graph);
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (e) { throw new Error(`graph is not valid JSON: ${e.message}`); }
+    if (format !== 'comfyui-api') throw new Error(`unsupported graph format "${format}" — only comfyui-api is understood so far`);
+    const validation = validateComfyGraph(parsed);
+    const hash = sha256(text);
+    const dupe = this.store.get('SELECT * FROM media_graphs WHERE sha256 = ? AND COALESCE(parent_id, \'\') = ?', hash, parentId || '');
+    if (dupe) return { graph: this.graph(dupe.id), deduplicated: true, validation };
+
+    let version = 1;
+    if (parentId) {
+      const parent = this.graph(parentId);
+      if (!parent) throw new Error(`parent graph ${parentId} not found`);
+      version = parent.version + 1;
+    }
+    const id = newId('mgr');
+    const now = nowIso();
+    this.store.run(
+      `INSERT INTO media_graphs (id, name, format, graph_json, sha256, version, parent_id, status, validation_json, notes, created, updated)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, truncate(String(name || 'untitled graph'), 120), format, text, hash, version, parentId,
+      validation.ok ? 'validated' : 'draft', JSON.stringify(validation), truncate(String(notes || ''), 500), now, now,
+    );
+    this.ledger?.append('media.graph.save', { id, version, parentId, ok: validation.ok, nodes: validation.stats?.nodes }, actor);
+    this.bus?.publish('media.graph', { id, version });
+    return { graph: this.graph(id), deduplicated: false, validation };
+  }
+
+  validateGraphSource(graph) {
+    let parsed = graph;
+    if (typeof graph === 'string') {
+      try { parsed = JSON.parse(graph); } catch (e) { return { ok: false, problems: [`not valid JSON: ${e.message}`] }; }
+    }
+    return validateComfyGraph(parsed);
+  }
+
+  listGraphs({ limit = 50 } = {}) {
+    return this.store.all('SELECT * FROM media_graphs ORDER BY updated DESC LIMIT ?', Math.min(200, limit | 0)).map((r) => this.#graphRow(r));
+  }
+
+  // ---------- generation jobs ----------
+
+  #jobRow(r) {
+    if (!r) return null;
+    return {
+      id: r.id, type: r.type, status: r.status, server: r.server, graphId: r.graph_id,
+      promptId: r.prompt_id, clientId: r.client_id, inputs: JSON.parse(r.inputs_json || '{}'),
+      outputs: JSON.parse(r.outputs_json || '[]'), error: r.error, actor: r.actor,
+      created: r.created, updated: r.updated, completed: r.completed,
+    };
+  }
+
+  job(id) { return this.#jobRow(this.store.get('SELECT * FROM media_jobs WHERE id = ?', id)); }
+
+  listJobs({ limit = 40 } = {}) {
+    return this.store.all('SELECT * FROM media_jobs ORDER BY created DESC LIMIT ?', Math.min(200, limit | 0)).map((r) => this.#jobRow(r));
+  }
+
+  /**
+   * Submit a generation job to the configured ComfyUI server.
+   * The graph is validated before submission; the job row is durable so outputs can be
+   * collected later even if the IDE restarts.
+   */
+  async generate({ graphId = null, graph = null, actor = 'operator' } = {}) {
+    let parsed = graph;
+    let gid = graphId;
+    if (graphId) {
+      const row = this.graphWithSource(graphId);
+      if (!row) throw new Error(`media graph ${graphId} not found`);
+      parsed = row.graph;
+    }
+    if (typeof parsed === 'string') {
+      try { parsed = JSON.parse(parsed); } catch (e) { throw new Error(`graph JSON invalid: ${e.message}`); }
+    }
+    const validation = validateComfyGraph(parsed);
+    if (!validation.ok) throw new Error(`cannot submit invalid workflow: ${validation.problems.join('; ')}`);
+
+    const id = newId('mjob');
+    const clientId = newId('vaughn');
+    const now = nowIso();
+    this.store.run(
+      `INSERT INTO media_jobs (id, type, status, server, graph_id, client_id, inputs_json, actor, created, updated)
+       VALUES (?, 'comfyui-generate', 'submitting', ?, ?, ?, '{}', ?, ?, ?)`,
+      id, this.comfyui.baseUrl, gid, clientId, actor, now, now,
+    );
+
+    try {
+      const res = await this.comfyui.submitPrompt(parsed, { clientId });
+      const promptId = res.prompt_id || res.promptId || null;
+      if (!promptId) throw new Error('ComfyUI did not return a prompt_id');
+      this.store.run(
+        "UPDATE media_jobs SET status = 'running', prompt_id = ?, updated = ? WHERE id = ?",
+        promptId, nowIso(), id,
+      );
+      this.ledger?.append('media.job.submit', { id, promptId, graphId: gid, nodes: validation.stats.nodes }, actor);
+      this.bus?.publish('media.job', { id, status: 'running' });
+      return { job: this.job(id), validation };
+    } catch (e) {
+      this.store.run(
+        "UPDATE media_jobs SET status = 'failed', error = ?, updated = ?, completed = ? WHERE id = ?",
+        truncate(e.message, 400), nowIso(), nowIso(), id,
+      );
+      this.ledger?.append('media.job.error', { id, error: truncate(e.message, 300) }, actor);
+      throw e;
+    }
+  }
+
+  /**
+   * Refresh a running job from ComfyUI history and collect finished outputs into the
+   * asset registry. Outputs are hashed media assets with provenance asset -> job -> graph.
+   */
+  async collect(jobId, { actor = 'operator' } = {}) {
+    const job = this.job(jobId);
+    if (!job) throw new Error(`media job ${jobId} not found`);
+    if (!job.promptId) throw new Error(`job ${jobId} has no prompt id — it never reached the server`);
+    if (job.status === 'collected') return { job, assets: job.outputs };
+
+    const hist = await this.comfyui.history(job.promptId);
+    const entry = hist?.[job.promptId];
+    if (!entry) {
+      return { job: this.job(jobId), pending: true, assets: [] };
+    }
+    const statusStr = entry.status?.status_str || (entry.status?.completed ? 'success' : null);
+    if (statusStr === 'error') {
+      const errDetail = JSON.stringify(entry.status?.messages || []).slice(0, 400);
+      this.store.run("UPDATE media_jobs SET status = 'failed', error = ?, updated = ?, completed = ? WHERE id = ?", truncate(errDetail, 400), nowIso(), nowIso(), jobId);
+      return { job: this.job(jobId), failed: true, assets: [] };
+    }
+
+    const outputs = entry.outputs || {};
+    const collected = [];
+    for (const [nodeId, out] of Object.entries(outputs)) {
+      const files = [];
+      if (Array.isArray(out.images)) files.push(...out.images.map((f) => ({ ...f, kindHint: 'image' })));
+      if (Array.isArray(out.gifs)) files.push(...out.gifs.map((f) => ({ ...f, kindHint: 'video' })));
+      if (Array.isArray(out.audio)) files.push(...out.audio.map((f) => ({ ...f, kindHint: 'audio' })));
+      for (const f of files) {
+        const buf = await this.comfyui.viewFile({ filename: f.filename, subfolder: f.subfolder, type: f.type });
+        const mime = f.kindHint === 'image'
+          ? (/\.png$/i.test(f.filename) ? 'image/png' : /\.jpe?g$/i.test(f.filename) ? 'image/jpeg' : /\.webp$/i.test(f.filename) ? 'image/webp' : /\.gif$/i.test(f.filename) ? 'image/gif' : 'image/png')
+          : f.kindHint === 'video' ? 'video/mp4' : 'audio/mpeg';
+        const { asset } = this.assets.register(buf, {
+          mime,
+          title: f.filename,
+          source: 'generated',
+          provenance: { jobId, promptId: job.promptId, graphId: job.graphId, nodeId, server: this.comfyui.baseUrl, comfyFilename: f.filename },
+          actor,
+        });
+        collected.push({ assetId: asset.id, nodeId, filename: f.filename, bytes: asset.bytes, sha256: asset.sha256 });
+      }
+    }
+
+    const finished = statusStr === 'success' || Object.keys(outputs).length > 0;
+    this.store.run(
+      "UPDATE media_jobs SET status = ?, outputs_json = ?, updated = ?, completed = COALESCE(completed, ?) WHERE id = ?",
+      finished ? 'collected' : 'running', JSON.stringify(collected), nowIso(), finished ? nowIso() : null, jobId,
+    );
+    if (finished) {
+      this.ledger?.append('media.job.collect', { id: jobId, outputs: collected.length }, actor);
+      this.bus?.publish('media.job', { id: jobId, status: 'collected', outputs: collected.length });
+    }
+    return { job: this.job(jobId), assets: collected, pending: !finished };
+  }
+
+  async status() {
+    const ping = await this.comfyui.ping();
+    let queueInfo = null;
+    if (ping.ok) {
+      try {
+        const q = await this.comfyui.queue();
+        queueInfo = { running: q?.queue_running?.length || 0, pending: q?.queue_pending?.length || 0 };
+      } catch { queueInfo = null; }
+    }
+    return { ping, queue: queueInfo, jobs: this.listJobs({ limit: 10 }) };
+  }
+
+  /** Node inventory summary — which model types/loaders the server actually has. */
+  async nodeInventory() {
+    const info = await this.comfyui.objectInfo();
+    const types = Object.keys(info || {});
+    const checkpoints = info?.CheckpointLoaderSimple?.input?.required?.ckpt_name?.[0] || [];
+    const loras = info?.LoraLoader?.input?.required?.lora_name?.[0] || [];
+    const vae = info?.VAELoader?.input?.required?.vae_name?.[0] || [];
+    const unet = info?.UNETLoader?.input?.required?.unet_name?.[0] || [];
+    return {
+      nodeTypes: types.length,
+      checkpoints, loras, vae, unet,
+      sampleTypes: types.slice(0, 40),
+    };
+  }
+
+  capabilities() {
+    return {
+      assets: 'hashed media registry: image/audio/video/model3d/document kinds, dependency-free image dimensions, dedupe by sha256, 200 MB cap',
+      graphs: 'versioned ComfyUI API-format workflow storage with structural validation and lineage (parent versions)',
+      generation: 'submit validated workflows to a user-owned ComfyUI server; durable jobs; collect outputs as provenance-linked assets',
+      server: this.comfyui?.baseUrl || 'not configured',
+      boundary: 'media files are data — never executed or rendered server-side; generation execution belongs to the owner-configured ComfyUI server',
+      notYet: 'no editing timeline, no ffmpeg processing, no audio synthesis of our own, no websocket live progress, no model downloading',
+    };
+  }
+}

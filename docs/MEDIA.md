@@ -1,0 +1,97 @@
+# Media Hub — verified operator guide
+
+![Media Hub](screenshots/14-media-hub.png)
+
+Media Hub is the foundation of the creation lane: a hashed media asset registry, versioned ComfyUI workflow graphs, and a generation lane that executes on **your own ComfyUI server** — never inside this IDE.
+
+## What is real and verified
+
+| Capability | Status | Proof |
+|---|---|---|
+| Asset registry (sha256, dedupe, 200 MB cap, integrity-verified reads) | Real | `test/media.test.js` RUB-MEDIA-01 |
+| Dependency-free image metadata (PNG/JPEG/GIF/WebP/BMP dimensions) | Real | RUB-MEDIA-01 |
+| MIME classification into image/audio/video/document/model/data | Real | RUB-MEDIA-01 |
+| Workflow graph structural validation (node count, link integrity, output node, JSON depth/size bounds) | Real | RUB-MEDIA-02 |
+| Graph version lineage (parent → child, sha256 dedupe) | Real | RUB-MEDIA-02 |
+| ComfyUI bridge: ping, queue, node/model inventory, prompt submit, history poll, artifact fetch | Real | RUB-MEDIA-02 end-to-end |
+| Generation job lifecycle: submit → collect → provenance-linked asset in the registry | Real | RUB-MEDIA-02 + browser smoke |
+| Loopback-only default; remote ComfyUI hosts refused unless explicitly enabled | Real | RUB-MEDIA-03 |
+| Client error surfacing (server errors reach the operator, not swallowed) | Real | RUB-MEDIA-03 |
+| Media lifecycle events in the signed ledger (`media.graph.save`, `media.job.submit`, `media.job.collect`) | Real | `scripts/verify-media.mjs` |
+| Browser-verified UI: validate, save, import, inventory, generate, collect | Real | `npm run verify:media` |
+
+Verification command:
+
+```powershell
+npm run verify:media
+```
+
+The browser smoke uses a controlled fake ComfyUI server owned by the test, because real generation depends on Vaughn's models and GPU. The bridge, validation, job lifecycle, provenance chain, and UI are the real production code paths. `--live` additionally confirms connectivity to the real server at `127.0.0.1:8188` without submitting generation.
+
+## This machine's real ComfyUI server (observed 2025-12-25)
+
+A live server was detected at `http://127.0.0.1:8188` (ComfyUI `0.44.0`, Windows, 68 GB RAM host):
+
+- **1,036 node types** installed.
+- **Checkpoints**: `animagine-xl-4.0-opt`, `hunyuan3d-dit-v2_fp16` (3D generation), `sd_xl_base_1.0`.
+- **UNET/diffusion models**: `wan2.2_ti2v_5B` (text/image-to-video), `wan2.2_fun_control_5B`, `wan2.2_fun_inpaint_5B`, `acestep_v1.5_turbo` (music), `z_image_turbo`.
+- **LoRAs**: `chandra-cast-mara`, `chandra-cast-saoirsedoher` (Vaughn's own trained characters).
+
+This means image, video, music, and 3D generation lanes are all physically present on this machine. The inventory endpoint (`Inventory server models` button) reads the live server so graph checkpoints can use exact names.
+
+## Honest boundaries — what Media Hub does NOT do yet
+
+- **No editing timeline.** There is no multi-track video/audio editor, no cutting, no transitions, no keyframed effects. Asset registry + generation only.
+- **No audio waveform/vector tooling.** Audio files register and classify, but there is no spectrogram, trimming, or mixing surface.
+- **No model/weight training.** LoRA training (Unsloth-style) is a separate planned milestone, not part of this one.
+- **No automatic generation.** Submitting a prompt to ComfyUI is always operator-confirmed in the UI (`confirm()` dialog) or explicit through the API. Nothing generates in the background.
+- **ComfyUI itself is not vendored.** The IDE talks to a running server over its HTTP API. Install/run ComfyUI separately.
+- **Execution belongs to the server.** Workflow graphs are data here; node Python code never runs inside this IDE.
+
+## Security posture
+
+- Default server is `http://127.0.0.1:8188` (loopback). Remote hosts are **refused** unless `media.allowRemoteComfy: true` is set in config, and even then only `http`/`https` URLs are accepted.
+- Imported media is hashed, deduplicated, capped at 200 MB per file, and stored as inert bytes under the media home. Nothing is ever executed.
+- Artifact reads verify the sha256 before serving bytes; a corrupt file errors instead of serving wrong bytes.
+- Workflow JSON is validated before saving: max 512 nodes, max 12 reference depth, links must resolve, at least one output node (`SaveImage`, `PreviewImage`, `SaveAudio`, `SaveVideo`, `VHS_VideoCombine`, or anything with `SAVE`/`OUTPUT` in its class name).
+- API mutation routes require the authenticated session like every other mutation in this IDE.
+
+## API surface
+
+| Route | Method | Purpose |
+|---|---|---|
+| `/api/media/capabilities` | GET | registry stats + boundary statement |
+| `/api/media/assets` | GET | list assets (`?kind=`, `?source=`, `?limit=`) |
+| `/api/media/assets/:id` | GET | asset record |
+| `/api/media/assets/:id/artifact` | GET | raw bytes (integrity-verified, correct MIME) |
+| `/api/media/import` | POST | import file by path `{ path, title? }` |
+| `/api/media/graphs` | GET/POST | list / save validated graph versions |
+| `/api/media/graphs/validate` | POST | validate graph JSON without saving |
+| `/api/media/graphs/:id` | GET | graph record with full JSON |
+| `/api/media/generate` | POST | submit validated graph to ComfyUI `{ graphId }` |
+| `/api/media/jobs` | GET | generation job list |
+| `/api/media/jobs/:id` | GET | job detail |
+| `/api/media/jobs/:id/collect` | POST | poll server, import finished outputs as provenance-linked assets |
+| `/api/media/comfyui/status` | GET | server ping + queue depth |
+| `/api/media/comfyui/nodes` | GET | node-type/checkpoint/LoRA inventory |
+
+## Agent tools
+
+Registered under the media engine (visible in the universal tool console):
+
+- `media.import` — import a file into the registry.
+- `media.list_assets` — query assets.
+- `media.graph_validate` — validate workflow JSON.
+- `media.graph_save` — save a validated version.
+- `media.generate` — submit a validated graph (writes to the external server; approval-gated by the guard tier for external side effects).
+- `media.job_status` / `media.collect` — job lifecycle.
+- `media.comfyui_status` / `media.comfyui_inventory` — server introspection.
+
+## Where things live
+
+- `src/media/assets.js` — registry + metadata extraction.
+- `src/media/comfyui.js` — loopback-first ComfyUI HTTP client.
+- `src/media/engine.js` — graph validation/versioning + generation orchestration.
+- `src/media/tools.js` — agent tool registrations.
+- `web/components/media-hub.js` — the operator surface.
+- `test/media.test.js`, `scripts/verify-media.mjs` — the proofs.

@@ -51,6 +51,7 @@ export const DEFAULTS = Object.freeze({
     permissionMode: 'ask',
   },
   browser: { cdpUrl: '' },
+  media: { comfyuiUrl: 'http://127.0.0.1:8188', comfyuiAllowRemote: false },
   manifestDirs: [],
   peers: [],
 });

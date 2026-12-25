@@ -174,6 +174,19 @@ The **Agents & Teaching** tab adds the agent-spawning and user-centric learning 
 
 This is context-and-curriculum teaching, **not weight training**. Read [`docs/AGENTS-TEACHING.md`](AGENTS-TEACHING.md) for exact boundaries and verification evidence.
 
+## Media Hub lane
+
+The **Media Hub** tab adds the creation-lane foundation:
+
+- sha256-hashed, deduplicated, integrity-verified media asset registry — imports capped at 200 MB, never executed;
+- dependency-free image dimension extraction (PNG/JPEG/GIF/WebP/BMP) and MIME kind classification;
+- versioned ComfyUI workflow graphs — structural validation (node count, link integrity, output node, depth/size bounds) and parent-child lineage;
+- generation through Vaughn's own ComfyUI server only — loopback by default, remote hosts refused unless explicitly enabled, submission always operator-confirmed;
+- every generated output lands back in the registry with a full asset → job → graph provenance chain in the signed ledger;
+- live server inventory reads real checkpoints/LoRAs so graphs use exact model names.
+
+This is not an editing timeline, audio mixer, or training surface yet. Read [`docs/MEDIA.md`](MEDIA.md) for exact boundaries and verification evidence.
+
 ## Verification commands
 
 ```bash
@@ -188,6 +201,9 @@ npm run verify:skydive
 
 # Absorb capture/download/crawl smoke
 npm run verify:absorb
+
+# Media Hub graph/import/generation smoke (controlled fake ComfyUI; real production code paths)
+npm run verify:media
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

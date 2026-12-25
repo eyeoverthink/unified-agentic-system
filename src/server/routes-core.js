@@ -254,6 +254,64 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     answer: need(body.answer, 'answer required'), match: body.match, split: body.split, actor: 'operator',
   }));
 
+  // ---------- Media Creation Hub ----------
+  add('GET', '/api/media/capabilities', () => ({
+    media: a.media.capabilities(),
+    comfyui: a.comfyui.capabilities(),
+    assets: a.mediaAssets.stats(),
+  }));
+  add('GET', '/api/media/assets', ({ url }) => a.mediaAssets.list({
+    kind: url.searchParams.get('kind') || null,
+    source: url.searchParams.get('source') || null,
+    q: url.searchParams.get('q') || null,
+    limit: +url.searchParams.get('limit') || 60,
+  }));
+  add('GET', '/api/media/assets/:id', ({ params }) => {
+    const asset = a.mediaAssets.get(params.id);
+    if (!asset) throw Object.assign(new Error('media asset not found'), { status: 404 });
+    return asset;
+  });
+  add('GET', '/api/media/assets/:id/artifact', ({ params, res }) => {
+    const { asset, buf } = a.mediaAssets.readArtifact(params.id);
+    res.writeHead(200, {
+      'content-type': asset.mime,
+      'content-length': buf.length,
+      'content-disposition': `inline; filename="${(asset.title || asset.id).replace(/[^\w. -]/g, '_')}"`,
+      'x-sha256': asset.sha256,
+    });
+    res.end(buf);
+    return null;
+  });
+  add('POST', '/api/media/import', ({ body }) => a.mediaAssets.importFile(need(body.path, 'path required'), {
+    title: body.title, tags: body.tags, actor: 'operator',
+  }));
+  add('POST', '/api/media/assets/:id/retitle', ({ params, body }) => a.mediaAssets.retitle(params.id, need(body.title, 'title required'), { actor: 'operator' }));
+
+  add('GET', '/api/media/graphs', () => a.media.listGraphs({}));
+  add('GET', '/api/media/graphs/:id', ({ params }) => {
+    const g = a.media.graphWithSource(params.id);
+    if (!g) throw Object.assign(new Error('media graph not found'), { status: 404 });
+    return g;
+  });
+  add('POST', '/api/media/graphs', ({ body }) => a.media.saveGraph({
+    name: need(body.name, 'name required'), graph: need(body.graph, 'graph required'),
+    parentId: body.parentId || null, notes: body.notes || '', actor: 'operator',
+  }));
+  add('POST', '/api/media/graphs/validate', ({ body }) => a.media.validateGraphSource(need(body.graph, 'graph required')));
+
+  add('GET', '/api/media/jobs', () => a.media.listJobs({}));
+  add('GET', '/api/media/jobs/:id', ({ params }) => {
+    const j = a.media.job(params.id);
+    if (!j) throw Object.assign(new Error('media job not found'), { status: 404 });
+    return j;
+  });
+  add('POST', '/api/media/generate', async ({ body }) => a.media.generate({
+    graphId: body.graphId || null, graph: body.graph || null, actor: 'operator',
+  }));
+  add('POST', '/api/media/jobs/:id/collect', async ({ params }) => a.media.collect(params.id, { actor: 'operator' }));
+  add('GET', '/api/media/comfyui/status', async () => a.media.status());
+  add('GET', '/api/media/comfyui/nodes', async () => a.media.nodeInventory());
+
   // ---------- Crystallized Skills & Show-Once Foundry ----------
   add('GET', '/api/skills', () => ({
     stats: a.crystallizer.stats(),

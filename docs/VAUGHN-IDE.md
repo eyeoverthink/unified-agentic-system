@@ -160,6 +160,20 @@ The **Absorb Web & Knowledge** tab adds the first bounded knowledge-ingestion fo
 
 This is not a logged-in browser session, broad crawler, or autonomous research system yet. Read [`docs/ABSORB.md`](ABSORB.md) for exact boundaries and verification evidence.
 
+## Agents & Teaching lane
+
+The **Agents & Teaching** tab adds the agent-spawning and user-centric learning foundation:
+
+- bounded child-agent spawning — depth ≤ 2 generations, lifetime child caps per parent, 30 active spawned system-wide;
+- approval-risk tools stripped from children even when explicitly requested; spawning powers are opt-in and stay approval-gated;
+- full lineage — every spawn records parent, actor, reason, and granted tools in `agent_spawn_events` plus the signed ledger;
+- lifecycle management — pause/resume/retire with recorded reasons; retired agents keep their lineage forever;
+- user-centric teachings — operator lessons activate immediately and inject into private-run prompts; agent-proposed lessons never activate themselves;
+- privacy-gated injection — lessons never enter cloud-capable contexts unless explicitly marked `allowRemote`;
+- measurement, not assumption — deterministic retrieval evaluation, model evaluation with teaching-disabled baselines, and conversion of proven lessons into Evolution exam curriculum.
+
+This is context-and-curriculum teaching, **not weight training**. Read [`docs/AGENTS-TEACHING.md`](AGENTS-TEACHING.md) for exact boundaries and verification evidence.
+
 ## Verification commands
 
 ```bash

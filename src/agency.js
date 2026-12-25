@@ -78,6 +78,9 @@ import { DesktopBridge } from './skydive/desktop-bridge.js';
 import { registerSkydiveTools } from './skydive/tools.js';
 import { AbsorbEngine } from './absorb/engine.js';
 import { registerAbsorbTools } from './absorb/tools.js';
+import { AgentManager } from './agents/manager.js';
+import { registerAgentManagerTools } from './agents/manager-tools.js';
+import { TeachingEngine } from './teaching/engine.js';
 import { DevWorktrees } from './dev/worktrees.js';
 import { PrReview } from './dev/pr-review.js';
 import { PrepushScanner } from './dev/prepush.js';
@@ -228,6 +231,28 @@ export class Agency {
       sandbox: runSandboxedJs,
     });
     this.forge = new Forge({ router: this.router, agents: this.agents, tools: this.tools });
+
+    // User-centric teaching loop + agent spawning/lifecycle management.
+    // Teaching is constructed here so the runtime can inject active lessons into prompts;
+    // the manager is wired after the runtime exists (see below).
+    this.teaching = new TeachingEngine({
+      store: this.store,
+      memory: this.memory,
+      ledger: this.ledger,
+      bus: this.bus,
+    });
+    this.runtime.teaching = this.teaching;
+    this.teaching.runtime = this.runtime;
+    this.agentManager = new AgentManager({
+      store: this.store,
+      agents: this.agents,
+      runtime: this.runtime,
+      forge: this.forge,
+      tools: this.tools,
+      memory: this.memory,
+      ledger: this.ledger,
+      bus: this.bus,
+    });
 
     // Evolve: Crystallizer, Skill Foundry, Bench, Evolution, Examiner
     this.crystallizer = new Crystallizer({
@@ -443,6 +468,7 @@ export class Agency {
     });
     registerSkydiveTools(this.tools, { skydive: this.skydive, desktop: this.desktopBridge });
     registerAbsorbTools(this.tools, this.absorb);
+    registerAgentManagerTools(this.tools, { manager: this.agentManager, teaching: this.teaching });
     registerWorkflowTools(this.tools, { workflows: this.workflows });
     registerSchedulerTools(this.tools, { scheduler: this.automation.scheduler });
     const m5RegistryAdapter = {

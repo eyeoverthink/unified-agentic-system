@@ -19,6 +19,7 @@
 - [System Architecture](#system-architecture)
 - [Visual Tour of Scott OS Workbench](#visual-tour-of-scott-os-workbench)
 - [Vaughn IDE Guide](docs/VAUGHN-IDE.md)
+- [Agents & Teaching Guide](docs/AGENTS-TEACHING.md)
 - [Clean-Room Parity Matrix (Devin · OpenBot · Kwant)](#clean-room-parity-matrix)
 - [Sovereign Privacy, Security & Cryptographic Proof](#sovereign-privacy-security--cryptographic-proof)
 - [Skills, Zero-LLM Crystallizer, MCP Server, MCP Apps & ACP](#skills-crystallizer-mcp-server-mcp-apps--acp)
@@ -77,7 +78,7 @@ flowchart TB
         EVOLVE["Skill Crystallizer & Foundry<br/>(0-Call Binding · 17 SKILL.md · 267 Plugins)"]
         ORCH["Orchestration & Swarm<br/>(Missions · Verifier · Auditor · Board · Worktrees)"]
         FLOW["12-Node Workflows & CRON_TZ<br/>(Triggers · Sidecars · iCal Feeds)"]
-        TOOLS["176 Tools & Sandboxes<br/>(JS Perm · AgentDB Authorizer · CDP · Skydive · Desktop · CUA · Dev Mode)"]
+        TOOLS["189 Tools & Sandboxes<br/>(JS Perm · AgentDB Authorizer · CDP · Skydive · Desktop · CUA · Dev Mode)"]
         APPS["Domain Apps & MCP Apps<br/>(6 ui:// Apps · Channels · CRM · 7 Pocket Kits · Sites)"]
     end
 
@@ -101,12 +102,12 @@ Every screenshot below was captured live against an isolated running `unified_ag
 ### 1. Scott OS Workbench — Intent · Canvas · Proof
 ![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
 
-The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **176 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **189 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
 
 ### 2. Vaughn IDE — Personal Sovereign Creation Environment
 ![Vaughn IDE](docs/screenshots/09-vaughn-ide.png)
 
-**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 176-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
+**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 189-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
 
 ### 3. Skydive Visual Operator — visible browser control
 ![Skydive Visual Operator](docs/screenshots/10-skydive-operator.png)
@@ -123,37 +124,42 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **Absorb** is the bounded in-app web-ingestion lane: real network capture with SSRF protection, SHA-256 artifact storage, quarantined downloads that are never executed, same-origin crawling capped at five pages, and local-by-default model-assisted fact extraction. Web-derived facts enter as **outside-trust proposals** with citations and evidence excerpts; Vaughn confirms or rejects them in the UI. The honest guide is [`docs/ABSORB.md`](docs/ABSORB.md).
 
-### 6. Swarm Board & Git Worktree Coordinator
+### 6. Agents & Teaching — bounded spawning and user-centric lessons
+![Agents & Teaching](docs/screenshots/13-agents-teaching.png)
+
+**Agents & Teaching** is the agent-creation and user-centric learning lane. Agents spawn bounded child agents — depth capped at two generations, lifetime child caps per parent, approval-risk tools stripped even when requested, and every spawn recorded in lineage tables and the signed ledger with parent, actor, reason, and granted tools. The teaching loop makes agent knowledge personal instead of averaged: Vaughn teaches explicit lessons (preferences, corrections, facts, procedures, constraints) that inject into private-run prompts as signed-memory-backed context, measured by deterministic retrieval evaluation or model evaluation with a teaching-disabled baseline. Agent-proposed lessons never activate themselves; proven lessons convert into exam curriculum the Evolution engine trains against. The honest guide is [`docs/AGENTS-TEACHING.md`](docs/AGENTS-TEACHING.md).
+
+### 7. Swarm Board & Git Worktree Coordinator
 ![Swarm Board](docs/screenshots/02-swarm-board.png)
 
 Live multi-agent coordination view backed by `board.jsonl` and `.uas/worktrees/swarm-*` git worktrees. Supports `@agent` and `@all` mention routing, 64-hop delegation bounds, **Work-Ahead** and **Self-Hiring**, **Kuramoto consensus**, plus tabbed views for `feed`, `members`, `graph`, `worktrees`, and `raw`. The **Narrator** strictly validates citations (`<=64KB`, valid `seq` references).
 
-### 7. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
+### 8. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
 ![Workflow Canvas](docs/screenshots/03-workflow-canvas.png)
 
 Combines OpenBot's **12-node visual workflow palette** (`trigger`, `agent`, `llm`, `condition`, `approval`, `output`, `prompt`, `image`, `asset`, `note`, `shape`, `text`) with Kwant's **Scheduled Routines** (`CRON_TZ` timezone-aware cron via `Intl.DateTimeFormat`, sidecar import/export that strictly defaults `enabled: false`, webhook `/hooks/:id`, and RFC 5545 `/routines/:token.ics` iCal feeds).
 
-### 8. SEP-1865 `ui://` MCP Apps Host
+### 9. SEP-1865 `ui://` MCP Apps Host
 ![MCP Apps Host](docs/screenshots/04-mcp-apps-host.png)
 
 Sandboxed host for **6 self-contained SEP-1865 `ui://` MCP Apps** (`text/html;profile=mcp-app`) supporting `inline`, `aux_pane`, and `global` entrypoints, CSP enforcement, `event.source` message checks, `ext-apps` SDK bridge (`updateModelContext`, `sendMessage`, app-only tool visibility), and XSS HTML escaping. Shown here running **Mission Control** (`ui://uas/mission-control.html`).
 
-### 9. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
+### 10. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
 ![Dev Mode and SDLC](docs/screenshots/05-dev-mode-sdlc.png)
 
 Full software-engineering cockpit featuring isolated `.uas/worktrees/dev-*` worktrees, all **5 SDLC frameworks** (`kwant` 8 stages, `bmad` 6 stages, `openspec` 6 stages, `spec-kit` 6 stages, `superpowers` 6 stages), the built-in **Trailhead Outfitters mock Jira server** (`TRAIL-101`, `TRAIL-102`, `TRAIL-103`), Fresh Eyes PR Review, and the **Pre-Push Security & Sloplint Gate** for catching secret leaks, weakened tests, and prose quality issues.
 
-### 10. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
+### 11. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
 ![Pocket Studio](docs/screenshots/06-pocket-studio.png)
 
 Launches interactive collaborative micro-apps (**7 built-in kits**: `quizmaster`, `split`, `gather`, `santa`, `queue`, `desk`, `wall`) with PIN protection, pure-Node RFC 6455 WebSocket rooms (`/api/pocket/:code/ws`), and PKZIP `/wall.zip` export — alongside **Made Kits**, an AI micro-app linter, dry-run sandbox, and rollback manager.
 
-### 11. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
+### 12. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
 ![Providers and Vault](docs/screenshots/07-providers-vault.png)
 
 Unified model gateway exposing all **18 OpenBot driver IDs** alongside local **Ollama**, **LM Studio**, **vLLM**, **llama.cpp**, **Gemini**, **Anthropic**, **ACP**, and **Edge** (Firebase AI Logic). Shows live role-to-model routing (`reason`, `plan`, `code`, `fast`, `critic`, `continuity`, `dna`, `vision`, `big`, `embed`) with 3-failure circuit breakers, `FAILOVER_CAUSES`, USD budgets, `limited_until` backoff, the **Sealed Credential Vault** (`obk1` & `kwant.sealed/1` AES-256-GCM), and **Enterprise Policy** JSON.
 
-### 12. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
+### 13. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
 ![Proof, Receipts and Rubric](docs/screenshots/08-proof-receipts-rubric.png)
 
 Live cryptographic verification surface showing real-time `ledger.verify()` status (`ok: true`, entry count, chain `head` hash, and `merkleRoot`), one-click **Run Selftest**, **Brain Dump**, and the **Mission Receipt Inspector** to issue and verify Ed25519-signed mission receipts and Merkle inclusion proofs.
@@ -186,7 +192,7 @@ Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`)
 | `O1` | Electron Shell & `openbot://` Deep Links | `electron/main.js`, `src/server/deep-links.js` | `RUB-OPENBOT-01` |
 | `O2` | 18 Provider Drivers, Circuit Breakers & 11 `FAILOVER_CAUSES` | `src/llm/{providers,router}.js` | `RUB-OPENBOT-01` |
 | `O3` | 66-Namespace Scoped IPC Preload Bridge | `electron/preload.js`, `src/server/routes-domains.js` | `RUB-OPENBOT-02` |
-| `O4` | Built-In Domain Tool Registries (176 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
+| `O4` | Built-In Domain Tool Registries (189 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
 | `O5` | Streamable HTTP `/mcp`, Scoped Grants & `McpServerStore` | `src/protocols/{mcp-server,mcp-client}.js`, `bin/uas-mcp.js` | `RUB-OPENBOT-03` |
 | `O6` | Automation CLI (`list`, `run`, `status`, `agent`, `routine`, `grant`) | `src/cli/*`, `bin/{uas,uas-mcp}.js` | `RUB-OPENBOT-03` |
 | `O7` | Team Sync WS, `SyncHub`, WebRTC Relay & E2EE `WatchRelay` | `src/protocols/team-sync.js`, `src/server/ws.js` | `RUB-OPENBOT-04` |
@@ -195,7 +201,7 @@ Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`)
 | `O10` | Computer Use (CUA), Real Desktop Control, Remote Desktop & Screen Ask HUD | `src/sandbox/{computer-use,remote-desktop}.js`, `src/skydive/desktop-bridge.js`, `web/components/hud.js` | `RUB-OPENBOT-05` |
 | `O11` | Local Voice (Silero VAD v5, 10 Pinned ASR Models, Supertonic-3 TTS) | `src/voice/{vad,asr,tts,dictation}.js` | `RUB-OPENBOT-06` |
 | `O12` | Visual 12-Node Workflows, Routines & iCal `/routines/:token.ics` | `src/workflows/*`, `src/automation/*` | `RUB-OPENBOT-06` |
-| `O13` | Event-Sourced SQLite (`v1`–`v14`) & Agent DB Sandbox (8-DB / Authorizer) | `src/storage/db.js`, `src/tools/agent-db-sandbox.js` | `RUB-OPENBOT-06` |
+| `O13` | Event-Sourced SQLite (`v1`–`v15`) & Agent DB Sandbox (8-DB / Authorizer) | `src/storage/db.js`, `src/tools/agent-db-sandbox.js` | `RUB-OPENBOT-06` |
 | `O14` | `obk1` Vault, CRM + Stripe, NEAR Intents, Hosted Sites, 267 Plugins | `src/guard/vault.js`, `src/crm/*`, `src/sites/*`, `skills/plugin-catalog.json` | `RUB-OPENBOT-06` |
 
 ### Kwant Subsystems (`K1`–`K10`)
@@ -286,6 +292,7 @@ node bin/uas.js serve
 npm test
 npm run verify:ide
 npm run verify:skydive
+npm run verify:agents
 npm run rubric
 ```
 
@@ -380,7 +387,7 @@ unified_agentic_system/
 │   ├── storage/                 # node:sqlite migrations v1–v14
 │   ├── swarm/                   # SwarmBoard, Narrator, WorktreeCoordinator
 │   ├── telemetry/               # Tracer, Bench, AttributionTracker
-│   ├── tools/                   # 176 built-in tools & AgentDbSandbox authorizer
+│   ├── tools/                   # 189 built-in tools & AgentDbSandbox authorizer
 │   ├── voice/                   # Silero VAD v5, ASR, TTS, dictation
 │   ├── workflows/               # 12-node visual workflow engine & triggers
 │   └── zombie/                  # Stale thread hunter
@@ -411,6 +418,7 @@ npm test
 # 4. Real-browser Vaughn IDE and Skydive smoke tests
 npm run verify:ide
 npm run verify:skydive
+npm run verify:agents
 npm run verify:absorb
 npm run verify:absorb -- --neural
 

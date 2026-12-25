@@ -198,6 +198,62 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
   add('POST', '/api/forge', async ({ body }) => a.forge.create(need(body.description, 'description required')));
   add('POST', '/api/forge/roster', async ({ body }) => a.forge.roster({ business: need(body.business, 'business required'), model: body.model, goal: need(body.goal, 'goal required'), count: body.count, commit: Boolean(body.commit) }));
 
+  // ---------- Agent Spawning / Lifecycle Management ----------
+  add('GET', '/api/agent-manager/agents', ({ url }) => a.agentManager.list({ includeRetired: url.searchParams.get('all') !== '0' }));
+  add('GET', '/api/agent-manager/stats', () => ({ stats: a.agentManager.stats(), capabilities: a.agentManager.capabilities() }));
+  add('GET', '/api/agent-manager/agents/:id/lineage', ({ params }) => ({
+    tree: a.agentManager.tree(params.id),
+    lifecycle: a.agentManager.lifecycle(params.id),
+    events: a.agentManager.spawnEvents(params.id),
+  }));
+  add('POST', '/api/agent-manager/spawn', async ({ body }) => {
+    const hasSpec = body.name && body.role && body.prompt;
+    const out = await a.agentManager.spawn({
+      parentId: body.parentId || null,
+      spec: hasSpec ? {
+        name: body.name, role: body.role, prompt: body.prompt,
+        description: body.description, modelRole: body.modelRole, tools: body.tools, id: body.id,
+      } : null,
+      description: body.description,
+      purpose: body.purpose,
+      actor: 'operator',
+      canSpawn: Boolean(body.canSpawn),
+      maxChildren: body.maxChildren,
+    });
+    return { agent: out.agent, lifecycle: out.lifecycle, designModel: out.designModel };
+  });
+  add('POST', '/api/agent-manager/agents/:id/assign', async ({ params, body }) =>
+    a.agentManager.assign(params.id, need(body.task, 'task required'), { actor: 'operator', privacy: body.privacy || 'private' }));
+  add('POST', '/api/agent-manager/agents/:id/pause', ({ params, body }) => a.agentManager.pause(params.id, { actor: 'operator', reason: body.reason || '' }));
+  add('POST', '/api/agent-manager/agents/:id/resume', ({ params }) => a.agentManager.resume(params.id, { actor: 'operator' }));
+  add('POST', '/api/agent-manager/agents/:id/retire', ({ params, body }) => a.agentManager.retire(params.id, { actor: 'operator', reason: need(body.reason, 'retirement reason required') }));
+
+  // ---------- User-Centric Teaching Loop ----------
+  add('GET', '/api/teaching/teachings', ({ url }) => a.teaching.list({
+    status: url.searchParams.get('status') || null,
+    agentId: url.searchParams.get('agentId') || null,
+  }));
+  add('GET', '/api/teaching/stats', () => ({ stats: a.teaching.stats(), capabilities: a.teaching.capabilities() }));
+  add('GET', '/api/teaching/teachings/:id', ({ params }) => {
+    const t = a.teaching.get(params.id);
+    if (!t) throw Object.assign(new Error('teaching not found'), { status: 404 });
+    return { teaching: t, events: a.teaching.events(params.id), evals: a.teaching.evals(params.id) };
+  });
+  add('POST', '/api/teaching/teach', async ({ body }) => a.teaching.teach({ ...body, statement: need(body.statement, 'statement required'), actor: 'operator' }));
+  add('POST', '/api/teaching/correct', async ({ body }) => a.teaching.captureCorrection({
+    agentId: body.agentId, task: need(body.task, 'task required'), wrong: body.wrong,
+    correction: need(body.correction, 'correction required'), statement: body.statement, actor: 'operator',
+  }));
+  add('POST', '/api/teaching/teachings/:id/confirm', async ({ params }) => a.teaching.confirm(params.id, { actor: 'operator' }));
+  add('POST', '/api/teaching/teachings/:id/reject', ({ params, body }) => a.teaching.reject(params.id, { actor: 'operator', reason: body.reason || '' }));
+  add('POST', '/api/teaching/teachings/:id/retire', ({ params, body }) => a.teaching.retire(params.id, { actor: 'operator', reason: body.reason || '' }));
+  add('POST', '/api/teaching/teachings/:id/feedback', ({ params, body }) => a.teaching.feedback(params.id, Boolean(body.positive), { actor: 'operator', note: body.note || '' }));
+  add('POST', '/api/teaching/teachings/:id/evaluate', async ({ params, body }) => a.teaching.evaluate(params.id, { ...body, task: need(body.task, 'task required'), actor: 'operator' }));
+  add('POST', '/api/teaching/teachings/:id/exam', ({ params, body }) => a.teaching.createExam(params.id, {
+    agentId: need(body.agentId, 'agentId required'), task: need(body.task, 'task required'),
+    answer: need(body.answer, 'answer required'), match: body.match, split: body.split, actor: 'operator',
+  }));
+
   // ---------- Crystallized Skills & Show-Once Foundry ----------
   add('GET', '/api/skills', () => ({
     stats: a.crystallizer.stats(),

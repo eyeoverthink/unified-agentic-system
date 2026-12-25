@@ -660,6 +660,91 @@ export const MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS absorb_jobs_created ON absorb_jobs(created);
   CREATE INDEX IF NOT EXISTS absorb_jobs_status ON absorb_jobs(status);
   `,
+
+  // Agent spawning lineage/lifecycle + user-centric teaching loop
+  `
+  CREATE TABLE IF NOT EXISTS agent_lifecycle (
+    agent_id TEXT PRIMARY KEY,
+    parent_id TEXT,
+    generation INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    purpose TEXT NOT NULL DEFAULT '',
+    max_children INTEGER NOT NULL DEFAULT 3,
+    child_count INTEGER NOT NULL DEFAULT 0,
+    assignment_count INTEGER NOT NULL DEFAULT 0,
+    last_assigned TEXT,
+    retired_reason TEXT,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS agent_lifecycle_parent ON agent_lifecycle(parent_id);
+  CREATE INDEX IF NOT EXISTS agent_lifecycle_status ON agent_lifecycle(status);
+
+  CREATE TABLE IF NOT EXISTS agent_spawn_events (
+    id TEXT PRIMARY KEY,
+    parent_id TEXT,
+    child_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    reason TEXT,
+    spec_json TEXT NOT NULL DEFAULT '{}',
+    created TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS agent_spawn_events_parent ON agent_spawn_events(parent_id);
+  CREATE INDEX IF NOT EXISTS agent_spawn_events_child ON agent_spawn_events(child_id);
+
+  CREATE TABLE IF NOT EXISTS teachings (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    statement TEXT NOT NULL,
+    context TEXT NOT NULL DEFAULT '',
+    agent_id TEXT,
+    memory_id TEXT,
+    examples_json TEXT NOT NULL DEFAULT '[]',
+    counterexamples_json TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL,
+    status TEXT NOT NULL,
+    importance REAL NOT NULL DEFAULT 0.6,
+    confidence REAL NOT NULL DEFAULT 0.7,
+    allow_remote INTEGER NOT NULL DEFAULT 0,
+    feedback_positive INTEGER NOT NULL DEFAULT 0,
+    feedback_negative INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    activated TEXT,
+    retired TEXT
+  );
+  CREATE INDEX IF NOT EXISTS teachings_status ON teachings(status);
+  CREATE INDEX IF NOT EXISTS teachings_agent ON teachings(agent_id, status);
+  CREATE INDEX IF NOT EXISTS teachings_kind ON teachings(kind, status);
+
+  CREATE TABLE IF NOT EXISTS teaching_events (
+    id TEXT PRIMARY KEY,
+    teaching_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    created TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS teaching_events_teaching ON teaching_events(teaching_id, created);
+
+  CREATE TABLE IF NOT EXISTS teaching_evals (
+    id TEXT PRIMARY KEY,
+    teaching_id TEXT NOT NULL,
+    agent_id TEXT,
+    task TEXT NOT NULL,
+    expected TEXT,
+    match TEXT NOT NULL DEFAULT 'text',
+    mode TEXT NOT NULL,
+    passed INTEGER NOT NULL,
+    score REAL NOT NULL,
+    model TEXT,
+    output_preview TEXT,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    created TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS teaching_evals_teaching ON teaching_evals(teaching_id, created);
+  `,
 ];
 
 export class Store {

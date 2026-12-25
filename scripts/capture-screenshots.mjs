@@ -163,6 +163,38 @@ async function seedDemoData(agency) {
     );
   } catch { /* screenshot seed must never stop capture */ }
 
+  // Seed the Agents & Teaching lane: one spawned child with lineage and two lessons in different states.
+  try {
+    const spawned = await agency.agentManager.spawn({
+      parentId: 'lumen',
+      spec: {
+        name: 'Scout', role: 'researcher',
+        prompt: 'You are Scout, a bounded research child of Lumen. Verify before you report; never pretend.',
+        tools: ['memory_search'],
+      },
+      purpose: 'demo lineage for the visual tour',
+      actor: 'screenshot-demo',
+    });
+    await agency.teaching.teach({
+      statement: 'When writing verification reports, Vaughn wants exact command output cited, not paraphrases.',
+      kind: 'procedure',
+      examples: ['cite the real exit code'],
+      actor: 'screenshot-demo',
+    });
+    await agency.teaching.propose({
+      statement: 'Vaughn prefers concise answers with evidence links.',
+      kind: 'style',
+      actor: 'lumen',
+    });
+    await agency.teaching.teach({
+      statement: 'Never delete files in the workspace root without asking.',
+      kind: 'constraint',
+      importance: 0.9,
+      actor: 'screenshot-demo',
+    });
+    void spawned;
+  } catch { /* screenshot seed must never stop capture */ }
+
   // Run selftest & ledger append so Proof & Findings panels are populated
   agency.ledger.append('demo.seed', { note: 'Screenshot preview initialized' }, 'agency');
 }
@@ -235,6 +267,7 @@ async function main() {
       { id: 'skydive', file: '10-skydive-operator.png' },
       { id: null, file: '11-real-desktop-control.png', scrollSelector: '.desk-shell' },
       { id: 'absorb', file: '12-absorb-knowledge.png' },
+      { id: 'agents', file: '13-agents-teaching.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },

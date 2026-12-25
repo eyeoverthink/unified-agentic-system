@@ -7,6 +7,7 @@ import { renderDevMode } from './components/dev-mode.js';
 import { renderPersonalIde } from './components/personal-ide.js';
 import { renderSkydive } from './components/skydive.js';
 import { renderAbsorb } from './components/absorb.js';
+import { renderAgentsTeaching } from './components/agents-teaching.js';
 import { renderPocketStudio } from './components/pocket-studio.js';
 import { renderCrmMail } from './components/crm-mail.js';
 import { renderVoiceDock } from './components/voice-dock.js';
@@ -219,6 +220,7 @@ function renderActiveTab() {
     ide: () => renderPersonalIde(document.getElementById('view-ide'), { state, api, onRefresh: refreshAll }),
     skydive: () => renderSkydive(document.getElementById('view-skydive'), { state, api, onRefresh: refreshAll }),
     absorb: () => renderAbsorb(document.getElementById('view-absorb'), { state, api, onRefresh: refreshAll }),
+    agents: () => renderAgentsTeaching(document.getElementById('view-agents'), { state, api, onRefresh: refreshAll }),
     'dev-mode': () => renderDevMode(document.getElementById('view-dev-mode'), { state, api, onRefresh: refreshAll }),
     pocket: () => renderPocketStudio(document.getElementById('view-pocket'), { state, api, onRefresh: refreshAll }),
     'crm-mail': () => renderCrmMail(document.getElementById('view-crm-mail'), { state, api, onRefresh: refreshAll }),

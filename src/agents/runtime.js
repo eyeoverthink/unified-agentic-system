@@ -301,7 +301,10 @@ export class AgentRuntime {
     }
 
     const ctx = this.memory ? await this.memory.contextPack(task, { agentId: agent.id, k: traits.memoryDepth }) : { text: '' };
-    const sys = this.systemPrompt(agent, toolList, [ctx.text, opts.extraContext].filter(Boolean).join('\n\n'), opts.rules || []);
+    const teachCtx = (this.teaching && opts.teaching !== false)
+      ? this.teaching.contextPack(task, { agentId: agent.id, privacy: opts.privacy || 'normal' })
+      : { text: '' };
+    const sys = this.systemPrompt(agent, toolList, [teachCtx.text, ctx.text, opts.extraContext].filter(Boolean).join('\n\n'), opts.rules || []);
     let messages = [{ role: 'system', content: sys }, { role: 'user', content: `Task:\n${task}` }];
     if (sessionId) {
       this.activeSessions.set(sessionId, { agentId: agent.id, messages, updatedAt: Date.now() });

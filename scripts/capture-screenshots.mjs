@@ -205,6 +205,11 @@ async function main() {
   const agency = new Agency({ home: tmpHome, port: 0, edge: { enabled: false }, dream: { enabled: false }, autonomy: { enabled: false } });
   await agency.boot({ schedulers: false, resume: false });
   await seedDemoData(agency);
+  // best-effort live feed subscription so the Feeds screenshot shows real data (public YouTube XML; degrades silently offline)
+  try {
+    const { youtubeFeedUrl } = await import('../src/feeds/engine.js');
+    await agency.feeds.subscribe({ url: youtubeFeedUrl({ channelId: 'UCXuqSBlHAE6Xw-yeJA0Tunw' }), actor: 'docs-capture' });
+  } catch { /* offline or unreachable — the screenshot honestly shows an empty state instead */ }
   const server = createServer(agency);
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -270,6 +275,7 @@ async function main() {
       { id: 'agents', file: '13-agents-teaching.png' },
       { id: 'media', file: '14-media-hub.png' },
       { id: 'weights', file: '15-weights-training.png' },
+      { id: 'feeds', file: '16-feeds.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },

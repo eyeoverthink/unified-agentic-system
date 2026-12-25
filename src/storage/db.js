@@ -882,6 +882,49 @@ export const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS training_datasets_created ON training_datasets(created);
   `,
+
+  // Feeds lane: RSS/Atom/YouTube subscriptions and deduplicated read/flag items
+  `
+  CREATE TABLE IF NOT EXISTS feeds (
+    id TEXT PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL DEFAULT 'rss',
+    title TEXT NOT NULL DEFAULT '',
+    site_url TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    item_count INTEGER NOT NULL DEFAULT 0,
+    last_polled TEXT,
+    last_error TEXT,
+    error_count INTEGER NOT NULL DEFAULT 0,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    actor TEXT NOT NULL,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS feeds_status ON feeds(status);
+
+  CREATE TABLE IF NOT EXISTS feed_items (
+    id TEXT PRIMARY KEY,
+    feed_id TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL,
+    guid TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    link TEXT,
+    author TEXT,
+    published TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    thumbnail TEXT,
+    media_url TEXT,
+    media_kind TEXT,
+    read INTEGER NOT NULL DEFAULT 0,
+    flagged INTEGER NOT NULL DEFAULT 0,
+    first_seen TEXT NOT NULL,
+    UNIQUE(feed_id, dedupe_key)
+  );
+  CREATE INDEX IF NOT EXISTS feed_items_feed ON feed_items(feed_id, first_seen);
+  CREATE INDEX IF NOT EXISTS feed_items_read ON feed_items(read, first_seen);
+  CREATE INDEX IF NOT EXISTS feed_items_published ON feed_items(published);
+  `,
 ];
 
 export class Store {

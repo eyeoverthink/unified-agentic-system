@@ -53,6 +53,7 @@ export const DEFAULTS = Object.freeze({
   browser: { cdpUrl: '' },
   media: { comfyuiUrl: 'http://127.0.0.1:8188', comfyuiAllowRemote: false },
   weights: { ollamaModelsDir: null, trainerCommand: null },
+  feeds: { allowLoopback: false },
   manifestDirs: [],
   peers: [],
 });

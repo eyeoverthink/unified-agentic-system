@@ -355,6 +355,33 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
   }));
   add('POST', '/api/training/jobs/:id/cancel', ({ params }) => a.training.cancel(params.id, { actor: 'operator' }));
 
+  // ---------- Feeds ----------
+  add('GET', '/api/feeds/capabilities', () => ({
+    ...a.feeds.stats(),
+    boundary: 'public feeds only — no login scraping, no posting, no recommendation inference; feed XML is parsed as data and never rendered as executable HTML',
+    caps: { feedMaxMB: 4, itemsPerPoll: 200, redirects: 4 },
+  }));
+  add('GET', '/api/feeds', () => a.feeds.listFeeds());
+  add('POST', '/api/feeds', async ({ body }) => a.feeds.subscribe({ url: need(body.url, 'url required'), actor: 'operator' }));
+  add('POST', '/api/feeds/youtube', async ({ body }) => {
+    const { youtubeFeedUrl } = await import('../feeds/engine.js');
+    const url = youtubeFeedUrl({ channelId: body.channelId || null, playlistId: body.playlistId || null, user: body.user || null });
+    return a.feeds.subscribe({ url, actor: 'operator' });
+  });
+  add('POST', '/api/feeds/poll', async ({ body }) => a.feeds.poll({ feedId: body.feedId || null, actor: 'operator' }));
+  add('POST', '/api/feeds/:id/unsubscribe', ({ params }) => a.feeds.unsubscribe(params.id, { actor: 'operator' }));
+  add('POST', '/api/feeds/:id/read-all', ({ params }) => a.feeds.markAllRead(params.id, { actor: 'operator' }));
+  add('GET', '/api/feeds/items', ({ url }) => a.feeds.items({
+    feedId: url.searchParams.get('feedId') || null,
+    read: url.searchParams.has('read') ? url.searchParams.get('read') === '1' : null,
+    flagged: url.searchParams.has('flagged') ? url.searchParams.get('flagged') === '1' : null,
+    limit: Number(url.searchParams.get('limit')) || 60,
+    offset: Number(url.searchParams.get('offset')) || 0,
+  }));
+  add('POST', '/api/feeds/items/:id/mark', ({ params, body }) => a.feeds.markItem(params.id, {
+    read: body.read ?? null, flagged: body.flagged ?? null, actor: 'operator',
+  }));
+
   // ---------- Crystallized Skills & Show-Once Foundry ----------
   add('GET', '/api/skills', () => ({
     stats: a.crystallizer.stats(),

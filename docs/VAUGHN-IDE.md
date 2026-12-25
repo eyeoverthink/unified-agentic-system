@@ -199,6 +199,17 @@ The **Weights & Training** tab adds the model-control foundation:
 
 The boundary is test-enforced language: **the IDE orchestrates — it never trains, never manages GPUs, never merges weights.** Read [`docs/WEIGHTS.md`](WEIGHTS.md) for exact boundaries, the live machine inventory, and verification evidence.
 
+## Feeds lane
+
+The **Feeds** tab adds the subscription foundation:
+
+- dependency-free RSS 2.0 and Atom parsing — entities, CDATA, and markup-strip ordering handled correctly (escaped text stays text; feed XML is data, never executable HTML);
+- YouTube channel/playlist subscriptions through the public `feeds/videos.xml` lane with thumbnails — **no API key, no login, no quota**; verified live against real YouTube production XML;
+- deduplicated polling by guid/link/title-hash, database-unique, with read/flag state that is yours;
+- public feeds only — no login scraping, no posting, no recommendation inference, all stated in the UI and test-enforced.
+
+Read [`docs/FEEDS.md`](FEEDS.md) for exact boundaries, the live verification evidence, and how to find a channel's `UC…` id.
+
 ## Verification commands
 
 ```bash
@@ -219,6 +230,9 @@ npm run verify:media
 
 # Weights & Training lifecycle smoke (test-owned real subprocess trainer; --live probes real Ollama read-only)
 npm run verify:weights
+
+# Feeds lifecycle smoke against loopback fixtures; --live subscribes to real YouTube production XML
+npm run verify:feeds
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

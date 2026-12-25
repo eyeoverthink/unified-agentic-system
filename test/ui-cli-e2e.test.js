@@ -104,7 +104,7 @@ function createDomShim() {
   return { document, window, makeEl };
 }
 
-test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-Node RFC 6455 WS echo, PWA/16 Web components, Docs & CLI E2E', async () => {
+test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-Node RFC 6455 WS echo, PWA/17 Web components, Docs & CLI E2E', async () => {
   const ctx = await createTestAgency({
     scriptedHandler: (req) => {
       if (req.role === 'plan') {
@@ -200,9 +200,9 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
     assert.equal(rootRes.status, 200);
     assert.match(rootRes.text, /<html/i);
 
-    // 5. All 16 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
+    // 5. All 17 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
     const compFiles = fs.readdirSync(path.join(ROOT, 'web', 'components')).filter((f) => f.endsWith('.js')).sort();
-    assert.equal(compFiles.length, 16);
+    assert.equal(compFiles.length, 17);
 
     const shim = createDomShim();
     const prevDoc = globalThis.document;
@@ -293,6 +293,10 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
       const skyEl = shim.makeEl('div');
       sky.renderSkydive(skyEl, { state: stubState, api: stubApi, onRefresh: () => {} });
       assert.match(skyEl.innerHTML, /Skydive Visual Operator/);
+      const absorb = await import('../web/components/absorb.js');
+      const absorbEl = shim.makeEl('div');
+      absorb.renderAbsorb(absorbEl, { state: stubState, api: stubApi, onRefresh: () => {} });
+      assert.match(absorbEl.innerHTML, /Absorb Web (?:&|&amp;) Knowledge/);
       assert.match(ideEl.innerHTML, /eyeoverthink/);
       assert.equal(ide.languageFor('example.ts'), 'typescript');
       const sidecar = ide.buildRoutineSidecar({ displayName: 'test-routine', prompt: 'review workspace' });

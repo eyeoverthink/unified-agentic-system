@@ -2,6 +2,7 @@
 // Captures real 1440x900 live screenshots of the Unified Agentic System (Scott OS) web UI
 // using zero third-party deps (Node built-in WebSocket + headless Microsoft Edge CDP).
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -123,6 +124,45 @@ async function seedDemoData(agency) {
     });
   } catch { /* ignore */ }
 
+  // Seed a realistic Absorb evidence row for the visual tour. These rows are demo fixtures;
+  // the executable verification scripts prove the live capture path separately.
+  try {
+    const demoHtml = Buffer.from('<!doctype html><title>Absorb Demo Source</title><h1>Absorb Demo Source</h1><p>Vaughn IDE stores web artifacts with SHA-256 hashes and keeps model facts as outside-trust proposals until review.</p>', 'utf8');
+    const hash = createHash('sha256').update(demoHtml).digest('hex');
+    const artifactRel = `absorb/artifacts/${hash}.html`;
+    const artifactAbs = path.join(agency.cfg.home, artifactRel);
+    fs.mkdirSync(path.dirname(artifactAbs), { recursive: true });
+    fs.writeFileSync(artifactAbs, demoHtml);
+    const now = new Date().toISOString();
+    agency.store.run(
+      `INSERT INTO absorb_documents (id, job_id, url, final_url, kind, mime, title, bytes, sha256, artifact_path, text_sha256, text_length, text_preview, links_json, meta_json, status, error, created, updated)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      'doc_demo_absorb', 'job_demo_absorb', 'https://example.local/absorb', 'https://example.local/absorb', 'html', 'text/html', 'Absorb Demo Source',
+      demoHtml.length, hash, artifactRel, hash, demoHtml.length,
+      'Vaughn IDE stores web artifacts with SHA-256 hashes and keeps model facts as outside-trust proposals until review.',
+      JSON.stringify(['https://example.local/absorb/details']), JSON.stringify({ demoFixture: true }), 'captured', null, now, now,
+    );
+    const proposed = agency.knowledgeFacts.propose({
+      scope: 'agency',
+      scopeId: 'absorb',
+      subject: 'Vaughn IDE',
+      predicate: 'stores',
+      object: 'web artifacts with SHA-256 hashes',
+      confidence: 0.82,
+      trust: 'outside',
+      source: 'absorb',
+      provenance: { documentId: 'doc_demo_absorb', url: 'https://example.local/absorb', sha256: hash, demoFixture: true },
+      citations: ['https://example.local/absorb'],
+      evidence: [{ sourceType: 'document', sourceRef: 'doc_demo_absorb', excerpt: 'stores web artifacts with SHA-256 hashes' }],
+    });
+    agency.store.run(
+      `INSERT INTO absorb_jobs (id, type, url, status, actor, max_pages, pages, documents_json, facts_json, detail_json, error, created, updated, completed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      'job_demo_absorb', 'absorb', 'https://example.local/absorb', 'absorbed', 'screenshot-demo', 1, 1,
+      JSON.stringify(['doc_demo_absorb']), JSON.stringify([proposed?.fact?.id].filter(Boolean)), JSON.stringify({ demoFixture: true, model: 'qwen3:8b' }), null, now, now, now,
+    );
+  } catch { /* screenshot seed must never stop capture */ }
+
   // Run selftest & ledger append so Proof & Findings panels are populated
   agency.ledger.append('demo.seed', { note: 'Screenshot preview initialized' }, 'agency');
 }
@@ -194,6 +234,7 @@ async function main() {
       { id: 'ide', file: '09-vaughn-ide.png' },
       { id: 'skydive', file: '10-skydive-operator.png' },
       { id: null, file: '11-real-desktop-control.png', scrollSelector: '.desk-shell' },
+      { id: 'absorb', file: '12-absorb-knowledge.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },

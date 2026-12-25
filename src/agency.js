@@ -76,6 +76,8 @@ import { RemoteDesktop } from './sandbox/remote-desktop.js';
 import { VisualOperator } from './skydive/visual-operator.js';
 import { DesktopBridge } from './skydive/desktop-bridge.js';
 import { registerSkydiveTools } from './skydive/tools.js';
+import { AbsorbEngine } from './absorb/engine.js';
+import { registerAbsorbTools } from './absorb/tools.js';
 import { DevWorktrees } from './dev/worktrees.js';
 import { PrReview } from './dev/pr-review.js';
 import { PrepushScanner } from './dev/prepush.js';
@@ -326,6 +328,7 @@ export class Agency {
     this.skydive = new VisualOperator({ home: this.cfg.home, cfg: this.cfg, sandbox: this.sandbox, router: this.router, ledger: this.ledger, bus: this.bus, approvals: this.approvals, policy: this.policy });
     this.desktopBridge = new DesktopBridge({ home: this.cfg.home, router: this.router, ledger: this.ledger, bus: this.bus });
     this.skydive.desktopBridge = this.desktopBridge;
+    this.absorb = new AbsorbEngine({ home: this.cfg.home, store: this.store, sandbox: this.sandbox, router: this.router, memory: this.memory, knowledgeFacts: this.knowledgeFacts, identity: browserIdentity, ledger: this.ledger, bus: this.bus });
     this.agentDb = new AgentDbSandbox({ cfg: this.cfg, home: this.cfg.home, ledger: this.ledger });
 
     const devWorktrees = new DevWorktrees({ cfg: this.cfg, store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
@@ -439,6 +442,7 @@ export class Agency {
       workspaceDir: this.cfg.workspaceDir,
     });
     registerSkydiveTools(this.tools, { skydive: this.skydive, desktop: this.desktopBridge });
+    registerAbsorbTools(this.tools, this.absorb);
     registerWorkflowTools(this.tools, { workflows: this.workflows });
     registerSchedulerTools(this.tools, { scheduler: this.automation.scheduler });
     const m5RegistryAdapter = {

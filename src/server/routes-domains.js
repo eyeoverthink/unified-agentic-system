@@ -1,6 +1,7 @@
 // Domain HTTP Routes (M4 & M5): MCP/OAuth/ACP/Apps/Composio, Sandbox/Browser/CUA/RemoteDesktop/AgentDB,
 // Dev Mode (Worktrees/Prepush/PR/Map/Tickets/Stages/Sloplint), TeamSync, Vault, Voice,
 // Channels, Email, CRM, Pocket Apps (incl. /wall.zip), Life, Zombie, Hosted Sites (/sites/:slug/*), Widgets, NEAR.
+import fs from 'node:fs';
 import path from 'node:path';
 
 const SITE_MIME = {
@@ -120,6 +121,41 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
   add('POST', '/api/desktop/sessions/:id/renew-consent', ({ params, body }) => a.desktopBridge.renewConsent(params.id, body || {}));
   add('GET', '/api/desktop/sessions/:id/export', async ({ params }) => a.desktopBridge.exportSession(params.id));
   add('POST', '/api/desktop/sessions/:id/stop', async ({ params }) => a.desktopBridge.stop(params.id, { actor: 'operator' }));
+
+  // ---------- Absorb: bounded web capture, downloader, crawler, provenance-first knowledge ----------
+  add('GET', '/api/absorb/capabilities', async () => await a.absorb.capabilities());
+  add('GET', '/api/absorb/documents', ({ url }) => a.absorb.listDocuments({ limit: Number(url.searchParams.get('limit')) || 50 }));
+  add('GET', '/api/absorb/documents/:id/artifact', ({ params, res }) => {
+    const doc = found(a.absorb.getDocument(params.id), 'absorb document');
+    const root = path.resolve(a.cfg.home, 'absorb', 'artifacts');
+    const full = path.resolve(a.cfg.home, doc.artifact_path || '');
+    if (!full.startsWith(root + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      throw new HttpError(404, 'absorb artifact not found');
+    }
+    const bytes = fs.readFileSync(full);
+    const ext = path.extname(full) || '.bin';
+    res.writeHead(200, {
+      'content-type': doc.mime || 'application/octet-stream',
+      'content-length': bytes.length,
+      'content-disposition': `attachment; filename="${doc.sha256.slice(0, 16)}${ext}"`,
+      'x-sha256': doc.sha256,
+    });
+    res.end(bytes);
+  });
+  add('GET', '/api/absorb/jobs', ({ url }) => a.absorb.listJobs({ limit: Number(url.searchParams.get('limit')) || 50 }));
+  add('POST', '/api/absorb/fetch', async ({ body }) => {
+    const result = await a.absorb.fetchPage(need(body.url, 'url required'), { actor: 'operator' });
+    return { document: result.document, textPreview: result.text.slice(0, 8000), links: result.links };
+  });
+  add('POST', '/api/absorb/download', async ({ body }) => a.absorb.download(need(body.url, 'url required'), { actor: 'operator' }));
+  add('POST', '/api/absorb/crawl', async ({ body }) => a.absorb.crawl(need(body.url, 'url required'), { actor: 'operator', maxPages: body.maxPages || 3 }));
+  add('POST', '/api/absorb/knowledge', async ({ body }) => a.absorb.absorb(need(body.url, 'url required'), {
+    actor: 'operator',
+    extractFacts: body.extractFacts !== false,
+    maxFacts: body.maxFacts || 6,
+    model: body.model || null,
+    allowRemote: body.allowRemote === true,
+  }));
   add('GET', '/api/remote-desktop/sessions', () => a.remoteDesktop.listSessions());
   add('POST', '/api/remote-desktop/sessions', ({ body }) => a.remoteDesktop.createSession(body || {}));
   add('GET', '/api/agent-db/dbs', () => a.agentDb.listDbs());

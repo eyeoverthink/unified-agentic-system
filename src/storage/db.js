@@ -615,6 +615,51 @@ export const MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS consent_grants_active ON consent_grants(status, expires_at);
   CREATE INDEX IF NOT EXISTS consent_grants_scope ON consent_grants(scope, tool);
   `,
+
+  `
+  CREATE TABLE IF NOT EXISTS absorb_documents (
+    id TEXT PRIMARY KEY,
+    job_id TEXT,
+    url TEXT NOT NULL,
+    final_url TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    title TEXT,
+    bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    artifact_path TEXT NOT NULL,
+    text_sha256 TEXT,
+    text_length INTEGER NOT NULL DEFAULT 0,
+    text_preview TEXT,
+    links_json TEXT NOT NULL DEFAULT '[]',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL,
+    error TEXT,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS absorb_documents_created ON absorb_documents(created);
+  CREATE INDEX IF NOT EXISTS absorb_documents_sha ON absorb_documents(sha256);
+  CREATE INDEX IF NOT EXISTS absorb_documents_url ON absorb_documents(final_url);
+  CREATE TABLE IF NOT EXISTS absorb_jobs (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    url TEXT NOT NULL,
+    status TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    max_pages INTEGER NOT NULL DEFAULT 1,
+    pages INTEGER NOT NULL DEFAULT 0,
+    documents_json TEXT NOT NULL DEFAULT '[]',
+    facts_json TEXT NOT NULL DEFAULT '[]',
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    error TEXT,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    completed TEXT
+  );
+  CREATE INDEX IF NOT EXISTS absorb_jobs_created ON absorb_jobs(created);
+  CREATE INDEX IF NOT EXISTS absorb_jobs_status ON absorb_jobs(status);
+  `,
 ];
 
 export class Store {

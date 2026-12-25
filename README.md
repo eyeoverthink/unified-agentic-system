@@ -5,7 +5,7 @@
 ![Node >=22.13 ESM](https://img.shields.io/badge/Node.js-%3E%3D22.13%20ESM-339933?logo=node.js&logoColor=white)
 ![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-0ea5e9)
 ![License Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
-![Tests 38/38](https://img.shields.io/badge/tests-38%2F38%20pass-22c55e)
+![Tests 41/41](https://img.shields.io/badge/tests-41%2F41%20pass-22c55e)
 ![Parity Rubric 21/21](https://img.shields.io/badge/rubric-21%2F21%20pass-22c55e)
 ![Selftest 11/11](https://img.shields.io/badge/selftest-11%2F11%20ALL__CLEAR-22c55e)
 
@@ -55,7 +55,7 @@ The newest primary surface is **Vaughn IDE**, a personal creation environment br
 ```mermaid
 flowchart TB
     subgraph SURFACES["User & Agent Surfaces"]
-        PWA["Vaughn IDE / Scott OS PWA<br/>(16 UI Components · ⌘K Palette · 137 Cmds)"]
+        PWA["Vaughn IDE / Scott OS PWA<br/>(17 UI Components · ⌘K Palette · 137 Cmds)"]
         ELEC["Electron Desktop Shell<br/>(66 IPC Namespaces · --dry-run Fallback)"]
         CLI["Unified CLI<br/>(bin/uas.js · bin/uas-mcp.js)"]
         EXT["External Agents<br/>(MCP /mcp · stdio · ACP v1/v2)"]
@@ -77,11 +77,11 @@ flowchart TB
         EVOLVE["Skill Crystallizer & Foundry<br/>(0-Call Binding · 17 SKILL.md · 267 Plugins)"]
         ORCH["Orchestration & Swarm<br/>(Missions · Verifier · Auditor · Board · Worktrees)"]
         FLOW["12-Node Workflows & CRON_TZ<br/>(Triggers · Sidecars · iCal Feeds)"]
-        TOOLS["169 Tools & Sandboxes<br/>(JS Perm · AgentDB Authorizer · CDP · Skydive · Desktop · CUA · Dev Mode)"]
+        TOOLS["176 Tools & Sandboxes<br/>(JS Perm · AgentDB Authorizer · CDP · Skydive · Desktop · CUA · Dev Mode)"]
         APPS["Domain Apps & MCP Apps<br/>(6 ui:// Apps · Channels · CRM · 7 Pocket Kits · Sites)"]
     end
 
-    DB[("node:sqlite (v1–v13)<br/>data/agency.db + agent_dbs/")]
+    DB[("node:sqlite (v1–v14)<br/>data/agency.db + agent_dbs/")]
 
     PWA & ELEC & CLI & EXT --> AUTH
     AUTH --> WS
@@ -101,12 +101,12 @@ Every screenshot below was captured live against an isolated running `unified_ag
 ### 1. Scott OS Workbench — Intent · Canvas · Proof
 ![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
 
-The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **169 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **176 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
 
 ### 2. Vaughn IDE — Personal Sovereign Creation Environment
 ![Vaughn IDE](docs/screenshots/09-vaughn-ide.png)
 
-**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 169-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
+**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 176-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
 
 ### 3. Skydive Visual Operator — visible browser control
 ![Skydive Visual Operator](docs/screenshots/10-skydive-operator.png)
@@ -118,37 +118,42 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **Real Desktop Control** captures the actual Windows virtual screen and injects real cursor, mouse, keyboard, and scroll input through a native user32-compatible bridge. Windows UI Automation exposes semantic `dN` control refs; the default planner lane uses the semantic model (`qwen3:8b` when installed), while image-input planning is explicitly experimental. Desktop sessions are time-, action-, and optionally screen-region-bounded; the real input proof uses a temporary owned test window and never drives unrelated applications. The honest operator guide is [`docs/SKYDIVE.md`](docs/SKYDIVE.md).
 
-### 5. Swarm Board & Git Worktree Coordinator
+### 5. Absorb Web & Knowledge — hashed capture, downloads, crawl, and reviewable facts
+![Absorb Web and Knowledge](docs/screenshots/12-absorb-knowledge.png)
+
+**Absorb** is the bounded in-app web-ingestion lane: real network capture with SSRF protection, SHA-256 artifact storage, quarantined downloads that are never executed, same-origin crawling capped at five pages, and local-by-default model-assisted fact extraction. Web-derived facts enter as **outside-trust proposals** with citations and evidence excerpts; Vaughn confirms or rejects them in the UI. The honest guide is [`docs/ABSORB.md`](docs/ABSORB.md).
+
+### 6. Swarm Board & Git Worktree Coordinator
 ![Swarm Board](docs/screenshots/02-swarm-board.png)
 
 Live multi-agent coordination view backed by `board.jsonl` and `.uas/worktrees/swarm-*` git worktrees. Supports `@agent` and `@all` mention routing, 64-hop delegation bounds, **Work-Ahead** and **Self-Hiring**, **Kuramoto consensus**, plus tabbed views for `feed`, `members`, `graph`, `worktrees`, and `raw`. The **Narrator** strictly validates citations (`<=64KB`, valid `seq` references).
 
-### 6. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
+### 7. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
 ![Workflow Canvas](docs/screenshots/03-workflow-canvas.png)
 
 Combines OpenBot's **12-node visual workflow palette** (`trigger`, `agent`, `llm`, `condition`, `approval`, `output`, `prompt`, `image`, `asset`, `note`, `shape`, `text`) with Kwant's **Scheduled Routines** (`CRON_TZ` timezone-aware cron via `Intl.DateTimeFormat`, sidecar import/export that strictly defaults `enabled: false`, webhook `/hooks/:id`, and RFC 5545 `/routines/:token.ics` iCal feeds).
 
-### 7. SEP-1865 `ui://` MCP Apps Host
+### 8. SEP-1865 `ui://` MCP Apps Host
 ![MCP Apps Host](docs/screenshots/04-mcp-apps-host.png)
 
 Sandboxed host for **6 self-contained SEP-1865 `ui://` MCP Apps** (`text/html;profile=mcp-app`) supporting `inline`, `aux_pane`, and `global` entrypoints, CSP enforcement, `event.source` message checks, `ext-apps` SDK bridge (`updateModelContext`, `sendMessage`, app-only tool visibility), and XSS HTML escaping. Shown here running **Mission Control** (`ui://uas/mission-control.html`).
 
-### 8. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
+### 9. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
 ![Dev Mode and SDLC](docs/screenshots/05-dev-mode-sdlc.png)
 
 Full software-engineering cockpit featuring isolated `.uas/worktrees/dev-*` worktrees, all **5 SDLC frameworks** (`kwant` 8 stages, `bmad` 6 stages, `openspec` 6 stages, `spec-kit` 6 stages, `superpowers` 6 stages), the built-in **Trailhead Outfitters mock Jira server** (`TRAIL-101`, `TRAIL-102`, `TRAIL-103`), Fresh Eyes PR Review, and the **Pre-Push Security & Sloplint Gate** for catching secret leaks, weakened tests, and prose quality issues.
 
-### 9. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
+### 10. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
 ![Pocket Studio](docs/screenshots/06-pocket-studio.png)
 
 Launches interactive collaborative micro-apps (**7 built-in kits**: `quizmaster`, `split`, `gather`, `santa`, `queue`, `desk`, `wall`) with PIN protection, pure-Node RFC 6455 WebSocket rooms (`/api/pocket/:code/ws`), and PKZIP `/wall.zip` export — alongside **Made Kits**, an AI micro-app linter, dry-run sandbox, and rollback manager.
 
-### 10. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
+### 11. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
 ![Providers and Vault](docs/screenshots/07-providers-vault.png)
 
 Unified model gateway exposing all **18 OpenBot driver IDs** alongside local **Ollama**, **LM Studio**, **vLLM**, **llama.cpp**, **Gemini**, **Anthropic**, **ACP**, and **Edge** (Firebase AI Logic). Shows live role-to-model routing (`reason`, `plan`, `code`, `fast`, `critic`, `continuity`, `dna`, `vision`, `big`, `embed`) with 3-failure circuit breakers, `FAILOVER_CAUSES`, USD budgets, `limited_until` backoff, the **Sealed Credential Vault** (`obk1` & `kwant.sealed/1` AES-256-GCM), and **Enterprise Policy** JSON.
 
-### 11. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
+### 12. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
 ![Proof, Receipts and Rubric](docs/screenshots/08-proof-receipts-rubric.png)
 
 Live cryptographic verification surface showing real-time `ledger.verify()` status (`ok: true`, entry count, chain `head` hash, and `merkleRoot`), one-click **Run Selftest**, **Brain Dump**, and the **Mission Receipt Inspector** to issue and verify Ed25519-signed mission receipts and Merkle inclusion proofs.
@@ -181,7 +186,7 @@ Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`)
 | `O1` | Electron Shell & `openbot://` Deep Links | `electron/main.js`, `src/server/deep-links.js` | `RUB-OPENBOT-01` |
 | `O2` | 18 Provider Drivers, Circuit Breakers & 11 `FAILOVER_CAUSES` | `src/llm/{providers,router}.js` | `RUB-OPENBOT-01` |
 | `O3` | 66-Namespace Scoped IPC Preload Bridge | `electron/preload.js`, `src/server/routes-domains.js` | `RUB-OPENBOT-02` |
-| `O4` | Built-In Domain Tool Registries (169 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
+| `O4` | Built-In Domain Tool Registries (176 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
 | `O5` | Streamable HTTP `/mcp`, Scoped Grants & `McpServerStore` | `src/protocols/{mcp-server,mcp-client}.js`, `bin/uas-mcp.js` | `RUB-OPENBOT-03` |
 | `O6` | Automation CLI (`list`, `run`, `status`, `agent`, `routine`, `grant`) | `src/cli/*`, `bin/{uas,uas-mcp}.js` | `RUB-OPENBOT-03` |
 | `O7` | Team Sync WS, `SyncHub`, WebRTC Relay & E2EE `WatchRelay` | `src/protocols/team-sync.js`, `src/server/ws.js` | `RUB-OPENBOT-04` |
@@ -190,7 +195,7 @@ Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`)
 | `O10` | Computer Use (CUA), Real Desktop Control, Remote Desktop & Screen Ask HUD | `src/sandbox/{computer-use,remote-desktop}.js`, `src/skydive/desktop-bridge.js`, `web/components/hud.js` | `RUB-OPENBOT-05` |
 | `O11` | Local Voice (Silero VAD v5, 10 Pinned ASR Models, Supertonic-3 TTS) | `src/voice/{vad,asr,tts,dictation}.js` | `RUB-OPENBOT-06` |
 | `O12` | Visual 12-Node Workflows, Routines & iCal `/routines/:token.ics` | `src/workflows/*`, `src/automation/*` | `RUB-OPENBOT-06` |
-| `O13` | Event-Sourced SQLite (`v1`–`v13`) & Agent DB Sandbox (8-DB / Authorizer) | `src/storage/db.js`, `src/tools/agent-db-sandbox.js` | `RUB-OPENBOT-06` |
+| `O13` | Event-Sourced SQLite (`v1`–`v14`) & Agent DB Sandbox (8-DB / Authorizer) | `src/storage/db.js`, `src/tools/agent-db-sandbox.js` | `RUB-OPENBOT-06` |
 | `O14` | `obk1` Vault, CRM + Stripe, NEAR Intents, Hosted Sites, 267 Plugins | `src/guard/vault.js`, `src/crm/*`, `src/sites/*`, `skills/plugin-catalog.json` | `RUB-OPENBOT-06` |
 
 ### Kwant Subsystems (`K1`–`K10`)
@@ -336,17 +341,20 @@ unified_agentic_system/
 │   ├── PARITY_RUBRIC.md          # Formal R5 pass/fail parity matrix (21 RUB-* checks)
 │   ├── VAUGHN-IDE.md             # Vaughn IDE operator guide, security model, and honest limits
 │   ├── SKYDIVE.md                # Visible browser/desktop operator guide, evidence model, and honest limits
+│   ├── ABSORB.md                 # Bounded web capture, downloader, crawler, and knowledge-proposal guide
 │   └── screenshots/              # Live-captured 1440×900 Vaughn IDE / Scott OS UI screenshots
 ├── electron/                    # main.js & 66-namespace preload.js IPC bridge
 ├── scripts/
 │   ├── verify-rubric.js          # Automated R5 parity rubric runner (21/21)
 │   ├── verify-vaughn-ide.mjs     # Real-browser Vaughn IDE smoke verification
 │   ├── verify-skydive.mjs        # Real-browser Skydive visual-operator smoke verification
+│   ├── verify-absorb.mjs         # Real-browser Absorb capture/download/crawl smoke verification
 │   ├── verify-desktop-input.mjs  # Explicitly opt-in real owned-window Windows input proof
 │   └── capture-screenshots.mjs   # Zero-dep headless Edge CDP screenshot tool
 ├── skills/                      # 17 SKILL.md files + 267-plugin catalog.json
 ├── src/
 │   ├── agency.js                # Composition root wiring every subsystem
+│   ├── absorb/                  # Bounded web capture, artifact downloader, same-origin crawler, knowledge proposals
 │   ├── agents/                  # Runtime, forge, profiles, importers, roster, registry
 │   ├── automation/              # CRON_TZ scheduler, sidecars, iCal, discovery
 │   ├── channels/                # WhatsApp, Telegram, Discord, Slack, SMS, Email, Push
@@ -369,15 +377,15 @@ unified_agentic_system/
 │   ├── server/                  # Auth, deep links, HTTP/SSE, RFC 6455 WS, core/domain routes
 │   ├── skydive/                 # Visible browser operator, Windows desktop bridge, semantic UI Automation control
 │   ├── sites/                   # Hosted Sites publisher, widgets & NEAR Intents
-│   ├── storage/                 # node:sqlite migrations v1–v13
+│   ├── storage/                 # node:sqlite migrations v1–v14
 │   ├── swarm/                   # SwarmBoard, Narrator, WorktreeCoordinator
 │   ├── telemetry/               # Tracer, Bench, AttributionTracker
-│   ├── tools/                   # 169 built-in tools & AgentDbSandbox authorizer
+│   ├── tools/                   # 176 built-in tools & AgentDbSandbox authorizer
 │   ├── voice/                   # Silero VAD v5, ASR, TTS, dictation
 │   ├── workflows/               # 12-node visual workflow engine & triggers
 │   └── zombie/                  # Stale thread hunter
-├── test/                        # 12 test suites (38 tests including Challenger security/parity tests)
-├── web/                         # Vaughn IDE / Scott OS PWA + 16 UI components + service worker
+├── test/                        # 13 test suites (41 tests including Challenger security/parity tests)
+├── web/                         # Vaughn IDE / Scott OS PWA + 17 UI components + service worker
 ├── LICENSE                      # Apache-2.0
 ├── package.json
 ├── RUBRIC.md
@@ -397,12 +405,14 @@ npm run selftest
 # 2. Explicit R5 parity rubric verifier (21/21 RUB-* PASS)
 npm run rubric
 
-# 3. Full automated test suite (38/38 PASS across 12 suites including Challenger security & parity)
+# 3. Full automated test suite (41/41 PASS across 13 suites including Challenger security/parity and Absorb tests)
 npm test
 
 # 4. Real-browser Vaughn IDE and Skydive smoke tests
 npm run verify:ide
 npm run verify:skydive
+npm run verify:absorb
+npm run verify:absorb -- --neural
 
 # 5. Optional real owned-window Windows input proof; moves the real cursor inside the harness
 npm run verify:desktop-input -- --i-understand
@@ -416,11 +426,12 @@ npm run bench
 | --- | --- |
 | `node bin/uas.js selftest` | **11 / 11 PASS (`ALL_CLEAR`)** |
 | `node scripts/verify-rubric.js` | **21 / 21 `RUB-*` PASS** |
-| `node --test --test-concurrency=1 "test/*.test.js"` | **38 / 38 PASS** (`0` fail, `0` skipped) |
+| `node --test --test-concurrency=1 "test/*.test.js"` | **41 / 41 PASS** (`0` fail, `0` skipped) |
 | `npm run verify:ide` | **PASS** — real browser authenticated UI, file tree, project-root mounting, multi-tab editor/session persistence, approval terminal, bounded consent, universal tool console, MCP, and sidecar smoke |
 | `npm run verify:skydive` | **PASS** — authenticated visual-operator UI, real browser PNG pixels, semantic refs, manual type/click through CDP, visible action stream, and stop |
+| `npm run verify:absorb` | **PASS** — authenticated Absorb UI, real loopback capture, authenticated artifact export, approval/writ quarantined download, approval/writ same-origin crawl, and visible document/job evidence; `--neural` proves controlled `qwen3:8b` fact extraction as proposal-only knowledge |
 | `npm run verify:desktop-input -- --i-understand` | **PASS** — real owned-window focus, Unicode typing, Ctrl chord delivery, atomic click input, cropped capture, UI Automation semantic refs, visible feedback, and bounded semantic-ref loop; `--neural` also passed with `qwen3:8b` in two steps |
-| `node bin/uas.js bench` (local Ollama) | historical project baseline **7 / 8 PASS (`0.875`)**; not rerun for the Skydive milestone |
+| `node bin/uas.js bench` (local Ollama) | historical project baseline **7 / 8 PASS (`0.875`)**; not rerun for the Skydive/Absorb milestones |
 
 ---
 

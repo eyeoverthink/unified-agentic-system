@@ -138,6 +138,20 @@ export class KnowledgeFacts {
     return { fact, disputes };
   }
 
+  addCitation(factId, citation, actor = 'system') {
+    const fact = this.get(factId);
+    if (!fact) throw new Error(`fact ${factId} not found`);
+    const value = String(citation || '').trim();
+    if (!value) return fact;
+    const citations = Array.isArray(fact.citations) ? [...fact.citations] : [];
+    if (!citations.includes(value)) {
+      citations.push(value);
+      this.store.run('UPDATE knowledge_facts SET citations_json = ?, updated = ? WHERE id = ?', JSON.stringify(citations), nowIso(), factId);
+      this.ledger?.append('fact.citation', { id: factId, citation: value }, actor);
+    }
+    return this.get(factId);
+  }
+
   addEvidence(factId, { sourceType = 'document', sourceRef = null, excerpt = '' } = {}) {
     const evId = newId('fev');
     const created = nowIso();

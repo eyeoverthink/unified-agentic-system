@@ -22,6 +22,7 @@
     "mcp": "node bin/uas-mcp.js serve",
     "verify:ide": "node scripts/verify-vaughn-ide.mjs",
     "verify:skydive": "node scripts/verify-skydive.mjs",
+    "verify:absorb": "node scripts/verify-absorb.mjs",
     "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
   },
   "keywords": [

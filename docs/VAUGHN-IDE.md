@@ -96,7 +96,7 @@ The point is practical: Vaughn can approve a narrow repeated action once without
 
 ### 8. Universal tool console
 
-- Lists the complete Scott OS tool catalog reported by `GET /api/tools` (169 tools in the current runtime).
+- Lists the complete Scott OS tool catalog reported by `GET /api/tools` (176 tools in the current runtime).
 - Generates a small JSON argument template from each tool schema.
 - Executes tools through the same `POST /api/tools/:name/call` boundary used by agents.
 - Approval-class tools still pause for operator approval and a signed single-use writ.
@@ -147,6 +147,19 @@ The separate **Skydive Operator** tab is part of the same authenticated runtime.
 
 Read the strict capability and model-quality boundary in [`docs/SKYDIVE.md`](SKYDIVE.md). The desktop driver is Windows-only. macOS and Linux desktop input are not implemented.
 
+## Absorb web and knowledge lane
+
+The **Absorb Web & Knowledge** tab adds the first bounded knowledge-ingestion foundation:
+
+- one-page capture with SSRF/egress protection;
+- SHA-256 artifact storage and provenance rows;
+- quarantined downloads up to 25 MB, never executed by the subsystem;
+- same-origin crawls capped at five pages;
+- optional model-assisted extraction of atomic facts, local-only by default with explicit cloud opt-in;
+- every web-derived fact starts as an outside-trust proposal with citation/evidence and must be confirmed or rejected by Vaughn.
+
+This is not a logged-in browser session, broad crawler, or autonomous research system yet. Read [`docs/ABSORB.md`](ABSORB.md) for exact boundaries and verification evidence.
+
 ## Verification commands
 
 ```bash
@@ -158,6 +171,12 @@ npm run verify:ide
 
 # Skydive browser operator smoke
 npm run verify:skydive
+
+# Absorb capture/download/crawl smoke
+npm run verify:absorb
+
+# Optional controlled qwen3 knowledge-extraction proof
+npm run verify:absorb -- --neural
 
 # Real owned-window Windows input proof; moves the real cursor inside the temporary harness
 npm run verify:desktop-input -- --i-understand

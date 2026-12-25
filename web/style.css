@@ -551,3 +551,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11px;
 .cr-kind-media { border-color: #ff9e4a66; }
 .cr-kind-circuit { border-color: #4aff9e66; }
 .cr-kind-fabrication { border-color: #ffe14a66; }
+
+.cp-shell { display: flex; flex-direction: column; gap: 12px; min-height: calc(100vh - 155px); }
+.cp-invite { text-align: center; padding: 14px; border: 1px dashed var(--color-accent, #7dc4ff); border-radius: 10px; margin: 8px 0; }
+.cp-code { font-size: 42px; font-weight: 800; letter-spacing: .35em; color: var(--color-accent, #7dc4ff); font-family: monospace; padding-left: .35em; }

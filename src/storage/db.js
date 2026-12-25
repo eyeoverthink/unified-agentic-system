@@ -956,6 +956,25 @@ export const MIGRATIONS = [
     created TEXT NOT NULL
   );
   `,
+  `
+  CREATE TABLE IF NOT EXISTS companion_invites (
+    code TEXT PRIMARY KEY,
+    created TEXT NOT NULL,
+    expires TEXT NOT NULL,
+    used TEXT,
+    actor TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS companion_sessions (
+    id TEXT PRIMARY KEY,
+    token_sha256 TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL,
+    last_seen TEXT,
+    revoked TEXT,
+    actor TEXT NOT NULL
+  );
+  `,
 ];
 
 export class Store {

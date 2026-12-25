@@ -222,6 +222,18 @@ The **Creations & Export** tab adds the making-and-shipping foundation:
 
 The boundary is stated in the UI and test-enforced: **this catalogs and verifies bytes — it does not slice, print, simulate, render, or continuously sync.** Read [`docs/CREATIONS.md`](CREATIONS.md).
 
+## Companion lane
+
+The **Companion** tab adds the phone/tablet foundation:
+
+- start/stop a scoped LAN surface; the main workbench never leaves loopback;
+- one-time 6-character pairing codes, five-minute expiry, tokens stored as sha256 hashes only;
+- the phone gets live status, big-touch approvals, and agent chat — nothing else;
+- test-enforced hard boundary: **operator tokens are rejected on the companion surface**, unknown endpoints are 404, revocation is immediate;
+- approval decisions from the phone land in the production machinery with `companion:<session>` ledger attribution — browser-verified with a real mobile-viewport approval.
+
+Read [`docs/COMPANION.md`](COMPANION.md). Not a native app; no mirroring, no wipe — by design.
+
 ## Verification commands
 
 ```bash
@@ -248,6 +260,9 @@ npm run verify:feeds
 
 # Creations scan/snapshot/export smoke — archive downloaded through the real route and independently verified
 npm run verify:creations
+
+# Companion two-surface smoke — a mobile-viewport phone pairs and approves a real pending approval
+npm run verify:companion
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

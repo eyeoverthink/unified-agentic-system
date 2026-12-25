@@ -290,6 +290,7 @@ async function main() {
       { id: 'weights', file: '15-weights-training.png' },
       { id: 'feeds', file: '16-feeds.png' },
       { id: 'creations', file: '17-creations-export.png' },
+      { id: 'companion', file: '18-companion.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },

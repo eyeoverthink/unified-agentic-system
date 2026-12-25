@@ -91,6 +91,8 @@ import { TrainingEngine } from './weights/training.js';
 import { registerWeightTools } from './weights/tools.js';
 import { FeedEngine } from './feeds/engine.js';
 import { registerFeedTools } from './feeds/tools.js';
+import { CompanionPairing } from './companion/pairing.js';
+import { CompanionServer } from './companion/server.js';
 import { CreationRegistry } from './creations/registry.js';
 import { SnapshotEngine } from './creations/snapshots.js';
 import { registerCreationTools } from './creations/tools.js';
@@ -393,6 +395,12 @@ export class Agency {
       allowLoopback: Boolean(this.cfg.feeds?.allowLoopback),
     });
     this.creations = new CreationRegistry({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
+    this.companionPairing = new CompanionPairing({ store: this.store, ledger: this.ledger });
+    this.companionServer = new CompanionServer({
+      agency: this, pairing: this.companionPairing,
+      host: this.cfg.companion?.host || '0.0.0.0',
+      port: this.cfg.companion?.port ?? 8791,
+    });
     this.snapshots = new SnapshotEngine({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir, exportDir: this.cfg.exportDir });
     this.agentDb = new AgentDbSandbox({ cfg: this.cfg, home: this.cfg.home, ledger: this.ledger });
 
@@ -832,6 +840,7 @@ export class Agency {
       try { c.close(); } catch { /* ignore */ }
     }
     this.mcpClients.length = 0;
+    try { await this.companionServer?.stop(); } catch { /* ignore */ }
     try { this.agentDb.closeAll(); } catch { /* ignore */ }
     try { this.sandbox.shutdown(); } catch { /* ignore */ }
     try { this.remoteDesktop.shutdown(); } catch { /* ignore */ }

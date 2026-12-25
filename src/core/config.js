@@ -54,6 +54,7 @@ export const DEFAULTS = Object.freeze({
   media: { comfyuiUrl: 'http://127.0.0.1:8188', comfyuiAllowRemote: false },
   weights: { ollamaModelsDir: null, trainerCommand: null },
   feeds: { allowLoopback: false },
+  companion: { enabled: false, host: '0.0.0.0', port: 8794 },
   manifestDirs: [],
   peers: [],
 });

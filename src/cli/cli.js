@@ -141,6 +141,15 @@ export async function main(argv) {
     out(`  identity ${agency.keyring.get('agency').fingerprint} · ${agency.agents.list().length} agents · data ${agency.cfg.home}`);
     out(`  API token: ${agency.cfg.home}/api-token`);
     out(`  reason -> ${st.roles.reason.join(', ') || 'none'} | code -> ${st.roles.code.join(', ') || 'none'}`);
+    if (agency.cfg.companion?.enabled) {
+      try {
+        await agency.companionServer.start();
+        const urls = agency.companionServer.urls();
+        out(`  companion surface on LAN port ${agency.companionServer.port}${urls.length ? ` — ${urls[0]}` : ''} (scoped: status/approvals/chat only)`);
+      } catch (e) {
+        out(`  companion surface failed to start: ${e.message}`);
+      }
+    }
     const stop = async () => {
       server.close();
       await agency.shutdown();

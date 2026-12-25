@@ -149,37 +149,42 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **Creations & Export** is the making lane: every file you and your agents produce is cataloged by kind with real format metadata — binary STL triangle counts, G-code layers/filament/print-bounds, OpenSCAD modules, KiCad detection, image dimensions. Snapshots freeze the workspace into signed sha256 manifests; diff compares moments; export ships real tar.gz archives (dependency-free TAR implementation) with embedded integrity manifests, read-back verified before finalizing. Drifted files are honestly excluded, never silently shipped. It catalogs and verifies bytes — it does not slice, print, or simulate, and says so in the UI. The honest guide is [`docs/CREATIONS.md`](docs/CREATIONS.md).
 
-### 11. Swarm Board & Git Worktree Coordinator
+### 11. Companion — your phone approves, the machine works
+![Companion](docs/screenshots/18-companion.png)
+
+**Companion** is the phone/tablet lane: a scoped paired web surface for the Galaxy S8+ or any browser on your network. One-time pairing codes (5-minute expiry, single use), tokens stored as sha256 hashes only, immediate revocation — and a hard boundary verified in tests: **operator tokens are rejected on the companion surface, and companion tokens can never reach operator power.** What the phone gets is exactly what Vaughn asked for: watch the agents work, approve or deny from the couch with big touch targets, chat with agents. Approval decisions land in the production machinery with `companion:<session>` ledger attribution — browser-verified end to end with a mobile-viewport phone approving a real pending approval. Not a native app, no phone mirroring, no wipe — the honest guide is [`docs/COMPANION.md`](docs/COMPANION.md).
+
+### 12. Swarm Board & Git Worktree Coordinator
 ![Swarm Board](docs/screenshots/02-swarm-board.png)
 
 Live multi-agent coordination view backed by `board.jsonl` and `.uas/worktrees/swarm-*` git worktrees. Supports `@agent` and `@all` mention routing, 64-hop delegation bounds, **Work-Ahead** and **Self-Hiring**, **Kuramoto consensus**, plus tabbed views for `feed`, `members`, `graph`, `worktrees`, and `raw`. The **Narrator** strictly validates citations (`<=64KB`, valid `seq` references).
 
-### 12. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
+### 13. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
 ![Workflow Canvas](docs/screenshots/03-workflow-canvas.png)
 
 Combines OpenBot's **12-node visual workflow palette** (`trigger`, `agent`, `llm`, `condition`, `approval`, `output`, `prompt`, `image`, `asset`, `note`, `shape`, `text`) with Kwant's **Scheduled Routines** (`CRON_TZ` timezone-aware cron via `Intl.DateTimeFormat`, sidecar import/export that strictly defaults `enabled: false`, webhook `/hooks/:id`, and RFC 5545 `/routines/:token.ics` iCal feeds).
 
-### 13. SEP-1865 `ui://` MCP Apps Host
+### 14. SEP-1865 `ui://` MCP Apps Host
 ![MCP Apps Host](docs/screenshots/04-mcp-apps-host.png)
 
 Sandboxed host for **6 self-contained SEP-1865 `ui://` MCP Apps** (`text/html;profile=mcp-app`) supporting `inline`, `aux_pane`, and `global` entrypoints, CSP enforcement, `event.source` message checks, `ext-apps` SDK bridge (`updateModelContext`, `sendMessage`, app-only tool visibility), and XSS HTML escaping. Shown here running **Mission Control** (`ui://uas/mission-control.html`).
 
-### 14. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
+### 15. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
 ![Dev Mode and SDLC](docs/screenshots/05-dev-mode-sdlc.png)
 
 Full software-engineering cockpit featuring isolated `.uas/worktrees/dev-*` worktrees, all **5 SDLC frameworks** (`kwant` 8 stages, `bmad` 6 stages, `openspec` 6 stages, `spec-kit` 6 stages, `superpowers` 6 stages), the built-in **Trailhead Outfitters mock Jira server** (`TRAIL-101`, `TRAIL-102`, `TRAIL-103`), Fresh Eyes PR Review, and the **Pre-Push Security & Sloplint Gate** for catching secret leaks, weakened tests, and prose quality issues.
 
-### 15. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
+### 16. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
 ![Pocket Studio](docs/screenshots/06-pocket-studio.png)
 
 Launches interactive collaborative micro-apps (**7 built-in kits**: `quizmaster`, `split`, `gather`, `santa`, `queue`, `desk`, `wall`) with PIN protection, pure-Node RFC 6455 WebSocket rooms (`/api/pocket/:code/ws`), and PKZIP `/wall.zip` export — alongside **Made Kits**, an AI micro-app linter, dry-run sandbox, and rollback manager.
 
-### 16. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
+### 17. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
 ![Providers and Vault](docs/screenshots/07-providers-vault.png)
 
 Unified model gateway exposing all **18 OpenBot driver IDs** alongside local **Ollama**, **LM Studio**, **vLLM**, **llama.cpp**, **Gemini**, **Anthropic**, **ACP**, and **Edge** (Firebase AI Logic). Shows live role-to-model routing (`reason`, `plan`, `code`, `fast`, `critic`, `continuity`, `dna`, `vision`, `big`, `embed`) with 3-failure circuit breakers, `FAILOVER_CAUSES`, USD budgets, `limited_until` backoff, the **Sealed Credential Vault** (`obk1` & `kwant.sealed/1` AES-256-GCM), and **Enterprise Policy** JSON.
 
-### 17. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
+### 18. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
 ![Proof, Receipts and Rubric](docs/screenshots/08-proof-receipts-rubric.png)
 
 Live cryptographic verification surface showing real-time `ledger.verify()` status (`ok: true`, entry count, chain `head` hash, and `merkleRoot`), one-click **Run Selftest**, **Brain Dump**, and the **Mission Receipt Inspector** to issue and verify Ed25519-signed mission receipts and Merkle inclusion proofs.

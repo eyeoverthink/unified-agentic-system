@@ -418,6 +418,29 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     return null;
   });
 
+  // ---------- Companion (phone/tablet) management — loopback operator control only ----------
+  add('GET', '/api/companion', () => ({
+    running: Boolean(a.companionServer.server),
+    port: a.companionServer.port,
+    enabledInConfig: Boolean(a.cfg.companion?.enabled),
+    urls: a.companionServer.server ? a.companionServer.urls() : [],
+    sessions: a.companionPairing.sessions(),
+    boundary: 'companion surface is scoped to status/approvals/agent-chat; operator tokens are rejected there; no terminal, no files, no weights; pairing codes are one-time and expire in 5 minutes',
+  }));
+  add('POST', '/api/companion/start', async () => {
+    if (a.companionServer.server) return { running: true, port: a.companionServer.port, already: true };
+    await a.companionServer.start();
+    a.ledger.append('companion.started', { port: a.companionServer.port, host: a.companionServer.host }, 'operator');
+    return { running: true, port: a.companionServer.port, urls: a.companionServer.urls() };
+  });
+  add('POST', '/api/companion/stop', async () => {
+    await a.companionServer.stop();
+    a.ledger.append('companion.stopped', {}, 'operator');
+    return { running: false };
+  });
+  add('POST', '/api/companion/invite', () => a.companionPairing.invite({ actor: 'operator' }));
+  add('POST', '/api/companion/sessions/:id/revoke', ({ params }) => a.companionPairing.revoke(params.id, { actor: 'operator' }));
+
   // ---------- Crystallized Skills & Show-Once Foundry ----------
   add('GET', '/api/skills', () => ({
     stats: a.crystallizer.stats(),

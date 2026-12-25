@@ -12,6 +12,7 @@ import { renderMediaHub } from './components/media-hub.js';
 import { renderWeightsTraining } from './components/weights-training.js';
 import { renderFeedsHub } from './components/feeds-hub.js';
 import { renderCreationsHub } from './components/creations-hub.js';
+import { renderCompanionHub } from './components/companion-hub.js';
 import { renderPocketStudio } from './components/pocket-studio.js';
 import { renderCrmMail } from './components/crm-mail.js';
 import { renderVoiceDock } from './components/voice-dock.js';
@@ -229,6 +230,7 @@ function renderActiveTab() {
     weights: () => renderWeightsTraining(document.getElementById('view-weights'), { state, api, onRefresh: refreshAll }),
     feeds: () => renderFeedsHub(document.getElementById('view-feeds'), { state, api, onRefresh: refreshAll }),
     creations: () => renderCreationsHub(document.getElementById('view-creations'), { state, api, onRefresh: refreshAll }),
+    companion: () => renderCompanionHub(document.getElementById('view-companion'), { state, api, onRefresh: refreshAll }),
     'dev-mode': () => renderDevMode(document.getElementById('view-dev-mode'), { state, api, onRefresh: refreshAll }),
     pocket: () => renderPocketStudio(document.getElementById('view-pocket'), { state, api, onRefresh: refreshAll }),
     'crm-mail': () => renderCrmMail(document.getElementById('view-crm-mail'), { state, api, onRefresh: refreshAll }),

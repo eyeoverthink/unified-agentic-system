@@ -1003,6 +1003,39 @@ export const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS ouroboros_cycles_project ON ouroboros_cycles(project_id, started);
   `,
+  // v22: continuous deployment targets + cycles
+  `
+  CREATE TABLE IF NOT EXISTS deploy_targets (
+    id TEXT PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL DEFAULT '',
+    verify_command TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    source_ref TEXT NOT NULL DEFAULT '',
+    restart_command TEXT,
+    pass_pattern TEXT,
+    fail_pattern TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created TEXT NOT NULL,
+    actor TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS deploy_cycles (
+    id TEXT PRIMARY KEY,
+    target_id TEXT NOT NULL,
+    started TEXT NOT NULL,
+    finished TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    pre_state TEXT NOT NULL DEFAULT '',
+    post_state TEXT NOT NULL DEFAULT '',
+    metrics_json TEXT NOT NULL DEFAULT '{}',
+    rolled_back INTEGER NOT NULL DEFAULT 0,
+    restart TEXT NOT NULL DEFAULT 'none',
+    actor TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS deploy_cycles_target ON deploy_cycles(target_id, started);
+  `,
 ];
 
 export class Store {

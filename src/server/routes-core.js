@@ -435,6 +435,25 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     mutation: body.mutation || null, mutationLabel: body.label || '', actor: 'operator',
   }));
 
+  // ---------- Continuous deployment ----------
+  add('GET', '/api/deploy', () => ({
+    targets: a.deploy.listTargets(),
+    stats: a.deploy.stats(),
+    boundary: 'deployment applies the update source, verifies with the target\'s own command, and rolls back on failure — restart is never automatic, and this is not a remote-server deployer',
+  }));
+  add('POST', '/api/deploy/targets', ({ body }) => a.deploy.registerTarget({
+    path: need(body.path, 'path required'), name: body.name || null,
+    verifyCommand: need(body.verifyCommand, 'verifyCommand required'),
+    sourceKind: need(body.sourceKind, 'sourceKind required'), sourceRef: body.sourceRef || '',
+    restartCommand: body.restartCommand || null, passPattern: body.passPattern || null, failPattern: body.failPattern || null,
+    actor: 'operator',
+  }));
+  add('POST', '/api/deploy/targets/:id/unregister', ({ params }) => a.deploy.unregisterTarget(params.id, { actor: 'operator' }));
+  add('GET', '/api/deploy/cycles', ({ url }) => a.deploy.cycles({ targetId: url.searchParams.get('targetId') || null }));
+  add('POST', '/api/deploy/cycle', async ({ body }) => a.deploy.deploy({
+    targetId: need(body.targetId, 'targetId required'), actor: 'operator',
+  }));
+
   // ---------- Companion (phone/tablet) management — loopback operator control only ----------
   add('GET', '/api/companion', () => ({
     running: Boolean(a.companionServer.server),

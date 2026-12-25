@@ -246,6 +246,18 @@ The **Ouroboros** tab is the measured-change loop for code itself:
 
 Read [`docs/OUROBOROS.md`](OUROBOROS.md).
 
+## Continuous Deployment lane
+
+The **Deploy** tab delivers measured, rollback-verified updates:
+
+- git targets merge fast-forward-only and roll back to the exact pre-deploy ref; dirty repos are refused before any mutation;
+- file targets are byte-captured before overlay and restored sha256-verified on failure;
+- the target's own verification command is the judge — green keeps, red rolls back;
+- service restart is never automatic — explicit, approval-backed, operator-triggered only;
+- honest boundary: not a remote-server deployer, not a team release pipeline, no upstream watcher yet.
+
+Read [`docs/DEPLOY.md`](DEPLOY.md).
+
 ## Verification commands
 
 ```bash
@@ -281,6 +293,9 @@ npm run verify:companion
 
 # Ouroboros measured-change loop — breaking mutation rolled back byte-for-byte
 npm run verify:ouroboros
+
+# Continuous deployment — green kept, sabotage rolled back to the exact pre-deploy ref
+npm run verify:deploy
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

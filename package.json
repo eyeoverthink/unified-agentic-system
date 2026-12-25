@@ -30,6 +30,7 @@
     "verify:creations": "node scripts/verify-creations.mjs",
     "verify:companion": "node scripts/verify-companion.mjs",
     "verify:ouroboros": "node scripts/verify-ouroboros.mjs",
+    "verify:deploy": "node scripts/verify-deploy.mjs",
     "verify:all": "node scripts/verify-all.mjs",
     "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
   },

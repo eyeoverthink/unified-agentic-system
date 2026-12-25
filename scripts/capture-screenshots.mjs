@@ -145,6 +145,22 @@ async function seedDemoData(agency) {
     await agency.ouroboros.cycle({ projectId: project.id, mutationLabel: 'baseline measurement' });
   } catch { /* screenshot seeding is best-effort */ }
 
+  // Seed a genuine Deploy fixture: real files-target, one real measured deploy cycle so the
+  // history renders authentically.
+  try {
+    const deployTarget = path.join(agency.cfg.home, 'deploy-demo-service');
+    const deploySource = path.join(agency.cfg.home, 'deploy-demo-release');
+    for (const d of [deployTarget, deploySource]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(deployTarget, 'svc.js'), 'export const version = 1;\n');
+    fs.writeFileSync(path.join(deployTarget, 'svc.test.js'), 'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { version } from "./svc.js";\ntest("version", () => assert.equal(version, 1));\n');
+    fs.writeFileSync(path.join(deploySource, 'feature.js'), 'export const feature = true;\n');
+    const target = agency.deploy.registerTarget({
+      path: deployTarget, name: 'demo-service', verifyCommand: 'node --test svc.test.js',
+      sourceKind: 'files', sourceRef: deploySource,
+    });
+    await agency.deploy.deploy({ targetId: target.id });
+  } catch { /* screenshot seeding is best-effort */ }
+
   // Seed a realistic Absorb evidence row for the visual tour. These rows are demo fixtures;
   // the executable verification scripts prove the live capture path separately.
   try {
@@ -313,6 +329,7 @@ async function main() {
       { id: 'creations', file: '17-creations-export.png' },
       { id: 'companion', file: '18-companion.png' },
       { id: 'ouroboros', file: '19-ouroboros.png' },
+      { id: 'deploy', file: '20-deploy.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },

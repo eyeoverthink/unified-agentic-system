@@ -18,6 +18,7 @@ const LANES = [
   { id: 'creations', script: 'scripts/verify-creations.mjs', lane: 'Creations registry + snapshots + verified export' },
   { id: 'companion', script: 'scripts/verify-companion.mjs', lane: 'Phone/tablet companion pairing + scoped surface' },
   { id: 'ouroboros', script: 'scripts/verify-ouroboros.mjs', lane: 'Ouroboros measured-change loop' },
+  { id: 'deploy', script: 'scripts/verify-deploy.mjs', lane: 'Continuous deployment: measured, rollback-verified' },
 ];
 
 function run(command, args) {

@@ -94,6 +94,8 @@ import { registerFeedTools } from './feeds/tools.js';
 import { CompanionPairing } from './companion/pairing.js';
 import { OuroborosLoop } from './ouroboros/loop.js';
 import { registerOuroborosTools } from './ouroboros/tools.js';
+import { DeployEngine } from './deploy/engine.js';
+import { registerDeployTools } from './deploy/tools.js';
 import { CompanionServer } from './companion/server.js';
 import { CreationRegistry } from './creations/registry.js';
 import { SnapshotEngine } from './creations/snapshots.js';
@@ -399,6 +401,7 @@ export class Agency {
     this.creations = new CreationRegistry({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
     this.companionPairing = new CompanionPairing({ store: this.store, ledger: this.ledger });
     this.ouroboros = new OuroborosLoop({ store: this.store, ledger: this.ledger });
+    this.deploy = new DeployEngine({ store: this.store, ledger: this.ledger, home: this.cfg.home });
     this.companionServer = new CompanionServer({
       agency: this, pairing: this.companionPairing,
       host: this.cfg.companion?.host || '0.0.0.0',
@@ -525,6 +528,7 @@ export class Agency {
     registerFeedTools(this.tools, { feeds: this.feeds });
     registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });
     registerOuroborosTools(this.tools, { ouroboros: this.ouroboros });
+    registerDeployTools(this.tools, { deploy: this.deploy });
     registerWorkflowTools(this.tools, { workflows: this.workflows });
     registerSchedulerTools(this.tools, { scheduler: this.automation.scheduler });
     const m5RegistryAdapter = {

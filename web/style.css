@@ -558,3 +558,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11px;
 
 .ob-shell { display: flex; flex-direction: column; gap: 12px; min-height: calc(100vh - 155px); }
 .ob-shell label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; margin-bottom: 7px; color: var(--color-muted); }
+
+.dep-shell { display: flex; flex-direction: column; gap: 12px; min-height: calc(100vh - 155px); }
+.dep-shell label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; margin-bottom: 7px; color: var(--color-muted); }
+.dep-shell select, .dep-shell input { background: var(--color-panel, #10141c); color: inherit; border: 1px solid var(--color-border, #2a3342); border-radius: 4px; padding: 5px 8px; font-size: 12px; }

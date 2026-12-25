@@ -26,6 +26,7 @@
 - [Creations & Export Guide](docs/CREATIONS.md)
 - [Companion Guide](docs/COMPANION.md)
 - [Ouroboros Guide](docs/OUROBOROS.md)
+- [Deploy Guide](docs/DEPLOY.md)
 - [Absorb Guide](docs/ABSORB.md)
 - [Open Frontier — what is honestly not built yet](#open-frontier--what-is-honestly-not-built-yet)
 - [Clean-Room Parity Matrix (Devin · OpenBot · Kwant)](#clean-room-parity-matrix)
@@ -110,12 +111,12 @@ Every screenshot below was captured live against an isolated running `unified_ag
 ### 1. Scott OS Workbench — Intent · Canvas · Proof
 ![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
 
-The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **231 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **236 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
 
 ### 2. Vaughn IDE — Personal Sovereign Creation Environment
 ![Vaughn IDE](docs/screenshots/09-vaughn-ide.png)
 
-**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 231-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
+**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 236-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
 
 ### 3. Skydive Visual Operator — visible browser control
 ![Skydive Visual Operator](docs/screenshots/10-skydive-operator.png)
@@ -168,37 +169,43 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **Ouroboros** is the continuous-improvement substrate for code itself — the loop that lets a system change itself and *survive it*. Register any project with its own verification command (`node --test`, `npm test`, anything); every mutation — operator-written or agent-proposed — is measured **before and after** in real subprocesses. Improvements and neutral changes survive; regressions are rolled back **byte-for-byte** (sha256-verified in tests), files a mutation created are removed, files it deleted are restored. Broken baselines are reported honestly instead of being judged against. Every cycle lands in the signed ledger with verdict, before/after metrics, and evidence tails. The honest frame is enforced in tests and printed in the UI: **the loop does not invent improvements — it judges them**; it is not CI replacement, not remote deployment, and not autonomous self-modification. Browser-verified end to end. The honest guide is [`docs/OUROBOROS.md`](docs/OUROBOROS.md).
 
-### 13. Swarm Board & Git Worktree Coordinator
+### 13. Continuous Deployment — measured, rollback-verified delivery
+
+![Deploy](docs/screenshots/20-deploy.png)
+
+**Continuous Deployment** closes the loop Ouroboros opened: updates arrive from an external source — a git ref or a file tree — and are delivered only when the target's own verification stays green. Git targets merge fast-forward-only and roll back with `git reset --hard` to the exact pre-deploy ref; **dirty repositories are refused before any mutation**. File targets are byte-captured before overlay and restored sha256-verified on failure, including removal of files the deploy added; oversized trees are refused honestly rather than deployed without rollback. Service restart is **never automatic** — even green deploys report `pending-operator`, verified in tests. Deployment without measurement is not deployment, it is hope. Not a remote-server deployer, not a team release pipeline. The honest guide is [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
+### 14. Swarm Board & Git Worktree Coordinator
 ![Swarm Board](docs/screenshots/02-swarm-board.png)
 
 Live multi-agent coordination view backed by `board.jsonl` and `.uas/worktrees/swarm-*` git worktrees. Supports `@agent` and `@all` mention routing, 64-hop delegation bounds, **Work-Ahead** and **Self-Hiring**, **Kuramoto consensus**, plus tabbed views for `feed`, `members`, `graph`, `worktrees`, and `raw`. The **Narrator** strictly validates citations (`<=64KB`, valid `seq` references).
 
-### 14. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
+### 15. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
 ![Workflow Canvas](docs/screenshots/03-workflow-canvas.png)
 
 Combines OpenBot's **12-node visual workflow palette** (`trigger`, `agent`, `llm`, `condition`, `approval`, `output`, `prompt`, `image`, `asset`, `note`, `shape`, `text`) with Kwant's **Scheduled Routines** (`CRON_TZ` timezone-aware cron via `Intl.DateTimeFormat`, sidecar import/export that strictly defaults `enabled: false`, webhook `/hooks/:id`, and RFC 5545 `/routines/:token.ics` iCal feeds).
 
-### 15. SEP-1865 `ui://` MCP Apps Host
+### 16. SEP-1865 `ui://` MCP Apps Host
 ![MCP Apps Host](docs/screenshots/04-mcp-apps-host.png)
 
 Sandboxed host for **6 self-contained SEP-1865 `ui://` MCP Apps** (`text/html;profile=mcp-app`) supporting `inline`, `aux_pane`, and `global` entrypoints, CSP enforcement, `event.source` message checks, `ext-apps` SDK bridge (`updateModelContext`, `sendMessage`, app-only tool visibility), and XSS HTML escaping. Shown here running **Mission Control** (`ui://uas/mission-control.html`).
 
-### 16. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
+### 17. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
 ![Dev Mode and SDLC](docs/screenshots/05-dev-mode-sdlc.png)
 
 Full software-engineering cockpit featuring isolated `.uas/worktrees/dev-*` worktrees, all **5 SDLC frameworks** (`kwant` 8 stages, `bmad` 6 stages, `openspec` 6 stages, `spec-kit` 6 stages, `superpowers` 6 stages), the built-in **Trailhead Outfitters mock Jira server** (`TRAIL-101`, `TRAIL-102`, `TRAIL-103`), Fresh Eyes PR Review, and the **Pre-Push Security & Sloplint Gate** for catching secret leaks, weakened tests, and prose quality issues.
 
-### 17. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
+### 18. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
 ![Pocket Studio](docs/screenshots/06-pocket-studio.png)
 
 Launches interactive collaborative micro-apps (**7 built-in kits**: `quizmaster`, `split`, `gather`, `santa`, `queue`, `desk`, `wall`) with PIN protection, pure-Node RFC 6455 WebSocket rooms (`/api/pocket/:code/ws`), and PKZIP `/wall.zip` export — alongside **Made Kits**, an AI micro-app linter, dry-run sandbox, and rollback manager.
 
-### 18. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
+### 19. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
 ![Providers and Vault](docs/screenshots/07-providers-vault.png)
 
 Unified model gateway exposing all **18 OpenBot driver IDs** alongside local **Ollama**, **LM Studio**, **vLLM**, **llama.cpp**, **Gemini**, **Anthropic**, **ACP**, and **Edge** (Firebase AI Logic). Shows live role-to-model routing (`reason`, `plan`, `code`, `fast`, `critic`, `continuity`, `dna`, `vision`, `big`, `embed`) with 3-failure circuit breakers, `FAILOVER_CAUSES`, USD budgets, `limited_until` backoff, the **Sealed Credential Vault** (`obk1` & `kwant.sealed/1` AES-256-GCM), and **Enterprise Policy** JSON.
 
-### 19. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
+### 20. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
 ![Proof, Receipts and Rubric](docs/screenshots/08-proof-receipts-rubric.png)
 
 Live cryptographic verification surface showing real-time `ledger.verify()` status (`ok: true`, entry count, chain `head` hash, and `merkleRoot`), one-click **Run Selftest**, **Brain Dump**, and the **Mission Receipt Inspector** to issue and verify Ed25519-signed mission receipts and Merkle inclusion proofs.
@@ -209,7 +216,7 @@ Live cryptographic verification surface showing real-time `ledger.verify()` stat
 
 The program's goal was the one-stop sovereign creation environment. What exists is real and verified (see the visual tour and the verification matrix below). What does **not** exist yet, in plain terms:
 
-- **Continuous deployment**: the Ouroboros loop measures and judges code change, but there is no self-update mechanism, no remote-server deployment, and no release pipeline. Update is manual (`git pull`, restart).
+- **Remote deployment and self-update**: the Deploy lane delivers measured, rollback-verified updates to local targets, but there is no remote-server transport, no release pipeline for teams, no upstream watcher firing cycles automatically, and no supervisor that swaps this runtime's own running process.
 - **Smart text-field advisor**: the ambient field-aware advice system Vaughn described (recognizing every aspect of text in every field) is not built. Agents can be asked; nothing watches fields.
 - **OBS-like session capture for content creation**: Skydive replays and exports operator sessions for evidence, but there is no composable scene/source recording studio, no streaming, no video production capture.
 - **Video/music editing surfaces**: the Media Hub generates and registers assets through ComfyUI (including acestep music node types in the live inventory), but there is no timeline editor, no iMovie-style cutting surface, no multitrack audio.
@@ -249,7 +256,7 @@ Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`)
 | `O1` | Electron Shell & `openbot://` Deep Links | `electron/main.js`, `src/server/deep-links.js` | `RUB-OPENBOT-01` |
 | `O2` | 18 Provider Drivers, Circuit Breakers & 11 `FAILOVER_CAUSES` | `src/llm/{providers,router}.js` | `RUB-OPENBOT-01` |
 | `O3` | 66-Namespace Scoped IPC Preload Bridge | `electron/preload.js`, `src/server/routes-domains.js` | `RUB-OPENBOT-02` |
-| `O4` | Built-In Domain Tool Registries (231 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
+| `O4` | Built-In Domain Tool Registries (236 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
 | `O5` | Streamable HTTP `/mcp`, Scoped Grants & `McpServerStore` | `src/protocols/{mcp-server,mcp-client}.js`, `bin/uas-mcp.js` | `RUB-OPENBOT-03` |
 | `O6` | Automation CLI (`list`, `run`, `status`, `agent`, `routine`, `grant`) | `src/cli/*`, `bin/{uas,uas-mcp}.js` | `RUB-OPENBOT-03` |
 | `O7` | Team Sync WS, `SyncHub`, WebRTC Relay & E2EE `WatchRelay` | `src/protocols/team-sync.js`, `src/server/ws.js` | `RUB-OPENBOT-04` |
@@ -454,7 +461,7 @@ unified_agentic_system/
 │   ├── swarm/                   # SwarmBoard, Narrator, WorktreeCoordinator
 │   ├── teaching/                # User-centric lessons, signed memory mirrors, retrieval measurement
 │   ├── telemetry/               # Tracer, Bench, AttributionTracker
-│   ├── tools/                   # 231 built-in tools & AgentDbSandbox authorizer
+│   ├── tools/                   # 236 built-in tools & AgentDbSandbox authorizer
 │   ├── voice/                   # Silero VAD v5, ASR, TTS, dictation
 │   ├── weights/                 # Ollama weight inventory, verified downloads, training datasets/jobs
 │   ├── workflows/               # 12-node visual workflow engine & triggers
@@ -492,7 +499,7 @@ Results below are from the whole-program matrix run of the final verification pa
 
 | Verification | Result |
 | --- | --- |
-| `npm run verify:all` — whole-program matrix | **13 / 13 PASS** (all lanes + suite + selftest, one serial run) |
+| `npm run verify:all` — whole-program matrix | **14 / 14 PASS** (all lanes + suite + selftest, one serial run) |
 | `node --test` full suite | **65 / 65 PASS** (0 fail, 0 skipped) |
 | `node bin/uas.js selftest` | **11 / 11 PASS (`ALL_CLEAR`)** |
 | `node scripts/verify-rubric.js` | **21 / 21 `RUB-*` PASS** |
@@ -507,6 +514,7 @@ Results below are from the whole-program matrix run of the final verification pa
 | `verify:creations` | **PASS** — scan, STL/G-code metadata, snapshot manifest, verified export round-trip, authenticated download, independent archive verification, tamper detection |
 | `verify:companion` | **PASS** — pairing lifecycle, operator-token rejection, scoped surface, approval approved from a mobile-viewport phone with ledger attribution |
 | `verify:ouroboros` | **PASS** — measurement correctness, breaking mutation rolled back byte-for-byte (sha256-compared), clean mutation kept, broken-baseline honesty, path-escape refusal |
+| `verify:deploy` | **PASS** — git target registered through UI, green deploy kept, sabotage deploy rolled back to the exact pre-deploy ref, dirty-repo refusal, restart never automatic |
 | `node bin/uas.js bench` (local Ollama) | historical project baseline **7 / 8 PASS**; model benchmarking, not part of the lane matrix |
 
 "One-time evidence" means exactly what it says: the proof was executed and recorded once (fleet accountability ledger), but it depends on live machines/network/models and is not a repeatable offline gate.

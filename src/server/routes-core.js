@@ -513,6 +513,25 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
   add('POST', '/api/hosting/:id/unregister', ({ params }) => a.hosting.unregister(params.id, 'operator'));
   add('GET', '/api/hosting/:id/logs', ({ params }) => a.hosting.logs(params.id));
 
+  // ---------- Mail hosting ----------
+  add('GET', '/api/mail', () => a.mail.status());
+  add('POST', '/api/mail/start', async ({ body }) => a.mail.start(body || {}));
+  add('POST', '/api/mail/stop', async () => a.mail.stop());
+  add('POST', '/api/mail/mailboxes', ({ body }) => a.mail.mailStore.createMailbox({ ...body, actor: 'operator' }));
+  add('POST', '/api/mail/mailboxes/:id/delete', ({ params }) => a.mail.mailStore.deleteMailbox(params.id, 'operator'));
+  add('GET', '/api/mail/mailboxes/:id/messages', ({ params }) => {
+    const mb = a.mail.mailStore.getMailbox(params.id);
+    if (!mb) throw Object.assign(new Error('mailbox not found'), { status: 404 });
+    return { mailbox: mb.address, messages: a.mail.mailStore.listMessages(mb.id) };
+  });
+  add('GET', '/api/mail/mailboxes/:id/messages/:uid', ({ params }) => {
+    const mb = a.mail.mailStore.getMailbox(params.id);
+    if (!mb) throw Object.assign(new Error('mailbox not found'), { status: 404 });
+    const msg = a.mail.mailStore.fetchByUid(mb.id, 'INBOX', Number(params.uid));
+    if (!msg) throw Object.assign(new Error('message not found'), { status: 404 });
+    return msg;
+  });
+
   // ---------- Capture studio ----------
   add('GET', '/api/studio', async () => ({
     scenes: a.studio.listScenes(),

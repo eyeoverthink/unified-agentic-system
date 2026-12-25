@@ -1117,6 +1117,38 @@ export const MIGRATIONS = [
 
   CREATE INDEX IF NOT EXISTS hosted_services_state ON hosted_services(state);
   `,
+
+  // v26: hosted mailboxes — local SMTP/IMAP mail hosting
+  `
+  CREATE TABLE IF NOT EXISTS hosted_mailboxes (
+    id TEXT PRIMARY KEY,
+    address TEXT NOT NULL UNIQUE,
+    display_name TEXT,
+    credential_hash TEXT NOT NULL,
+    quota_bytes INTEGER NOT NULL DEFAULT 52428800,
+    created TEXT NOT NULL,
+    actor TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS hosted_messages (
+    id TEXT PRIMARY KEY,
+    mailbox_id TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT 'INBOX',
+    uid INTEGER NOT NULL,
+    message_id_header TEXT,
+    from_addr TEXT NOT NULL,
+    to_addrs_json TEXT NOT NULL DEFAULT '[]',
+    subject TEXT,
+    flags_json TEXT NOT NULL DEFAULT '[]',
+    size INTEGER NOT NULL,
+    raw TEXT NOT NULL,
+    created TEXT NOT NULL,
+    FOREIGN KEY (mailbox_id) REFERENCES hosted_mailboxes(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS hosted_messages_mailbox ON hosted_messages(mailbox_id, folder, uid);
+  CREATE UNIQUE INDEX IF NOT EXISTS hosted_messages_uid ON hosted_messages(mailbox_id, folder, uid);
+  `,
 ];
 
 export class Store {

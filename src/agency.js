@@ -104,6 +104,8 @@ import { HostEngine } from './hosting/engine.js';
 import { registerHostingTools } from './hosting/tools.js';
 import { FabricationEngine } from './fabrication/engine.js';
 import { registerFabricationTools } from './fabrication/tools.js';
+import { MailEngine } from './mail/engine.js';
+import { registerMailTools } from './mail/tools.js';
 import { StudioBrowserManager } from './studio/browser.js';
 import { registerStudioTools } from './studio/tools.js';
 import { CompanionServer } from './companion/server.js';
@@ -412,6 +414,7 @@ export class Agency {
     });
     this.creations = new CreationRegistry({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
     this.fabrication = new FabricationEngine({ home: this.cfg.home, store: this.store, creations: this.creations, ledger: this.ledger, bus: this.bus });
+    this.mail = new MailEngine({ store: this.store, ledger: this.ledger, bus: this.bus, cfg: this.cfg.mail || {} });
     this.companionPairing = new CompanionPairing({ store: this.store, ledger: this.ledger });
     this.ouroboros = new OuroborosLoop({ store: this.store, ledger: this.ledger });
     this.deploy = new DeployEngine({ store: this.store, ledger: this.ledger, home: this.cfg.home });
@@ -546,6 +549,7 @@ export class Agency {
     registerEditingTools(this.tools, { editing: this.editing });
     registerHostingTools(this.tools, { hosting: this.hosting });
     registerFabricationTools(this.tools, { fabrication: this.fabrication });
+    registerMailTools(this.tools, { mail: this.mail });
     registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
     registerFeedTools(this.tools, { feeds: this.feeds });
     registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });
@@ -886,6 +890,7 @@ export class Agency {
     try { this.dev.worktrees.shutdown(); } catch { /* ignore */ }
     try { await this.studioBrowser.shutdown(); } catch { /* ignore */ }
     try { await this.hosting.shutdown(); } catch { /* ignore */ }
+    try { await this.mail.shutdown(); } catch { /* ignore */ }
     try { this.ledger.append('agency.shutdown', { pid: process.pid }, 'agency'); } catch { /* ignore if already closed */ }
     this.store.close();
   }

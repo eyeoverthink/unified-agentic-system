@@ -301,6 +301,7 @@ npm run verify:studio       # capture studio: real ffmpeg composite, honest timi
 npm run verify:editing      # media editing: clip operations, duration honesty, provenance assets
 npm run verify:hosting      # service hosting: supervised lifecycle, health probes, real bytes
 npm run verify:fabrication  # fabrication: exact mesh analysis, parametric STL, wireframe bitmap proof
+npm run verify:mail         # mail hosting: byte-level SMTP/IMAP socket conversations, anti-relay invariant
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

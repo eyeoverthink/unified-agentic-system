@@ -59,6 +59,7 @@ class CdpClient {
 }
 
 let fabFile = null;
+let mailCaptureSeeded = false;
 
 async function seedDemoData(agency) {
   // Seed rich, authentic live records so every panel renders meaningful content
@@ -197,6 +198,47 @@ async function seedDemoData(agency) {
       title: 'mounting bracket demo', actor: 'operator',
     });
     fabFile = part.filePath;
+  } catch { /* screenshot seeding is best-effort */ }
+
+  // Seed genuine mail hosting: real mailbox, servers started, real mail delivered
+  // through a raw SMTP socket conversation — the screenshot shows live protocol state.
+  let mailSeeded = false;
+  try {
+    await agency.mail.mailStore.createMailbox({ address: 'vaughn@local', displayName: 'Vaughn (capture demo)', actor: 'operator' });
+    await agency.mail.start({});
+    const net = await import('node:net');
+    const smtpPort = agency.mail.smtp.port;
+    const rawMsg = [
+      'From: Continuity <continuity@local>',
+      'To: vaughn@local',
+      'Subject: overnight digest — fleet quiet, matrix green',
+      'Message-ID: <capture-demo-1@uas>',
+      'Date: Fri, 26 Dec 2026 07:30:00 +0000',
+      '',
+      'Fleet is quiet. The verification matrix passed 20/20 in the overnight run.',
+      'This message was delivered through a raw SMTP socket conversation',
+      'into a mailbox hosted on this machine.',
+    ].join(String.fromCharCode(13, 10));
+    await new Promise((resolve) => {
+      const sock = net.connect({ host: '127.0.0.1', port: smtpPort });
+      let sent = false;
+      sock.on('data', () => {
+        if (!sent) {
+          sent = true;
+          (async () => {
+            const crlf = String.fromCharCode(13, 10);
+            for (const line of ['EHLO capture', 'MAIL FROM:<continuity@local>', 'RCPT TO:<vaughn@local>', 'DATA', rawMsg + crlf + '.', 'QUIT']) {
+              sock.write(line + crlf);
+              await new Promise((r) => setTimeout(r, 80));
+            }
+            setTimeout(() => { try { sock.end(); } catch { /* ignore */ } resolve(); }, 500);
+          })();
+        }
+      });
+      setTimeout(() => { try { sock.destroy(); } catch { /* ignore */ } resolve(); }, 5000);
+    });
+    mailSeeded = true;
+    mailCaptureSeeded = true;
   } catch { /* screenshot seeding is best-effort */ }
 
   // Seed a genuine hosted service: real node child process serving real bytes, started and
@@ -408,6 +450,7 @@ async function main() {
       { id: 'editing', file: '23-media-editing.png' },
       { id: 'hosting', file: '24-service-hosting.png' },
       { id: 'fabrication', file: '25-fabrication.png' },
+      { id: 'mail', file: '26-mail-hosting.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -478,6 +521,28 @@ async function main() {
         await cdp.send('Runtime.evaluate', {
           expression: `document.querySelector('#ide-tabs .ide-tab-open[data-path="personal/vaughn-ide-notes.md"]')?.click()`,
         });
+      }
+      if (tab.id === 'mail' && mailCaptureSeeded) {
+        // genuine mail capture: browse the seeded mailbox so real delivered messages render
+        for (let i = 0; i < 25; i++) {
+          const ready = await cdp.send('Runtime.evaluate', {
+            expression: `Boolean([...document.querySelectorAll('#mail-mailboxes [data-action="browse"]')].length)`,
+            returnByValue: true,
+          });
+          if (ready?.result?.value) break;
+          await sleep(200);
+        }
+        await cdp.send('Runtime.evaluate', {
+          expression: `[...document.querySelectorAll('#mail-mailboxes [data-action="browse"]')][0]?.click()`,
+        });
+        for (let i = 0; i < 20; i++) {
+          const shown = await cdp.send('Runtime.evaluate', {
+            expression: `Boolean([...document.querySelectorAll('.mail-msg')].length)`,
+            returnByValue: true,
+          });
+          if (shown?.result?.value) break;
+          await sleep(200);
+        }
       }
       if (tab.id === 'fabrication' && typeof fabFile === 'string' && fabFile) {
         // genuine fabrication capture: analyze the seeded real part so the wireframe

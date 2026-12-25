@@ -200,9 +200,9 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
     assert.equal(rootRes.status, 200);
     assert.match(rootRes.text, /<html/i);
 
-    // 5. All 30 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
+    // 5. All 31 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
     const compFiles = fs.readdirSync(path.join(ROOT, 'web', 'components')).filter((f) => f.endsWith('.js')).sort();
-    assert.equal(compFiles.length, 30);
+    assert.equal(compFiles.length, 31);
 
     const shim = createDomShim();
     const prevDoc = globalThis.document;
@@ -378,6 +378,12 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
       fabrication.renderFabricationHub(fabEl, { state: stubState, api: stubApi, onRefresh: () => {} });
       assert.match(fabEl.innerHTML, /Fabrication Workbench/);
       assert.match(fabEl.innerHTML, /not a slicer/);
+
+      const mail = await import('../web/components/mail-hub.js');
+      const mailEl = shim.makeEl('div');
+      mail.renderMailHub(mailEl, { state: stubState, api: stubApi, onRefresh: () => {} });
+      assert.match(mailEl.innerHTML, /create mailbox/);
+      assert.match(mailEl.innerHTML, /no relaying of any kind/);
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;

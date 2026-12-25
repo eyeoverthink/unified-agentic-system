@@ -1,0 +1,285 @@
+#!/usr/bin/env node
+// Real-browser mail-hosting smoke PLUS byte-level protocol verification over real sockets:
+// create a mailbox through the operator UI -> credential shown exactly once -> start servers
+// through the UI -> deliver mail through a RAW SMTP SOCKET CONVERSATION -> read it back
+// through a RAW IMAP SOCKET CONVERSATION -> message visible in the UI -> anti-relay 550
+// proven -> honesty boundary visible -> ledger evidence. Nothing is a mock transport.
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Agency } from '../src/agency.js';
+import { createServer } from '../src/server/server.js';
+import { locateBrowser } from '../src/skydive/cdp.js';
+
+const BROWSER = locateBrowser();
+if (!BROWSER) {
+  console.error('verify-mail: Edge/Chrome not found; real-browser smoke cannot run on this machine.');
+  process.exit(2);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (!msg.id || !this.pending.has(msg.id)) return;
+      const { resolve, reject } = this.pending.get(msg.id);
+      this.pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+      else resolve(msg.result);
+    });
+  }
+  async ready() {
+    if (this.ws.readyState === WebSocket.OPEN) return;
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+  }
+  send(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  close() { try { this.ws.close(); } catch { /* ignore */ } }
+}
+
+async function evaluate(cdp, expression) {
+  const res = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
+  if (res.exceptionDetails) throw new Error(`browser evaluation failed: ${JSON.stringify(res.exceptionDetails).slice(0, 500)}`);
+  return res.result?.value;
+}
+
+async function waitFor(cdp, expression, timeoutMs = 15000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (await evaluate(cdp, expression).catch(() => false)) return true;
+    await sleep(200);
+  }
+  return false;
+}
+
+/** Drive a real socket conversation and collect the full server transcript. */
+function converse(port, lines, { waitMs = 600 } = {}) {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: '127.0.0.1', port });
+    sock.setEncoding('utf8');
+    const chunks = [];
+    let sent = false;
+    sock.on('data', (chunk) => {
+      chunks.push(chunk);
+      if (!sent) {
+        sent = true;
+        (async () => {
+          for (const line of lines) {
+            sock.write(line + '\r\n');
+            await sleep(70);
+          }
+          setTimeout(() => { try { sock.end(); } catch { /* ignore */ } }, waitMs);
+        })();
+      }
+    });
+    sock.on('close', () => resolve(chunks.join('')));
+    setTimeout(() => { try { sock.destroy(); } catch { /* ignore */ } resolve(chunks.join('')); }, waitMs + lines.length * 100 + 2500);
+  });
+}
+
+const VERIFY_MESSAGE = [
+  'From: Vaughn <vaughn@local>',
+  'To: vaughn@local',
+  'Subject: byte-verified through real sockets',
+  'Message-ID: <verify-mail-1@uas>',
+  'Date: Fri, 26 Dec 2026 11:00:00 +0000',
+  '',
+  'This message traveled a real SMTP socket conversation into a hosted mailbox',
+  'and was read back through a real IMAP socket conversation.',
+  '.leading-dot line unstuffed per RFC 5321',
+].join('\r\n');
+
+async function main() {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-mail-verify-home-'));
+  const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-mail-verify-edge-'));
+
+  const agency = new Agency({ home: tmpHome });
+  await agency.boot();
+  const server = createServer(agency);
+  let edge = null;
+  let cdp = null;
+  const verified = [];
+  const t0 = Date.now();
+
+  function done(item) {
+    verified.push(item);
+    console.log(`  ok ${item} (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+  }
+
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address();
+
+    const debugPort = 27900 + Math.floor(Math.random() * 400);
+    edge = spawn(BROWSER, [
+      '--headless=new', `--remote-debugging-port=${debugPort}`, '--disable-gpu',
+      '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+      `--user-data-dir=${tmpProfile}`, 'about:blank',
+    ], { stdio: 'ignore' });
+    for (let i = 0; i < 40; i++) {
+      try { await fetch(`http://127.0.0.1:${debugPort}/json/version`); break; } catch { await sleep(200); }
+    }
+
+    const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(`http://127.0.0.1:${port}/#token=${encodeURIComponent(agency.cfg.apiToken)}`)}`, { method: 'PUT' })).json();
+    cdp = new CdpClient(target.webSocketDebuggerUrl);
+    await cdp.ready();
+    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 12000);
+    if (!connected) throw new Error('operator workbench did not connect');
+    done('authenticated workbench');
+
+    await evaluate(cdp, `document.querySelector('.nav-btn[data-tab="mail"]')?.click()`);
+    const panelReady = await waitFor(cdp, `document.getElementById('mail-address') && document.body.innerText.includes('honest boundary')`, 8000);
+    if (!panelReady) throw new Error('mail panel did not render');
+    done('mail tab render');
+
+    const boundary = await evaluate(cdp, `document.body.innerText.includes('no relaying of any kind') && document.body.innerText.includes('no TLS')`);
+    if (!boundary) throw new Error('honesty boundary not visible');
+    done('honesty boundary visible: plaintext, no TLS, no relaying, documented protocol subset');
+
+    // create a mailbox through the real UI — the credential is shown exactly once
+    await evaluate(cdp, `(() => {
+      document.getElementById('mail-address').value = 'vaughn@local';
+      document.getElementById('mail-display').value = 'Verify Operator';
+      return true;
+    })()`);
+    await evaluate(cdp, `document.querySelector('#view-mail [data-action="create"]').click()`);
+    const created = await waitFor(cdp, `document.querySelector('[data-role="credential"]')`, 8000);
+    if (!created) throw new Error('mailbox creation did not complete through UI');
+    const credential = await evaluate(cdp, `document.querySelector('[data-role="credential"] code')?.textContent`);
+    if (!credential?.startsWith('mbk-')) throw new Error('credential not shown');
+    const rowVisible = await waitFor(cdp, `[...document.querySelectorAll('#mail-mailboxes strong')].some(e => e.textContent === 'vaughn@local')`, 6000);
+    if (!rowVisible) throw new Error('mailbox row not visible');
+    done('mailbox created through UI — credential shown exactly once (hash-only persistence)');
+
+    // only the hash persists — server-side proof
+    const mbRow = agency.store.get('SELECT * FROM hosted_mailboxes WHERE address = ?', 'vaughn@local');
+    if (!mbRow) throw new Error('mailbox row missing');
+    if (JSON.stringify(mbRow).includes(credential)) throw new Error('CREDENTIAL LEAK — plaintext persisted');
+    done('credential plaintext is nowhere in the stored row');
+
+    // start the servers through the UI
+    await evaluate(cdp, `document.querySelector('#view-mail [data-action="start"]').click()`);
+    const started = await waitFor(cdp, `document.querySelector('[data-role="smtp-state"]')?.textContent.includes('smtp on 127.0.0.1:')`, 8000);
+    if (!started) throw new Error('servers did not start through UI');
+    const smtpPort = Number(await evaluate(cdp, `document.querySelector('[data-role="smtp-state"]').textContent.match(/:(\\d+)/)[1]`));
+    const imapPort = Number(await evaluate(cdp, `document.querySelector('[data-role="imap-state"]').textContent.match(/:(\\d+)/)[1]`));
+    if (!smtpPort || !imapPort) throw new Error('ports not visible in UI');
+    done(`servers started through UI — real listening ports visible (smtp ${smtpPort}, imap ${imapPort})`);
+
+    // BYTE-LEVEL PROOF 1: deliver mail through a raw SMTP socket conversation
+    const smtpTranscript = await converse(smtpPort, [
+      'EHLO verifyclient',
+      'MAIL FROM:<vaughn@local>',
+      'RCPT TO:<vaughn@local>',
+      'DATA',
+      VERIFY_MESSAGE + '\r\n.',
+      'QUIT',
+    ]);
+    if (!smtpTranscript.includes('250 2.0.0 Ok: queued as uid 1 in vaughn@local')) {
+      throw new Error(`SMTP delivery not confirmed: ${smtpTranscript.slice(-300)}`);
+    }
+    if (!smtpTranscript.includes('354 End data')) throw new Error('DATA continuation missing');
+    done('byte-level SMTP conversation: EHLO/MAIL/RCPT/DATA accepted with real uid confirmation');
+
+    // BYTE-LEVEL PROOF 2: anti-relay — foreign recipient is 550, nothing delivered
+    const relayTest = await converse(smtpPort, [
+      'EHLO verifyclient',
+      'MAIL FROM:<attacker@outside>',
+      'RCPT TO:<victim@otherhost>',
+      'QUIT',
+    ]);
+    if (!relayTest.includes('550 5.1.1')) throw new Error('foreign recipient not refused — relay invariant broken');
+    done('anti-relay invariant proven over the wire: foreign recipient gets 550, never stored');
+
+    // BYTE-LEVEL PROOF 3: read the message back through a raw IMAP socket conversation
+    const imapTranscript = await converse(imapPort, [
+      `a LOGIN vaughn@local ${credential}`,
+      'b SELECT INBOX',
+      'c FETCH 1 (FLAGS UID ENVELOPE RFC822.SIZE)',
+      'd FETCH 1 BODY[]',
+      'e LOGOUT',
+    ]);
+    if (!imapTranscript.includes('a OK LOGIN completed')) throw new Error('IMAP LOGIN failed with the real credential');
+    if (!imapTranscript.includes('* 1 EXISTS')) throw new Error('IMAP exists count wrong');
+    if (!imapTranscript.includes('byte-verified through real sockets')) throw new Error('envelope subject missing');
+    if (!imapTranscript.includes('read back through a real IMAP socket conversation')) throw new Error('body bytes missing');
+    if (!imapTranscript.includes('leading-dot line unstuffed')) throw new Error('dot-unstuffed content missing');
+    done('byte-level IMAP conversation: LOGIN with real credential, SELECT, envelope, verbatim body bytes, dot-unstuffing');
+
+    // wrong credential refused over the wire
+    const badLogin = await converse(imapPort, ['a LOGIN vaughn@local wrong', 'b LOGOUT']);
+    if (!badLogin.includes('NO LOGIN failed')) throw new Error('wrong credential not refused');
+    done('bad credential honestly refused over the wire');
+
+    // the message is visible in the UI
+    await evaluate(cdp, `[...document.querySelectorAll('#mail-mailboxes [data-action="browse"]')][0]?.click()`);
+    const msgVisible = await waitFor(cdp, `[...document.querySelectorAll('.mail-msg strong')].some(e => e.textContent.includes('byte-verified'))`, 6000);
+    if (!msgVisible) throw new Error('delivered message not visible in UI browse');
+    done('delivered message visible in the UI browse view');
+
+    // raw view renders real bytes
+    await evaluate(cdp, `[...document.querySelectorAll('.mail-msg')][0]?.click()`);
+    const rawVisible = await waitFor(cdp, `document.querySelector('[data-role="raw"]')?.textContent.includes('traveled a real SMTP socket')`, 5000);
+    if (!rawVisible) throw new Error('raw message view missing real bytes');
+    done('raw message view renders the actual delivered bytes');
+
+    // ledger evidence
+    const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'mail.%'").map((r) => r.kind));
+    if (!kinds.has('mail.mailbox.create') || !kinds.has('mail.smtp.accept') || !kinds.has('mail.imap.login')) {
+      throw new Error(`mail lifecycle missing from ledger: ${[...kinds].join(',')}`);
+    }
+    done('mail lifecycle in the signed ledger (mailbox.create, smtp.accept, imap.login)');
+
+    // stop through the UI — sockets close for real
+    await evaluate(cdp, `document.querySelector('#view-mail [data-action="stop"]').click()`);
+    const stopped = await waitFor(cdp, `document.querySelector('[data-role="smtp-state"]')?.textContent.includes('stopped')`, 6000);
+    if (!stopped) throw new Error('servers did not stop through UI');
+    const portClosed = await new Promise((resolve) => {
+      const probe = net.connect({ host: '127.0.0.1', port: smtpPort });
+      probe.once('connect', () => { probe.destroy(); resolve(false); });
+      probe.once('error', () => resolve(true));
+      setTimeout(() => { try { probe.destroy(); } catch { /* ignore */ } resolve(true); }, 2000);
+    });
+    if (!portClosed) throw new Error('smtp port still accepting connections after stop — not really closed');
+    done('servers stopped through UI — smtp port verifiably no longer accepting connections');
+
+    console.log(JSON.stringify({
+      ok: true,
+      verified,
+      honesty: 'Delivery and retrieval were byte-verified over raw TCP sockets with real protocol conversations — no mock transports. The boundary is honestly narrow: plaintext loopback/LAN, no TLS, no internet MX reception, INBOX-only IMAP subset, and anti-relay by construction because mail is accepted ONLY for hosted mailboxes.',
+    }, null, 2));
+  } catch (error) {
+    console.error(`verify-mail: FAIL — ${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    try { cdp?.close(); } catch { /* ignore */ }
+    try { edge?.kill(); } catch { /* ignore */ }
+    try { await agency.shutdown(); } catch { /* ignore */ }
+    try { server.closeAllConnections?.(); server.closeIdleConnections?.(); server.close(); } catch { /* ignore */ }
+    for (const dir of [tmpHome, tmpProfile]) {
+      for (let i = 0; i < 3; i++) {
+        try { fs.rmSync(dir, { recursive: true, force: true }); break; } catch { await sleep(300); }
+      }
+    }
+  }
+}
+
+main();

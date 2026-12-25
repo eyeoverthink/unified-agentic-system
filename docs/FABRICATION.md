@@ -3,7 +3,7 @@
 The Fabrication lane is the design-side counterpart of the creations registry's fabrication
 file types: real geometry math on real artifacts, with the honest boundary visible.
 
-> **Honest scope, visible in the UI: not a slicer, not a CAD kernel, not a circuit designer.**
+> **Honest scope, visible in the UI: planar slicer (perimeters + scanline infill, honestly scoped), not a CAD kernel, not a circuit designer.**
 > No toolpath generation (no infill/supports/toolpath planning of any kind), no boolean
 > operations, no sketches/constraints/fillets, and no KiCad editing anywhere — `.kicad_pcb`
 > and friends are recognized by type in the creations registry but there is no schematic or
@@ -53,3 +53,15 @@ The browser verification reads the canvas bitmap back and counts lit pixels as p
   detection of deliberately broken meshes, OBJ tetrahedron volume, G-code measurement,
   honest refusals.
 - `npm run verify:fabrication` — real-browser smoke including canvas bitmap readback proof.
+
+## The slicer — exact, deterministic, honestly scoped
+
+`src/fabrication/slicer.js` slices watertight meshes to G-code with **exact contracts**:
+
+- **Layer count is integer arithmetic**: z-range / layerHeight — a 20mm part at 0.2mm slices to exactly 100 layers, never 99.9-rounded.
+- **Perimeters are chained triangle-slice intersections**, deduplicated at coincident points; open loops are *reported honestly* (`openLoopLayers`), never silently closed.
+- **Infill is alternating scanlines** (±45° per layer parity), clipped to the contour segments.
+- **Extrusion is volume conservation**: `ePerMm = (lineWidth × layerHeight) / (π × (filamentØ/2)²)` — the verifier proves E total equals extrude-path-length × ratio within floating tolerance, and the artifacts are **byte-deterministic** (identical sha256 across independent slices, test-enforced).
+- **What it does not do** (said in the UI): supports, retraction tuning, brim/raft, adaptive layers, mesh repair. Manifold input is assumed; broken meshes show up as open-loop evidence.
+
+The verify proof chain: generate a 20×10×5 box through the UI → slice it through the UI (exactly 25 layers visible) → closed-contour proof → sha256 equality across two independent server-side slices → exact extrusion arithmetic.

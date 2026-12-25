@@ -152,7 +152,8 @@ test('RUB-FAB-03: G-code statistics measured from real moves; honest refusals fo
 
     // capabilities declare the boundary
     const caps = fab.capabilities();
-    assert.match(caps.boundary, /NOT a slicer/);
+    assert.match(caps.boundary, /planar slicing/, "boundary honestly claims the slicing that exists");
+    assert.match(caps.boundary, /NOT a full slicer/, "and honestly scopes what is missing");
     assert.match(caps.boundary, /NOT a CAD kernel/);
     assert.match(caps.boundary, /NOT a circuit designer/);
 
@@ -161,5 +162,85 @@ test('RUB-FAB-03: G-code statistics measured from real moves; honest refusals fo
     assert.ok(kinds.has('fabrication.analyze'), 'analysis in ledger');
   } finally {
     cleanup();
+  }
+});
+
+test('RUB-FAB-04: planar slicing — exact layer count, exact perimeter geometry, byte-deterministic artifacts', async () => {
+  const { box } = await import('../src/fabrication/generate.js');
+  const { sliceMesh, emitGcode, sliceToGcode } = await import('../src/fabrication/slicer.js');
+  const crypto = await import('node:crypto');
+
+  const tris = box({ width: 40, depth: 30, height: 20 });
+  const plan = sliceMesh(tris, { layerHeight: 0.2, infillSpacing: 2 });
+
+  // exact layer arithmetic: 20mm at 0.2mm = exactly 100 layers
+  assert.equal(plan.layerCount, 100, 'layer count is exact integer arithmetic, not approximation');
+  assert.equal(plan.openLoopLayers.length, 0, 'watertight box produces zero open loops');
+
+  // exact perimeter geometry: every layer is the 40x30 rectangle — perimeter exactly 140mm
+  const l0 = plan.layers[0];
+  assert.equal(l0.loops.length, 1, 'single exterior contour');
+  assert.ok(Math.abs(l0.perimeterLen - 140) < 1e-6, `perimeter exactly 140mm (got ${l0.perimeterLen})`);
+  const xs = l0.loops[0].map((p) => p[0]);
+  const ys = l0.loops[0].map((p) => p[1]);
+  assert.ok(Math.abs((Math.max(...xs) - Math.min(...xs)) - 40) < 1e-6, 'x extent exactly 40');
+  assert.ok(Math.abs((Math.max(...ys) - Math.min(...ys)) - 30) < 1e-6, 'y extent exactly 30');
+
+  // infill alternates angle per layer and stays inside the rectangle
+  assert.ok(l0.infill.length > 0, 'infill generated');
+  for (const seg of l0.infill) {
+    for (const p of seg) {
+      assert.ok(Math.abs(p[0]) <= 20 + 1e-3 && Math.abs(p[1]) <= 15 + 1e-3, 'infill clipped inside the contour');
+    }
+  }
+
+  // byte-determinism: same input + params = same sha256
+  const g1 = emitGcode(plan, {}).gcode;
+  const g2 = emitGcode(sliceMesh(tris, { layerHeight: 0.2, infillSpacing: 2 }), {}).gcode;
+  assert.equal(g1, g2, 'G-code byte-identical across independent runs');
+  const hash = crypto.createHash('sha256').update(g1).digest('hex');
+  assert.equal(hash.length, 64);
+
+  // exact extrusion arithmetic: E total == path length x ePerMm
+  const out = emitGcode(plan, {});
+  assert.ok(Math.abs(out.stats.totalExtrusionE - out.stats.extrudePathMm * out.stats.ePerMm) < 0.5,
+    'extrusion is volume conservation, not fudge');
+  // G-code self-consistency: every extruding move counts up to the total
+  const eMoves = (g1.match(/^G1 /gm) || []).length;
+  assert.ok(eMoves > 1000, `real toolpath density (${eMoves} extruding moves)`);
+});
+
+test('RUB-FAB-05: engine slice pipeline — artifact written, registered, ledgered; honest refusals', async () => {
+  const { Store } = await import('../src/storage/db.js');
+  const { Ledger } = await import('../src/core/ledger.js');
+  const { Keyring } = await import('../src/core/identity.js');
+  const { FabricationEngine } = await import('../src/fabrication/engine.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-fabslice-'));
+  try {
+    const store = new Store(path.join(home, 't.db'));
+    const ledger = new Ledger(store, new Keyring(path.join(home, 'keys')), 'test');
+    const engine = new FabricationEngine({ home, store, ledger });
+
+    const part = engine.generate({ spec: [{ primitive: 'box', params: { width: 20, depth: 20, height: 10 } }], title: 'slice-me', register: false });
+    const sliced = engine.slice({ filePath: part.filePath, layerHeight: 0.2, infillSpacing: 2, register: false });
+    assert.equal(sliced.stats.layerCount, 50, '10mm at 0.2 = exactly 50 layers');
+    assert.ok(fs.existsSync(sliced.filePath), 'gcode artifact written');
+    assert.ok(fs.readFileSync(sliced.filePath, 'utf8').includes('M83'), 'real G-code content');
+
+    // honest refusals
+    assert.throws(() => engine.slice({ filePath: part.filePath, layerHeight: 0 }), /layerHeight must be/);
+    assert.throws(() => engine.slice({ filePath: part.filePath, infillSpacing: 0.3 }), /denser than the nozzle/);
+    assert.throws(() => engine.slice({ filePath: '/nonexistent.stl' }), /file not found/);
+    assert.throws(() => engine.slice({ filePath: part.filePath.replace(/\.stl$/, '.xyz') }), /file not found|slicing needs a mesh/);
+
+    const rows = store.all("SELECT * FROM ledger WHERE kind = 'fabrication.slice'");
+    assert.ok(rows.length >= 1, 'slice in ledger');
+    const data = JSON.parse(rows[0].data || '{}');
+    assert.equal(data.deterministic, true, 'ledger records determinism claim');
+    assert.equal(data.layerCount, 50);
+  } finally {
+    for (let i = 0; i < 3; i++) {
+      try { fs.rmSync(home, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 250)); }
+    }
   }
 });

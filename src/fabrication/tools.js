@@ -30,6 +30,23 @@ export function registerFabricationTools(registry, { fabrication }) {
   });
 
   reg({
+    name: 'fabrication_slice',
+    description: 'Slice a mesh file (.stl/.obj) to deterministic G-code: planar slicing with perimeters + alternating scanline infill. Layer count is exact (z-range/layerHeight); extrusion is volume conservation; output is byte-identical for identical input. Open loops are honestly reported. No supports/retraction/brim/adaptive layers — operator temps/speeds pass through verbatim.',
+    params: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string' },
+        layerHeight: { type: 'number', description: 'mm per layer, (0, 1] — default 0.2' },
+        infillSpacing: { type: 'number', description: 'mm between scanlines, 0 = perimeters only — default 0' },
+        nozzleTemp: { type: 'number' }, bedTemp: { type: 'number' }, printSpeed: { type: 'number' },
+        title: { type: 'string' },
+      },
+      required: ['filePath'],
+    },
+    run: (params = {}, ctx = {}) => fabrication.slice({ ...params, actor: ctx.agentId || 'agent' }),
+  });
+
+  reg({
     name: 'fabrication_analyze',
     description: 'Analyze a mesh (.stl/.obj: volume by exact signed-volume method, surface area, watertightness by edge-manifold validation, bounds, degenerate/inverted detection) or toolpath (.gcode: move statistics, filament usage with PLA weight estimate, layer/temperature profile, honestly-labeled time approximation). Refuses unsupported formats honestly — .3mf/.step/.amf/.kicad are recognized but not parseable.',
     params: { type: 'object', properties: { filePath: { type: 'string' } }, required: ['filePath'] },

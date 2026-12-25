@@ -1,6 +1,6 @@
 // Fabrication workbench: parametric part generation, mesh/G-code analysis, and real
 // canvas wireframe preview of actual triangle geometry. Honest boundary visible:
-// not a slicer, not a CAD kernel, not a circuit designer.
+// not a CAD kernel, not a circuit designer. The slicer is planar (perimeters + scanline infill), honestly scoped.
 const ui = {
   caps: null,
   output: 'Generate a parametric part or analyze an existing mesh/toolpath. The wireframe is drawn from real triangle data — never a stock render.',
@@ -194,19 +194,37 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
     setBusy(false);
   }
 
+  async function sliceIt() {
+    const filePath = container.querySelector('#fab-slice-path')?.value.trim();
+    if (!filePath) { setOutput('slice needs a mesh file path'); return; }
+    const layerHeight = Number(container.querySelector('#fab-slice-layer')?.value.trim() || 0.2);
+    const infillSpacing = Number(container.querySelector('#fab-slice-infill')?.value.trim() || 0);
+    setBusy(true);
+    try {
+      const res = await api('/api/fabrication/slice', { method: 'POST', body: JSON.stringify({ filePath, layerHeight, infillSpacing }) });
+      ui.lastSlice = res;
+      setOutput(`sliced: exactly ${res.stats.layerCount} layers, extrusion ${res.stats.totalExtrusionE.toFixed(1)}mm E over ${res.stats.extrudePathMm.toFixed(0)}mm path, ${res.stats.openLoopLayers.length} open-loop layers
+artifact: ${res.filePath}`);
+      const el = container.querySelector('#fab-slice-result');
+      if (el) {
+        el.innerHTML = `<div class="at-note" data-role="slice-result">exactly <strong>${res.stats.layerCount}</strong> layers · e/mm ${res.stats.ePerMm.toFixed(5)} by volume conservation · ${res.stats.openLoopLayers.length ? `<span class="sky-pill warn">${res.stats.openLoopLayers.length} open-loop layers — non-manifold evidence</span>` : '<span class="sky-pill ok">all contours closed</span>'} · deterministic output</div>`;
+      }
+    } catch (e) { setOutput(`slice refused honestly: ${e.message}`); } finally { setBusy(false); }
+  }
+
   function renderShell() {
     container.innerHTML = `
       <div class="sky-shell">
         <section class="sky-panel">
-          <h3>Fabrication Workbench <span class="sky-pill warn">not a slicer · not a CAD kernel · not a circuit designer</span></h3>
+          <h3>Fabrication Workbench <span class="sky-pill warn">planar slicer · not a CAD kernel · not a circuit designer</span></h3>
           <div class="sky-caps">
             <span class="sky-pill ok">exact signed-volume analysis</span>
             <span class="sky-pill ok">edge-manifold watertightness</span>
             <span class="sky-pill ok">real parametric STL generation</span>
             <span class="sky-pill ok">wireframe from real triangles</span>
-            <span class="sky-pill warn">no toolpath generation · no booleans · no kicad editing</span>
+            <span class="sky-pill warn">no supports/retraction/brim · no booleans · no kicad editing</span>
           </div>
-          <p class="at-note">Generate simple parametric parts as real binary STL files (registered as creations), analyze meshes with exact signed-volume math and edge-manifold watertightness validation, and measure G-code toolpaths. Broken meshes are reported, never silently repaired. There is no slicer anywhere in this system — G-code generation does not exist.</p>
+          <p class="at-note">Generate simple parametric parts as real binary STL files (registered as creations), analyze meshes with exact signed-volume math and edge-manifold watertightness validation, and measure G-code toolpaths. Broken meshes are reported, never silently repaired. The slicer is planar and honest: perimeters + alternating scanline infill, exact layer math, byte-deterministic output — no supports, retraction tuning, brim, or adaptive layers.</p>
         </section>
 
         <section class="sky-panel">
@@ -242,6 +260,17 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
         </section>
 
         <section class="sky-panel">
+          <h3>Slice to G-code <span class="sky-pill">deterministic — same input = same bytes</span></h3>
+          <div class="stu-form">
+            <label>Mesh file (.stl / .obj) <input id="fab-slice-path" data-fab-busy placeholder="C:/path/part.stl"></label>
+            <label>Layer height mm <input id="fab-slice-layer" data-fab-busy placeholder="0.2" style="width:90px"></label>
+            <label>Infill spacing mm (0 = perimeters only) <input id="fab-slice-infill" data-fab-busy placeholder="0" style="width:90px"></label>
+            <button id="fab-slice" data-fab-busy>slice</button>
+          </div>
+          <div id="fab-slice-result"></div>
+        </section>
+
+        <section class="sky-panel">
           <h3>Output</h3>
           <pre id="fab-output" class="at-output"></pre>
         </section>
@@ -249,6 +278,7 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
     `;
     container.querySelector('#fab-generate')?.addEventListener('click', generate);
     container.querySelector('#fab-analyze')?.addEventListener('click', analyze);
+    container.querySelector('#fab-slice')?.addEventListener('click', sliceIt);
     container.querySelector('#fab-primitive')?.addEventListener('change', primitiveFields);
     primitiveFields();
     setOutput(ui.output);

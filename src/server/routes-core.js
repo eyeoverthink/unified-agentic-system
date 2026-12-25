@@ -557,6 +557,7 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
   add('POST', '/api/fabrication/analyze', async ({ body }) => a.fabrication.analyze({
     filePath: need(body.filePath, 'filePath required'), actor: 'operator',
   }));
+  add('POST', '/api/fabrication/slice', ({ body }) => a.fabrication.slice({ ...body, actor: 'operator' }));
   add('POST', '/api/fabrication/preview', async ({ body }) => a.fabrication.preview({
     filePath: need(body.filePath, 'filePath required'),
   }));

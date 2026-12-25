@@ -377,7 +377,7 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
       const fabEl = shim.makeEl('div');
       fabrication.renderFabricationHub(fabEl, { state: stubState, api: stubApi, onRefresh: () => {} });
       assert.match(fabEl.innerHTML, /Fabrication Workbench/);
-      assert.match(fabEl.innerHTML, /not a slicer/);
+      assert.match(fabEl.innerHTML, /planar slicer/);
 
       const mail = await import('../web/components/mail-hub.js');
       const mailEl = shim.makeEl('div');

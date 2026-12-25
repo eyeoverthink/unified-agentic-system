@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { analyzeMeshBuffer, parseStl, parseObj, objToTriangles, analyzeMesh } from './mesh.js';
+import { sliceToGcode } from './slicer.js';
 import { buildPart, writeBinaryStl } from './generate.js';
 import { analyzeGcode } from './gcode.js';
 import { nowIso, newId } from '../core/util.js';
@@ -111,12 +112,55 @@ export class FabricationEngine {
     };
   }
 
+  /**
+   * Slice a mesh file to deterministic G-code through the planar slicer.
+   * Exact contracts: layer count is z-range / layerHeight; extrusion is volume
+   * conservation; output is byte-deterministic. Open loops are reported honestly.
+   */
+  slice({ filePath, layerHeight = 0.2, infillSpacing = 0, nozzleTemp = 205, bedTemp = 60, printSpeed = 40, title = null, register = true, actor = 'operator' } = {}) {
+    const abs = path.resolve(filePath);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`file not found: ${filePath}`);
+    const stat = fs.statSync(abs);
+    if (stat.size > MAX_SOURCE_BYTES) throw new Error(`file too large (${(stat.size / 1024 / 1024).toFixed(1)} MiB) — cap is 64 MiB`);
+    if (!(layerHeight > 0 && layerHeight <= 1)) throw new Error('layerHeight must be in (0, 1] mm — finer than 1mm layers are not honest slicing');
+    if (infillSpacing < 0 || infillSpacing > 20) throw new Error('infillSpacing must be 0..20 mm (0 = perimeters only)');
+    const buf = fs.readFileSync(abs);
+    const ext = path.extname(abs).toLowerCase();
+    if (!MESH_EXTS.has(ext)) throw new Error(`slicing needs a mesh (${[...MESH_EXTS].join('/')}) — got ${ext || 'no extension'}`);
+    const parsed = ext === '.stl' ? parseStl(buf) : objToTriangles(parseObj(buf));
+    if (parsed.triangles.length > 200_000) throw new Error(`mesh too large to slice honestly (${parsed.triangles.length} triangles) — cap 200k`);
+    if (infillSpacing > 0 && infillSpacing < 0.5) throw new Error('infillSpacing below 0.5mm is denser than the nozzle — refuse dishonest geometry');
+
+    const started = Date.now();
+    const result = sliceToGcode(parsed.triangles, { layerHeight, infillSpacing, nozzleTemp, bedTemp, printSpeed });
+    const id = newId('slice');
+    const safeTitle = (title || `slice-${path.basename(abs, ext)}`).replace(/[^\w\s.-]+/g, '').slice(0, 80);
+    const outPath = path.join(this.dir, `${safeTitle.replace(/\s+/g, '-')}-${id.slice(-6)}.gcode`);
+    fs.writeFileSync(outPath, result.gcode);
+
+    let creation = null;
+    if (register && this.creations) {
+      creation = this.creations.register({ filePath: outPath, title: safeTitle, source: 'fabrication-slice', actor }) || null;
+    }
+    this.ledger?.append('fabrication.slice', {
+      id, source: abs, output: outPath, layerCount: result.stats.layerCount,
+      openLoopLayers: result.stats.openLoopLayers.length, extrusionE: Math.round(result.stats.totalExtrusionE * 100) / 100,
+      deterministic: true, ms: Date.now() - started,
+    }, actor);
+    this.bus?.publish('fabrication.slice', { id, layerCount: result.stats.layerCount });
+    return {
+      id, title: safeTitle, filePath: outPath, bytes: result.gcode.length, creation,
+      stats: result.stats,
+      boundary: 'planar slicing with perimeters + alternating scanline infill — no supports, no retraction tuning, no brim/raft, no adaptive layers, no mesh repair; manifold input assumed, open loops are reported not hidden',
+    };
+  }
+
   capabilities() {
     return {
       primitives: ['box', 'cylinder', 'cone', 'sphere'],
       analyzable: ['.stl', '.obj', '.gcode'],
       recognizedOnly: ['.3mf', '.step', '.stp', '.amf', '.dxf', '.kicad_pcb', '.kicad_sch', '.brd', '.gerber'],
-      boundary: 'mesh analysis + parametric generation + G-code statistics — NOT a slicer (no toolpath generation, no infill/supports), NOT a CAD kernel (no booleans/sketches/constraints), NOT a circuit designer (kicad files are recognized by type but there is no schematic or PCB editor anywhere in this system)',
+      boundary: 'mesh analysis + parametric generation + G-code statistics + planar slicing (perimeters + alternating scanline infill, deterministic byte-identical output, exact extrusion math). NOT a full slicer: no supports, retraction tuning, brim/raft, adaptive layers, or mesh repair. NOT a CAD kernel (no booleans/sketches/constraints). NOT a circuit designer (kicad files recognized by type only)',
     };
   }
 }

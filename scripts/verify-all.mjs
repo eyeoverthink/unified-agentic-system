@@ -21,6 +21,7 @@ const LANES = [
   { id: 'deploy', script: 'scripts/verify-deploy.mjs', lane: 'Continuous deployment: measured, rollback-verified' },
   { id: 'advisor', script: 'scripts/verify-advisor.mjs', lane: 'Field advisor: deterministic recognition + field-specific advice' },
   { id: 'studio', script: 'scripts/verify-studio.mjs', lane: 'Capture studio: real ffmpeg compositing + honest timing' },
+  { id: 'editing', script: 'scripts/verify-editing.mjs', lane: 'Media editing: real ffmpeg clip operations + probe honesty' },
 ];
 
 function run(command, args) {

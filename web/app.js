@@ -16,6 +16,7 @@ import { renderCompanionHub } from './components/companion-hub.js';
 import { renderOuroborosHub } from './components/ouroboros-hub.js';
 import { renderDeployHub } from './components/deploy-hub.js';
 import { renderStudioHub } from './components/studio-hub.js';
+import { renderEditingHub } from './components/editing-hub.js';
 import { renderPocketStudio } from './components/pocket-studio.js';
 import { renderCrmMail } from './components/crm-mail.js';
 import { renderVoiceDock } from './components/voice-dock.js';
@@ -238,6 +239,7 @@ function renderActiveTab() {
     ouroboros: () => renderOuroborosHub(document.getElementById('view-ouroboros'), { state, api, onRefresh: refreshAll }),
     deploy: () => renderDeployHub(document.getElementById('view-deploy'), { state, api, onRefresh: refreshAll }),
     studio: () => renderStudioHub(document.getElementById('view-studio'), { state, api, onRefresh: refreshAll }),
+    editing: () => renderEditingHub(document.getElementById('view-editing'), { state, api, onRefresh: refreshAll }),
     'dev-mode': () => renderDevMode(document.getElementById('view-dev-mode'), { state, api, onRefresh: refreshAll }),
     pocket: () => renderPocketStudio(document.getElementById('view-pocket'), { state, api, onRefresh: refreshAll }),
     'crm-mail': () => renderCrmMail(document.getElementById('view-crm-mail'), { state, api, onRefresh: refreshAll }),

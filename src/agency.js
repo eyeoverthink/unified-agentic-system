@@ -98,6 +98,8 @@ import { DeployEngine } from './deploy/engine.js';
 import { registerDeployTools } from './deploy/tools.js';
 import { registerAdvisorTools } from './advisor/tools.js';
 import { StudioEngine } from './studio/engine.js';
+import { MediaEditing } from './media/editing.js';
+import { registerEditingTools } from './media/editing-tools.js';
 import { StudioBrowserManager } from './studio/browser.js';
 import { registerStudioTools } from './studio/tools.js';
 import { CompanionServer } from './companion/server.js';
@@ -383,6 +385,7 @@ export class Agency {
       allowRemote: Boolean(this.cfg.media?.comfyuiAllowRemote),
     });
     this.media = new MediaEngine({ store: this.store, assets: this.mediaAssets, comfyui: this.comfyui, ledger: this.ledger, bus: this.bus });
+    this.editing = new MediaEditing({ home: this.cfg.home, store: this.store, assets: this.mediaAssets, ledger: this.ledger, bus: this.bus, ffmpegPath: this.cfg.studio?.ffmpeg, ffprobePath: this.cfg.studio?.ffprobe });
     const weightsHome = path.join(this.cfg.home, 'weights');
     fs.mkdirSync(weightsHome, { recursive: true });
     this.weightInventory = new WeightInventory({
@@ -534,6 +537,7 @@ export class Agency {
     registerAbsorbTools(this.tools, this.absorb);
     registerAgentManagerTools(this.tools, { manager: this.agentManager, teaching: this.teaching });
     registerMediaTools(this.tools, { assets: this.mediaAssets, media: this.media, comfyui: this.comfyui });
+    registerEditingTools(this.tools, { editing: this.editing });
     registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
     registerFeedTools(this.tools, { feeds: this.feeds });
     registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });

@@ -1069,6 +1069,27 @@ export const MIGRATIONS = [
 
   CREATE INDEX IF NOT EXISTS studio_recordings_scene ON studio_recordings(scene_id, started);
   `,
+
+  // v24: media editing jobs
+  `
+  CREATE TABLE IF NOT EXISTS edit_jobs (
+    id TEXT PRIMARY KEY,
+    operation TEXT NOT NULL,
+    inputs_json TEXT NOT NULL DEFAULT '[]',
+    params_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'running',
+    created TEXT NOT NULL,
+    finished TEXT,
+    output_asset_id TEXT,
+    output_files_json TEXT NOT NULL DEFAULT '[]',
+    probe_json TEXT NOT NULL DEFAULT '{}',
+    command_json TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    actor TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS edit_jobs_created ON edit_jobs(created);
+  `,
 ];
 
 export class Store {

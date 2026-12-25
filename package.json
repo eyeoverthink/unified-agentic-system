@@ -33,6 +33,7 @@
     "verify:deploy": "node scripts/verify-deploy.mjs",
     "verify:advisor": "node scripts/verify-advisor.mjs",
     "verify:studio": "node scripts/verify-studio.mjs",
+    "verify:editing": "node scripts/verify-editing.mjs",
     "verify:all": "node scripts/verify-all.mjs",
     "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
   },

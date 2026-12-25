@@ -184,7 +184,10 @@ async function main() {
       mirrored = agency.teaching.get(taughtRow.id)?.memoryId;
     }
     if (!mirrored) throw new Error('teaching has no signed memory mirror');
-    const memVerify = agency.memory.verify(taughtRow.memoryId);
+    // NOTE: verify against the polled id, not the stale row — taughtRow was fetched before
+    // the mirror landed, so taughtRow.memoryId can still be null here (this exact race
+    // produced spurious 'not found' failures when the embed model was cold).
+    const memVerify = agency.memory.verify(mirrored);
     if (!memVerify.ok) throw new Error(`memory mirror failed signature verification: ${memVerify.reason || 'unknown'}`);
     const pack = agency.teaching.contextPack('How should a verification report cite output?', { agentId: 'lumen', privacy: 'private' });
     if (!pack.text.includes('verification reports')) throw new Error('teaching does not inject into private-run prompt context');

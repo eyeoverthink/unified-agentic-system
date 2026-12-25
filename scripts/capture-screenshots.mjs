@@ -184,6 +184,20 @@ async function seedDemoData(agency) {
     fixture.close();
   } catch { /* screenshot seeding is best-effort */ }
 
+  // Seed a genuine Media Editing job: ffmpeg-generated source, real trim through the engine —
+  // the screenshot shows a probe-verified finished job with its argv.
+  try {
+    const { execFileSync } = await import('node:child_process');
+    const srcFile = path.join(agency.cfg.home, 'edit-demo-src.mp4');
+    execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'testsrc=duration=4:size=320x240:rate=10',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+      '-c:v', 'libx264', '-c:a', 'aac', '-shortest', srcFile], { timeout: 60000 });
+    const imported = agency.mediaAssets.importFile(srcFile, { title: 'capture-demo-clip.mp4' });
+    await agency.editing.run({ operation: 'trim', inputs: [imported.asset.id], params: { start: 1, end: 2.5 } });
+    await agency.editing.run({ operation: 'extract-audio', inputs: [imported.asset.id], params: {} });
+  } catch { /* screenshot seeding is best-effort */ }
+
   // Seed a realistic Absorb evidence row for the visual tour. These rows are demo fixtures;
   // the executable verification scripts prove the live capture path separately.
   try {
@@ -355,6 +369,7 @@ async function main() {
       { id: 'deploy', file: '20-deploy.png' },
       { id: null, file: '21-field-advisor.png', advisor: true },
       { id: 'studio', file: '22-capture-studio.png' },
+      { id: 'editing', file: '23-media-editing.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },

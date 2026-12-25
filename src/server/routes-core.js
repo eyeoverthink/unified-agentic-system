@@ -460,6 +460,23 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     targetId: need(body.targetId, 'targetId required'), actor: 'operator',
   }));
 
+  // ---------- Media editing ----------
+  add('GET', '/api/editing', () => ({
+    jobs: a.editing.listJobs({ limit: 30 }),
+    capabilities: a.editing.capabilities(),
+    boundary: 'one-shot clip transforms through real ffmpeg — not a timeline editor: no tracks, no transitions, no effects stack, no preview rendering; the exact ffmpeg argv is stored per job',
+  }));
+  add('POST', '/api/editing/run', async ({ body }) => a.editing.run({
+    operation: need(body.operation, 'operation required'),
+    inputs: Array.isArray(body.inputs) ? body.inputs : [],
+    params: body.params && typeof body.params === 'object' ? body.params : {},
+    actor: 'operator',
+  }));
+  add('POST', '/api/editing/probe', async ({ body }) => {
+    const out = await a.editing.run({ operation: 'probe', inputs: [need(body.input, 'input required')], actor: 'operator' });
+    return out.job;
+  });
+
   // ---------- Capture studio ----------
   add('GET', '/api/studio', async () => ({
     scenes: a.studio.listScenes(),

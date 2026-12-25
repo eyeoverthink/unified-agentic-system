@@ -298,6 +298,7 @@ npm run verify:ouroboros
 npm run verify:deploy
 npm run verify:advisor      # field advisor: recognition, field specificity, honest toggle
 npm run verify:studio       # capture studio: real ffmpeg composite, honest timing, probe-verified mp4
+npm run verify:editing      # media editing: clip operations, duration honesty, provenance assets
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

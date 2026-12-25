@@ -435,6 +435,12 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     mutation: body.mutation || null, mutationLabel: body.label || '', actor: 'operator',
   }));
 
+  // ---------- Field advisor ----------
+  add('POST', '/api/advise', async ({ body }) => {
+    const { advise } = await import('../advisor/engine.js');
+    return advise({ text: typeof body.text === 'string' ? body.text : '', context: typeof body.context === 'string' ? body.context : '' });
+  });
+
   // ---------- Continuous deployment ----------
   add('GET', '/api/deploy', () => ({
     targets: a.deploy.listTargets(),

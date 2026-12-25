@@ -96,6 +96,7 @@ import { OuroborosLoop } from './ouroboros/loop.js';
 import { registerOuroborosTools } from './ouroboros/tools.js';
 import { DeployEngine } from './deploy/engine.js';
 import { registerDeployTools } from './deploy/tools.js';
+import { registerAdvisorTools } from './advisor/tools.js';
 import { CompanionServer } from './companion/server.js';
 import { CreationRegistry } from './creations/registry.js';
 import { SnapshotEngine } from './creations/snapshots.js';
@@ -529,6 +530,7 @@ export class Agency {
     registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });
     registerOuroborosTools(this.tools, { ouroboros: this.ouroboros });
     registerDeployTools(this.tools, { deploy: this.deploy });
+    registerAdvisorTools(this.tools);
     registerWorkflowTools(this.tools, { workflows: this.workflows });
     registerSchedulerTools(this.tools, { scheduler: this.automation.scheduler });
     const m5RegistryAdapter = {

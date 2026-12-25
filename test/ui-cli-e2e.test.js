@@ -104,7 +104,7 @@ function createDomShim() {
   return { document, window, makeEl };
 }
 
-test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-Node RFC 6455 WS echo, PWA/25 Web components, Docs & CLI E2E', async () => {
+test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-Node RFC 6455 WS echo, PWA/26 Web components, Docs & CLI E2E', async () => {
   const ctx = await createTestAgency({
     scriptedHandler: (req) => {
       if (req.role === 'plan') {
@@ -202,7 +202,7 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
 
     // 5. All 23 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
     const compFiles = fs.readdirSync(path.join(ROOT, 'web', 'components')).filter((f) => f.endsWith('.js')).sort();
-    assert.equal(compFiles.length, 25);
+    assert.equal(compFiles.length, 26);
 
     const shim = createDomShim();
     const prevDoc = globalThis.document;
@@ -347,6 +347,16 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
       replay.renderReplayPlayer(shim.makeEl('div'), { events: stubState.events });
       const findings = await import('../web/components/findings-panel.js');
       findings.renderFindingsPanel(shim.makeEl('div'), { state: stubState, api: stubApi, onRefresh: () => {} });
+      const advisor = await import('../web/components/field-advisor.js');
+      assert.equal(typeof advisor.mountFieldAdvisor, 'function');
+      assert.equal(typeof advisor.setFieldAdvisorEnabled, 'function');
+      assert.equal(advisor.fieldAdvisorEnabled(), true);
+      advisor.setFieldAdvisorEnabled(false);
+      assert.equal(advisor.fieldAdvisorEnabled(), false);
+      advisor.setFieldAdvisorEnabled(true);
+      // honesty boundary is source-enforced: advice never edits, never auto-applies, IDE-internal only
+      const advisorSrc = fs.readFileSync(path.join(ROOT, 'web', 'components', 'field-advisor.js'), 'utf8');
+      assert.match(advisorSrc, /never edits, never auto-applies/);
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;

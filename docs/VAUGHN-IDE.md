@@ -296,6 +296,7 @@ npm run verify:ouroboros
 
 # Continuous deployment — green kept, sabotage rolled back to the exact pre-deploy ref
 npm run verify:deploy
+npm run verify:advisor      # field advisor: recognition, field specificity, honest toggle
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

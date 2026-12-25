@@ -147,10 +147,21 @@ async function main() {
       document.getElementById('at-teach-btn').click();
       return true;
     })()`);
-    const taught = await waitFor(cdp, `document.getElementById('at-teaching-rows')?.innerText.includes('verification reports')`, 8000);
+    // The teach operation awaits the signed memory mirror inline, and the mirror's embedding
+    // generation can cold-load the local embed model for tens of seconds. The UI rows re-render
+    // only after the POST completes, so the wait must match the real cold-start cost — the same
+    // reality the server-side mirror poll below already documents.
+    const taught = await waitFor(cdp, `document.getElementById('at-teaching-rows')?.innerText.includes('verification reports')`, 35000);
     if (!taught) {
-      const debug = await evaluate(cdp, `document.getElementById('at-output')?.textContent`);
-      throw new Error(`UI teaching did not appear: ${debug}`);
+      const debug = await evaluate(cdp, `JSON.stringify({
+        output: document.getElementById('at-output')?.textContent,
+        btnDisabled: document.getElementById('at-teach-btn')?.disabled,
+        btnExists: !!document.getElementById('at-teach-btn'),
+        stmtValue: (document.getElementById('at-teach-statement')?.value || '').slice(0, 40),
+        rowsLen: (document.getElementById('at-teaching-rows')?.innerText || '').length,
+      })`);
+      const serverRow = agency.teaching.list().find((x) => x.statement.includes('verification reports'));
+      throw new Error(`UI teaching did not appear: ${debug} | server-side row exists: ${!!serverRow}`);
     }
 
     // 4. Retrieval measurement with scripted prompt override.

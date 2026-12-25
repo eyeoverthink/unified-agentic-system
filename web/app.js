@@ -22,6 +22,7 @@ import { renderHud } from './components/hud.js';
 import { mountDevinSessionPane } from './components/session-pane.js';
 import { mountPlanView } from './components/plan-view.js';
 import { mountQuickInputPalette, COMMANDS } from './components/command-palette.js';
+import { mountFieldAdvisor, setFieldAdvisorEnabled, fieldAdvisorEnabled } from './components/field-advisor.js';
 import { renderReplayPlayer } from './components/replay-player.js';
 import { renderFindingsPanel } from './components/findings-panel.js';
 
@@ -412,6 +413,17 @@ async function bootUi() {
   const paletteBtn = document.getElementById('open-palette-btn');
   if (paletteBtn) paletteBtn.textContent = `⌘K Command Palette (${COMMANDS.length})`;
   paletteBtn?.addEventListener('click', () => palette.open());
+
+  // Field advisor: always-on inline recognition+advice for every text field in the workbench.
+  mountFieldAdvisor({ api });
+  const advisorToggle = document.getElementById('advisor-toggle');
+  if (advisorToggle) {
+    advisorToggle.addEventListener('click', () => {
+      setFieldAdvisorEnabled(!fieldAdvisorEnabled());
+      advisorToggle.classList.toggle('active', fieldAdvisorEnabled());
+      advisorToggle.textContent = fieldAdvisorEnabled() ? 'Advisor on' : 'Advisor off';
+    });
+  }
   globalThis.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();

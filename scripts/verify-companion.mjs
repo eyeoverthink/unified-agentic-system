@@ -120,6 +120,11 @@ async function main() {
     const honesty = await evaluate(operatorCdp, `document.body.innerText.includes('can never become operator tokens')`);
     if (!honesty) throw new Error('companion honesty boundary not visible in operator UI');
 
+    // cp-status renders in the loading skeleton before the status fetch completes; the start
+    // button only exists after it. Wait for the button itself — clicking with optional chaining
+    // before it exists is a silent no-op, not a verification of anything.
+    const btnReady = await waitFor(operatorCdp, `!!document.getElementById('cp-start-btn')`, 8000);
+    if (!btnReady) throw new Error('companion start button never rendered');
     await evaluate(operatorCdp, `document.getElementById('cp-start-btn')?.click()`);
     const started = await waitFor(operatorCdp, `(document.getElementById('cp-status')?.innerText || '').includes('LAN surface live')`, 8000);
     if (!started) {

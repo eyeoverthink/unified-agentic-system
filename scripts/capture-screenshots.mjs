@@ -330,6 +330,7 @@ async function main() {
       { id: 'companion', file: '18-companion.png' },
       { id: 'ouroboros', file: '19-ouroboros.png' },
       { id: 'deploy', file: '20-deploy.png' },
+      { id: null, file: '21-field-advisor.png', advisor: true },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -340,10 +341,33 @@ async function main() {
     ];
 
     for (const tab of tabs) {
+      if (!tab.advisor) {
+        await cdp.send('Runtime.evaluate', {
+          expression: `(() => { const el = document.getElementById('intent-input'); if (el && el.value) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); el.blur(); } return true; })()`,
+        });
+      }
       if (tab.id) {
         await cdp.send('Runtime.evaluate', {
           expression: `window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; document.querySelector('.nav-btn[data-tab="${tab.id}"]')?.click()`,
         });
+      }
+      if (tab.advisor) {
+        // genuine advisor capture: real cron content in the real intent field, real recognition
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.querySelector('.nav-btn[data-tab="scott-os"]')?.click()`,
+        });
+        await sleep(500);
+        await cdp.send('Runtime.evaluate', {
+          expression: `(() => { const el = document.getElementById('intent-input'); el.focus(); el.value = '0 3 * * *'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`,
+        });
+        for (let i = 0; i < 25; i++) {
+          const shown = await cdp.send('Runtime.evaluate', {
+            expression: `document.getElementById('field-advisor-popover')?.style.display === 'block' && (document.getElementById('field-advisor-popover')?.innerText || '').includes('03:00')`,
+            returnByValue: true,
+          });
+          if (shown?.result?.value) break;
+          await sleep(200);
+        }
       }
       if (tab.id === 'ide') {
         for (let i = 0; i < 20; i++) {

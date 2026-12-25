@@ -525,6 +525,29 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     return { outputAsset: result.outputAsset, durationMath: result.durationMath, compile: result.compile };
   });
 
+  // ---------- TLS termination ----------
+  add('GET', '/api/tls', () => ({
+    ca: a.localCA.exists() ? a.localCA.inspect(a.localCA.caPaths().cert) : null,
+    certs: a.localCA.list(),
+    proxies: a.tlsProxy.list(),
+    capabilities: a.tlsProxy.capabilities(),
+  }));
+  add('GET', '/api/tls/ca.pem', ({ res }) => {
+    if (!a.localCA.exists()) throw new Error('no CA yet');
+    res.writeHead(200, { 'content-type': 'application/x-pem-file' });
+    res.end(fs.readFileSync(a.localCA.caPaths().cert));
+  });
+  add('POST', '/api/tls/ca', ({ body }) => {
+    const res2 = a.localCA.create({ ...body, actor: 'operator' });
+    return { fingerprint: res2.info.fingerprint, subject: res2.info.subject, notAfter: res2.info.notAfter };
+  });
+  add('POST', '/api/tls/certs', ({ body }) => {
+    const res2 = a.localCA.issue({ ...body, actor: 'operator' });
+    return { name: res2.name, fingerprint: res2.info.fingerprint, issuer: res2.info.issuer, notAfter: res2.info.notAfter };
+  });
+  add('POST', '/api/tls/proxies', async ({ body }) => a.tlsProxy.start({ ...body, actor: 'operator' }));
+  add('POST', '/api/tls/proxies/:id/stop', async ({ params }) => a.tlsProxy.stop(params.id, 'operator'));
+
   // ---------- Fabrication workbench ----------
   add('GET', '/api/fabrication', () => ({ capabilities: a.fabrication.capabilities() }));
   add('POST', '/api/fabrication/generate', async ({ body }) => {

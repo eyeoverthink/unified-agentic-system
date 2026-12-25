@@ -39,6 +39,7 @@
     "verify:mail": "node scripts/verify-mail.mjs",
     "verify:timeline": "node scripts/verify-timeline.mjs",
     "verify:music": "node scripts/verify-music.mjs",
+    "verify:tls": "node scripts/verify-tls.mjs",
     "verify:all": "node scripts/verify-all.mjs",
     "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
   },

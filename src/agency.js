@@ -104,6 +104,9 @@ import { TimelineEngine } from './media/timeline.js';
 import { registerTimelineTools } from './media/timeline-tools.js';
 import { MusicEngine } from './music/engine.js';
 import { registerMusicTools } from './music/tools.js';
+import { LocalCA } from './net/ca.js';
+import { TlsProxyEngine } from './net/tls-proxy.js';
+import { registerTlsTools } from './net/tls-tools.js';
 import { HostEngine } from './hosting/engine.js';
 import { registerHostingTools } from './hosting/tools.js';
 import { FabricationEngine } from './fabrication/engine.js';
@@ -398,6 +401,8 @@ export class Agency {
     this.editing = new MediaEditing({ home: this.cfg.home, store: this.store, assets: this.mediaAssets, ledger: this.ledger, bus: this.bus, ffmpegPath: this.cfg.studio?.ffmpeg, ffprobePath: this.cfg.studio?.ffprobe });
     this.timeline = new TimelineEngine({ home: this.cfg.home, store: this.store, assets: this.mediaAssets, editing: this.editing, ledger: this.ledger, bus: this.bus });
     this.music = new MusicEngine({ home: this.cfg.home, store: this.store, assets: this.mediaAssets, ledger: this.ledger, bus: this.bus });
+    this.localCA = new LocalCA({ home: this.cfg.home, store: this.store, ledger: this.ledger });
+    this.tlsProxy = new TlsProxyEngine({ home: this.cfg.home, store: this.store, ca: this.localCA, ledger: this.ledger, bus: this.bus });
     this.hosting = new HostEngine({ store: this.store, ledger: this.ledger, bus: this.bus });
     const weightsHome = path.join(this.cfg.home, 'weights');
     fs.mkdirSync(weightsHome, { recursive: true });
@@ -555,6 +560,7 @@ export class Agency {
     registerEditingTools(this.tools, { editing: this.editing });
     registerTimelineTools(this.tools, { timeline: this.timeline });
     registerMusicTools(this.tools, { music: this.music });
+    registerTlsTools(this.tools, { ca: this.localCA, tlsProxy: this.tlsProxy });
     registerHostingTools(this.tools, { hosting: this.hosting });
     registerFabricationTools(this.tools, { fabrication: this.fabrication });
     registerMailTools(this.tools, { mail: this.mail });
@@ -873,6 +879,7 @@ export class Agency {
   }
 
   async shutdown() {
+    await this.tlsProxy?.shutdown().catch(() => {});
     for (const t of this.timers) clearInterval(t);
     this.timers.length = 0;
     this.automation.scheduler.stop();

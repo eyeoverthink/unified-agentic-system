@@ -283,6 +283,18 @@ async function seedDemoData(agency) {
     musicSongCaptureId = etude.id;
   } catch (e) { console.log('music seed skipped:', e.message); }
 
+  // Seed genuine TLS state: real CA + service cert + proxy in front of a live backend —
+  // the screenshot shows real certificate fingerprints and a listening proxy.
+  try {
+    if (!agency.localCA.exists()) agency.localCA.create({ commonName: 'Scott OS Demo CA', actor: 'operator' });
+    if (!agency.localCA.list().some((c) => c.name === 'demo-web')) {
+      agency.localCA.issue({ name: 'demo-web', sans: ['localhost', '127.0.0.1'], actor: 'operator' });
+    }
+    const demoBackend = (await import('node:http')).createServer((req, res) => res.end('demo backend behind tls'));
+    await new Promise((r) => demoBackend.listen(0, '127.0.0.1', r));
+    await agency.tlsProxy.start({ certName: 'demo-web', listenPort: 0, backendPort: demoBackend.address().port, actor: 'operator' });
+  } catch (e) { console.log('tls seed skipped:', e.message); }
+
   // Seed a genuine hosted service: real node child process serving real bytes, started and
   // probed healthy — the screenshot shows live supervised state.
   let hostedPort = null;
@@ -394,6 +406,7 @@ http.createServer((req, res) => {
 }
 
 async function main() {
+  let captureComplete = false;
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-shot-home-'));
   const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-shot-edge-'));
   const agency = new Agency({ home: tmpHome, port: 0, edge: { enabled: false }, dream: { enabled: false }, autonomy: { enabled: false } });
@@ -495,6 +508,7 @@ async function main() {
       { id: 'mail', file: '26-mail-hosting.png' },
       { id: 'timeline', file: '27-timeline-editing.png' },
       { id: 'music', file: '28-music-production.png' },
+      { id: 'tls', file: '29-tls-termination.png' },
       { id: 'swarm', file: '02-swarm-board.png' },
       { id: 'workflows', file: '03-workflow-canvas.png' },
       { id: 'mcp-apps', file: '04-mcp-apps-host.png' },
@@ -718,14 +732,21 @@ async function main() {
       fs.writeFileSync(outPath, Buffer.from(shot.data, 'base64'));
       console.log(`Captured ${tab.file} (${Math.round((shot.data.length * 0.75) / 1024)} KB)`);
     }
+    captureComplete = true;
   } finally {
     if (cdp) cdp.close();
     try { edge.kill(); } catch { /* ignore */ }
-    await new Promise((r) => server.close(r));
+    // the workbench holds keep-alive SSE/WS connections — close them or close() hangs forever
+    try { server.closeAllConnections?.(); server.closeIdleConnections?.(); } catch { /* ignore */ }
+    await Promise.race([new Promise((r) => server.close(r)), sleep(3000)]);
     await agency.shutdown();
     await sleep(300);
-    fs.rmSync(tmpHome, { recursive: true, force: true });
-    fs.rmSync(tmpProfile, { recursive: true, force: true });
+    try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(tmpProfile, { recursive: true, force: true }); } catch { /* ignore */ }
+    // all shots are written at this point — Windows edge.kill orphans renderer children that
+    // can hold sockets open; exit explicitly rather than zombie (same class as verify-studio).
+    // exitCode is non-zero if the catch in main() already marked a failure — never masked.
+    process.exit(process.exitCode || (captureComplete ? 0 : 1));
   }
 }
 

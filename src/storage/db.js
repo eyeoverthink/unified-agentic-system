@@ -1179,6 +1179,21 @@ export const MIGRATIONS = [
 
   CREATE INDEX IF NOT EXISTS timeline_clips_tl ON timeline_clips(timeline_id, track, position_ms);
   `,
+
+  // v28: TLS termination — reverse proxies fronting loopback backends with local-CA certs
+  `
+  CREATE TABLE IF NOT EXISTS tls_proxies (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    cert_name TEXT NOT NULL,
+    listen_port INTEGER NOT NULL,
+    backend_host TEXT NOT NULL,
+    backend_port INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'listening',
+    created TEXT NOT NULL,
+    actor TEXT NOT NULL
+  );
+  `,
 ];
 
 export class Store {

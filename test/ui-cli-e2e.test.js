@@ -202,7 +202,7 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
 
     // 5. All 32 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
     const compFiles = fs.readdirSync(path.join(ROOT, 'web', 'components')).filter((f) => f.endsWith('.js')).sort();
-    assert.equal(compFiles.length, 33);
+    assert.equal(compFiles.length, 34);
 
     const shim = createDomShim();
     const prevDoc = globalThis.document;
@@ -396,6 +396,12 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
       mu.renderMusicHub(muEl, { state: stubState, api: stubApi, onRefresh: () => {} });
       assert.match(muEl.innerHTML, /song title/);
       assert.match(muEl.innerHTML, /no MIDI hardware/);
+
+      const tlsHub = await import('../web/components/tls-hub.js');
+      const tlsEl = shim.makeEl('div');
+      tlsHub.renderTlsHub(tlsEl, { state: stubState, api: stubApi, onRefresh: () => {} });
+      assert.match(tlsEl.innerHTML, /cert name/);
+      assert.match(tlsEl.innerHTML, /self-signed/);
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;

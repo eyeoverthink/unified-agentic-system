@@ -27,6 +27,7 @@ const LANES = [
   { id: 'mail', script: 'scripts/verify-mail.mjs', lane: 'Mail hosting: byte-level SMTP/IMAP socket conversations + anti-relay invariant' },
   { id: 'timeline', script: 'scripts/verify-timeline.mjs', lane: 'Timeline editing: filter_complex compilation + byte-verified frame compositing' },
   { id: 'music', script: 'scripts/verify-music.mjs', lane: 'Music production: exact PCM synthesis + byte-verified frequency proof' },
+  { id: 'tls', script: 'scripts/verify-tls.mjs', lane: 'TLS termination: real x509 CA + byte-verified TLS proxy proofs' },
 ];
 
 function run(command, args) {

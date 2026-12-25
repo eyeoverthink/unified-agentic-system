@@ -304,6 +304,7 @@ npm run verify:fabrication  # fabrication: exact mesh analysis, parametric STL, 
 npm run verify:mail         # mail hosting: byte-level SMTP/IMAP socket conversations, anti-relay invariant
 npm run verify:timeline     # timeline: byte-verified filter_complex compilation, frame color proof, exact duration math
 npm run verify:music        # music: exact PCM synthesis, A440 frequency byte proof, artifact playback
+npm run verify:tls          # tls: openssl x509 artifacts, TLS 1.3 handshake byte proof, rejection negatives
 
 # Optional controlled qwen3 knowledge-extraction proof
 npm run verify:absorb -- --neural

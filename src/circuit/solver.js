@@ -3,8 +3,9 @@
 // frequency-domain phasor analysis (complex arithmetic, reactive elements R/L/C).
 // The linear algebra is IEEE-double deterministic — identical inputs produce
 // byte-identical outputs because the operation order is fixed.
-// Honest boundary: linear elements only — no transients, no nonlinear elements
-// (diodes/transistors), no PCB layout. Refuses what it cannot solve exactly.
+// Honest boundary: DC nonlinear solving covers Shockley diodes via Newton-Raphson
+// companion modeling (byte-deterministic, fixed operation order); no transistors yet,
+// no transients, no PCB layout. Refuses what it cannot solve exactly.
 
 export class CircuitError extends Error {}
 
@@ -27,8 +28,8 @@ export function parseNetlist(text) {
     const tok = raw.split(/\s+/);
     const kind = tok[0][0].toUpperCase();
     const name = tok[0];
-    if (!'RVICL'.includes(kind)) {
-      throw new CircuitError(`line ${ln + 1}: element "${name}" — only R/V/I/C/L are solvable in this lane; no diodes/transistors/nonlinear elements`);
+    if (!'RVICLD'.includes(kind)) {
+      throw new CircuitError(`line ${ln + 1}: element "${name}" — R/V/I/C/L/D are solvable in this lane; transistors and other elements honestly refuse`);
     }
     if (tok.length < 4) throw new CircuitError(`line ${ln + 1}: "${raw}" needs two nodes and a value`);
     const [a, b] = [tok[1], tok[2]];
@@ -36,10 +37,18 @@ export function parseNetlist(text) {
     if (kind === 'R' && !(value > 0)) throw new CircuitError(`line ${ln + 1}: resistance must be positive, got ${value}`);
     if ((kind === 'C' || kind === 'L') && !(value > 0)) throw new CircuitError(`line ${ln + 1}: ${kind === 'C' ? 'capacitance' : 'inductance'} must be positive, got ${value}`);
     if ('VI'.includes(kind) && !Number.isFinite(value)) throw new CircuitError(`line ${ln + 1}: bad value`);
+    let emissionN = 1;
+    if (kind === 'D') {
+      if (!(value > 0)) throw new CircuitError(`line ${ln + 1}: diode saturation current Is must be positive, got ${value}`);
+      if (tok.length >= 5) {
+        emissionN = parseValue(tok[4], ln + 1);
+        if (!(emissionN >= 0.5 && emissionN <= 2)) throw new CircuitError(`line ${ln + 1}: emission coefficient must be 0.5..2 — physical silicon, honestly bounded, got ${emissionN}`);
+      }
+    }
     for (const n of [a, b]) {
       if (!isGround(n)) nodes.add(n);
     }
-    components.push({ kind, name, a, b, value });
+    components.push({ kind, name, a, b, value, emissionN: kind === 'D' ? emissionN : undefined });
   }
   if (components.length === 0) throw new CircuitError('empty netlist — nothing to solve');
   return { components, nodes };
@@ -127,19 +136,113 @@ export function solveDc(netlistText) {
     }
   }
 
-  const x = solveLinear(A, z);
+  const diodes = components.filter((c) => c.kind === 'D');
+
+  const solveStamped = (diodeState) => {
+    // fresh matrices each iteration — stamping is additive, never incremental
+    const Ai = Array.from({ length: size }, () => new Array(size).fill(0));
+    const zi = new Array(size).fill(0);
+    for (const c of components) {
+      const ia = idx(c.a);
+      const ib = idx(c.b);
+      if (c.kind === 'R') {
+        const g = 1 / c.value;
+        if (ia >= 0) Ai[ia][ia] += g;
+        if (ib >= 0) Ai[ib][ib] += g;
+        if (ia >= 0 && ib >= 0) { Ai[ia][ib] -= g; Ai[ib][ia] -= g; }
+      } else if (c.kind === 'I') {
+        if (ia >= 0) zi[ia] -= c.value;
+        if (ib >= 0) zi[ib] += c.value;
+      } else if (c.kind === 'V') {
+        const k = n + vsrcs.indexOf(c);
+        if (ia >= 0) { Ai[ia][k] += 1; Ai[k][ia] += 1; }
+        if (ib >= 0) { Ai[ib][k] -= 1; Ai[k][ib] -= 1; }
+        zi[k] += c.value;
+      } else if (c.kind === 'D') {
+        // Shockley companion model at the iteration's operating point:
+        // exact tangent conductance Gd plus equivalent current source Ieq = I(Vd) - Gd*Vd.
+        // exponent limited at 40 — beyond it the exp is physically meaningless (junction
+        // limiting), stated honestly here rather than silently producing Inf/NaN.
+        const vd = diodeState.get(c.name) ?? 0;
+        const nvt = c.emissionN * VT;
+        const arg = Math.min(vd / nvt, 40);
+        const ev = Math.exp(arg);
+        const gd = (c.value / nvt) * ev;
+        const id = c.value * (ev - 1);
+        const ieq = id - gd * vd;
+        if (ia >= 0) Ai[ia][ia] += gd;
+        if (ib >= 0) Ai[ib][ib] += gd;
+        if (ia >= 0 && ib >= 0) { Ai[ia][ib] -= gd; Ai[ib][ia] -= gd; }
+        // companion current source: Ieq flows from anode to cathode internally — same stamp as I
+        if (ia >= 0) zi[ia] -= ieq;
+        if (ib >= 0) zi[ib] += ieq;
+      }
+    }
+    return solveLinear(Ai, zi);
+  };
+
+  let x;
+  let iterations = 0;
+  if (diodes.length === 0) {
+    x = solveLinear(A, z);
+  } else {
+    // Newton-Raphson: fixed operation order per iteration, fixed initial state —
+    // byte-deterministic on the same IEEE-double platform, exactly like the linear solve.
+    const state = new Map(diodes.map((d) => [d.name, 0]));
+    let prev = null;
+    const MAX_ITER = 1000;
+    for (; iterations < MAX_ITER; iterations++) {
+      x = solveStamped(state);
+      let maxDelta = 0;
+      const next = new Map();
+      for (const d of diodes) {
+        const va = isGround(d.a) ? 0 : x[nodeIndex.get(d.a)];
+        const vb = isGround(d.b) ? 0 : x[nodeIndex.get(d.b)];
+        next.set(d.name, va - vb);
+      }
+      if (prev != null) {
+        for (let i = 0; i < n; i++) maxDelta = Math.max(maxDelta, Math.abs(x[i] - prev[i]));
+        if (maxDelta < 1e-9) { iterations++; break; }
+      }
+      for (const [k, v] of next) state.set(k, v);
+      prev = x;
+    }
+    if (iterations >= MAX_ITER) {
+      const res = prev ? Math.max(...diodes.map((d) => {
+        const va = isGround(d.a) ? 0 : x[nodeIndex.get(d.a)];
+        const vb = isGround(d.b) ? 0 : x[nodeIndex.get(d.b)];
+        const nvt = d.emissionN * VT;
+        return Math.abs((va - vb) - (state.get(d.name) ?? 0));
+      })) : Infinity;
+      throw new CircuitError(`nonlinear solve did not converge in ${MAX_ITER} iterations (residual ${res}) — honest refusal rather than an approximate operating point presented as exact`);
+    }
+  }
+
   const nodeVoltages = {};
   for (const node of nodeList) nodeVoltages[node] = x[nodeIndex.get(node)];
   const sourceCurrents = {};
   vsrcs.forEach((c, i) => { sourceCurrents[c.name] = x[n + i]; });
+  const diodeStates = {};
+  for (const d of diodes) {
+    const va = isGround(d.a) ? 0 : x[nodeIndex.get(d.a)];
+    const vb = isGround(d.b) ? 0 : x[nodeIndex.get(d.b)];
+    const vd = va - vb;
+    const nvt = d.emissionN * VT;
+    diodeStates[d.name] = { vd, id: d.value * (Math.exp(Math.min(vd / nvt, 40)) - 1) };
+  }
   return {
     nodeVoltages,
     sourceCurrents,
+    diodeStates,
+    nonlinearIterations: diodes.length ? iterations : 0,
     nodeCount: n,
     voltageSourceCount: m,
     componentCount: components.length,
   };
 }
+
+// thermal voltage fixed at the documented 300K reference — not temperature-variable in this lane
+export const VT = 25.85e-3;
 
 /** Series/parallel sanity helpers for verification and UI display. */
 export function voltageDivider(vin, r1, r2) {
@@ -201,6 +304,10 @@ export function solveAc(netlistText, frequencyHz) {
     throw new CircuitError(`AC analysis needs a positive frequency in Hz, got ${frequencyHz} — frequency zero is the DC problem, and this lane keeps DC and AC separate honestly`);
   }
   const { components, nodes } = parseNetlist(netlistText);
+  const nonlinear = components.find((c) => c.kind === 'D');
+  if (nonlinear) {
+    throw new CircuitError(`${nonlinear.name}: diodes are nonlinear — phasor analysis of a nonlinear element is physically meaningless, not an approximation. Solve the DC operating point honestly, or remove the diode.`);
+  }
   const omega = 2 * Math.PI * frequencyHz;
   const nodeList = [...nodes].sort();
   const nodeIndex = new Map(nodeList.map((n, i) => [n, i]));

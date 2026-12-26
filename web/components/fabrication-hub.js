@@ -272,7 +272,7 @@ artifact: ${res.filePath}`);
             <span class="sky-pill ok">real parametric STL generation</span>
             <span class="sky-pill ok">wireframe from real triangles</span>
             <span class="sky-pill ok">MNA circuit solver — exact linear DC</span>
-            <span class="sky-pill warn">no supports/retraction/brim · no booleans · no PCB layout · no nonlinear/transient circuits</span>
+            <span class="sky-pill warn">no supports/retraction/brim · no booleans · no PCB layout · no transistors/transient circuits</span>
           </div>
           <p class="at-note">Generate simple parametric parts as real binary STL files (registered as creations), analyze meshes with exact signed-volume math and edge-manifold watertightness validation, and measure G-code toolpaths. Broken meshes are reported, never silently repaired. The slicer is planar and honest: perimeters + alternating scanline infill, exact layer math, byte-deterministic output — no supports, retraction tuning, brim, or adaptive layers.</p>
         </section>
@@ -310,8 +310,8 @@ artifact: ${res.filePath}`);
         </section>
 
         <section class="sky-panel">
-          <h3>Circuit design <span class="sky-pill warn">linear elements only · DC + AC phasor · no nonlinear · no PCB layout</span></h3>
-          <p class="at-note">SPICE-like netlist, solved by exact Modified Nodal Analysis — IEEE-double deterministic: same netlist, byte-identical solution. Elements: <code>R</code> resistor, <code>C</code> capacitor, <code>L</code> inductor (reactives: AC only — the DC solver refuses them honestly), <code>V</code> voltage source, <code>I</code> current source; node <code>0</code>/<code>GND</code> is ground; suffixes k/meg/m/u/n/g/p. Artifacts: .cir netlist, sha256-ledgered solution JSON, KiCad-compatible .net export. AC sources are zero-phase phasors (documented simplification). No transients, diodes/transistors, or graphical capture — floating nodes refuse loudly.</p>
+          <h3>Circuit design <span class="sky-pill warn">linear + diode nonlinear DC · AC phasor · no transistors · no PCB layout</span></h3>
+          <p class="at-note">SPICE-like netlist, solved by exact Modified Nodal Analysis — IEEE-double deterministic: same netlist, byte-identical solution. Elements: <code>R</code> resistor, <code>C</code> capacitor, <code>L</code> inductor (reactives: AC only — the DC solver refuses them honestly), <code>V</code> voltage source, <code>I</code> current source, <code>D</code> diode (anode cathode Is [n]); node <code>0</code>/<code>GND</code> is ground; suffixes k/meg/m/u/n/g/p. Artifacts: .cir netlist, sha256-ledgered solution JSON, KiCad-compatible .net export. AC sources are zero-phase phasors (documented simplification). Diodes solve exactly (Newton-Raphson, KVL-residual verified); no transients, transistors, or graphical capture — floating nodes refuse loudly.</p>
           <div class="stu-form">
             <label>Netlist <textarea id="ckt-netlist" data-ckt-busy rows="5" style="width:100%;font-family:monospace">V1 in 0 9
 R1 in out 1k

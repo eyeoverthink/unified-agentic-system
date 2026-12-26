@@ -60,8 +60,7 @@ test('RUB-CKT-01: MNA solver matches analytic truth for dividers, parallel netwo
 });
 
 test('RUB-CKT-02: honest refusals — nonlinear elements, floating nodes, malformed input', () => {
-  assert.throws(() => solveDc('D1 a 0 0.7\n'), /no diodes\/transistors\/nonlinear elements/, 'diodes refuse with the boundary named');
-  assert.throws(() => solveDc('Q1 a b c 1\n'), /no diodes\/transistors\/nonlinear elements/, 'transistors refuse');
+  assert.throws(() => solveDc('Q1 a b c 1\n'), /transistors and other elements honestly refuse/, 'transistors still refuse by name — only diodes are nonlinear-solvable');
   assert.throws(() => solveDc('C1 a 0 1u\n'), /reactive elements belong to AC analysis/, 'capacitors in DC refuse honestly — they belong to AC analysis');
   assert.throws(() => solveDc('V1 in 0 9\nR1 a b 1k\n'), /singular/, 'floating network refuses');
   assert.throws(() => solveDc('R1 in 0 -5\nV1 in 0 9\n'), /positive/, 'negative resistance refuses');
@@ -146,9 +145,9 @@ test('RUB-CKT-05: AC honesty — DC refuses reactive elements with the reason, f
     'node dangling on a current source (zero admittance row) refuses loudly',
   );
   assert.throws(
-    () => parseNetlist('V1 in 0 1\nD1 in 0 0.7\n'),
-    /no diodes\/transistors\/nonlinear elements/,
-    'nonlinear elements refuse by name',
+    () => solveAc('V1 in 0 1\nD1 in 0 1e-14\n', 100),
+    /nonlinear/,
+    'AC refuses diodes honestly — phasor analysis of nonlinear elements is meaningless',
   );
   // artifacts: engine.solveAc writes the bundle and ledger evidence
   const { engine, store, cleanup } = fixture();
@@ -166,4 +165,47 @@ test('RUB-CKT-05: AC honesty — DC refuses reactive elements with the reason, f
   } finally {
     cleanup();
   }
+});
+
+test('RUB-CKT-06: nonlinear diodes — Newton-Raphson exact vs KVL substitution, byte-deterministic, reverse bias, series symmetry, AC refusal honest', async () => {
+  const { solveDc, solveAc, VT } = await import('../src/circuit/solver.js');
+
+  // forward conduction: solution substituted back into KVL + Shockley must satisfy both exactly
+  const r = solveDc('V1 in 0 5\nR1 in out 1k\nD1 out 0 1e-14');
+  const vd = r.diodeStates.D1.vd;
+  const id = r.diodeStates.D1.id;
+  assert.ok(Math.abs(vd + id * 1000 - 5) < 1e-9, `KVL residual exact: ${Math.abs(vd + id * 1000 - 5)}`);
+  const shockley = 1e-14 * (Math.exp(vd / VT) - 1);
+  assert.ok(Math.abs(id - shockley) / id < 1e-9, `Shockley self-consistency exact: rel err ${Math.abs(id - shockley) / id}`);
+  assert.ok(vd > 0.6 && vd < 0.8, `silicon forward drop physically correct: ${vd}`);
+  assert.ok(r.nonlinearIterations > 0 && r.nonlinearIterations <= 1000, `converged honestly in ${r.nonlinearIterations} iterations`);
+
+  // byte-deterministic across independent solves
+  const r2 = solveDc('V1 in 0 5\nR1 in out 1k\nD1 out 0 1e-14');
+  assert.equal(JSON.stringify(r.nodeVoltages), JSON.stringify(r2.nodeVoltages), 'node voltages byte-identical');
+  assert.equal(JSON.stringify(r.diodeStates), JSON.stringify(r2.diodeStates), 'diode states byte-identical');
+
+  // reverse bias: diode blocks, nearly all voltage across the diode
+  const rr = solveDc('V1 in 0 -5\nR1 in out 1k\nD1 out 0 1e-14');
+  assert.ok(rr.nodeVoltages.out < -4.99999, `reverse-biased diode blocks: ${rr.nodeVoltages.out}`);
+
+  // series symmetry: identical diodes split the drop exactly in half
+  const rs = solveDc('V1 in 0 10\nR1 in mid 1k\nD1 mid out 1e-14\nD2 out 0 1e-14');
+  assert.ok(Math.abs(rs.diodeStates.D1.vd - rs.diodeStates.D2.vd) < 1e-9, `series diodes symmetric: ${rs.diodeStates.D1.vd} vs ${rs.diodeStates.D2.vd}`);
+  assert.ok(Math.abs(rs.diodeStates.D1.vd + rs.diodeStates.D2.vd + rs.diodeStates.D1.id * 1000 - 10) < 1e-9, 'series KVL exact');
+
+  // emission coefficient honored: n=2 doubles the exponent scale — different operating point, still exact
+  const rn = solveDc('V1 in 0 5\nR1 in out 1k\nD1 out 0 1e-14 2');
+  assert.notEqual(rn.diodeStates.D1.vd, vd, 'emission coefficient changes the operating point');
+  assert.ok(Math.abs(rn.diodeStates.D1.vd + rn.diodeStates.D1.id * 1000 - 5) < 1e-9, 'n=2 KVL exact');
+
+  // honest refusals
+  assert.throws(() => solveDc('V1 in 0 5\nD1 out 0 -1'), /saturation current Is must be positive/);
+  assert.throws(() => solveDc('V1 in 0 5\nD1 out 0 1e-14 9'), /emission coefficient must be 0.5..2/);
+  assert.throws(() => solveAc('V1 in 0 5\nR1 in out 1k\nD1 out 0 1e-14', 100), /nonlinear/, 'AC refuses diodes honestly — phasor analysis of nonlinear elements is meaningless');
+
+  // linear-only circuits are unaffected: no iterations, exact as before
+  const lin = solveDc('V1 in 0 10\nR1 in out 1k\nR2 out 0 1k');
+  assert.equal(lin.nonlinearIterations, 0);
+  assert.ok(Math.abs(lin.nodeVoltages.out - 5) < 1e-9, 'linear path unchanged');
 });

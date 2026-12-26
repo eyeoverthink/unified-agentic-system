@@ -128,13 +128,13 @@ async function main() {
     done('authenticated workbench');
 
     await evaluate(cdp, `document.querySelector('.nav-btn[data-tab="fabrication"]')?.click()`);
-    const panelReady = await waitFor(cdp, `document.getElementById('ckt-netlist') && document.body.innerText.includes('DC + AC phasor')`, 8000);
+    const panelReady = await waitFor(cdp, `document.getElementById('ckt-netlist') && document.body.innerText.includes('AC phasor')`, 8000);
     if (!panelReady) throw new Error('circuit panel did not render inside fabrication tab');
     done('circuit panel render inside fabrication tab');
 
     const boundary = await evaluate(cdp, `document.body.innerText.includes('no PCB layout') && document.body.innerText.includes('nonlinear')`);
     if (!boundary) throw new Error('honesty boundary not visible');
-    done('honesty boundary visible: linear elements only, DC + AC phasor, no nonlinear, no PCB layout');
+    done('honesty boundary visible: diode nonlinear DC exact, AC phasor, no transistors, no PCB layout');
 
     // solve the default divider through the UI (V1 9V, R1 1k, R2 2k -> out = analytically 6V)
     await evaluate(cdp, `(() => { document.getElementById('ckt-title').value = 'verify divider'; return true; })()`);
@@ -150,15 +150,33 @@ async function main() {
     if (domVoltage !== serverSolution.nodeVoltages.out) throw new Error(`DOM voltage ${domVoltage} != server ${serverSolution.nodeVoltages.out} — display is not the solver's own bytes`);
     done(`voltage exact both sides: out = ${serverSolution.nodeVoltages.out} V (analytic 6V within IEEE eps, DOM == server bit-for-bit)`);
 
-    // honest refusal: a diode netlist must refuse with the boundary in the message
+    // nonlinear diode proof through the UI: 5V—1k—diode solves exactly, KVL substitution verified
     await evaluate(cdp, `(() => {
-      document.getElementById('ckt-netlist').value = 'D1 out 0 0.7';
+      document.getElementById('ckt-netlist').value = 'V1 in 0 5\\nR1 in out 1k\\nD1 out 0 1e-14';
       return true;
     })()`);
     await clickWhenReady(cdp, `#ckt-solve`);
-    const refused = await waitFor(cdp, `document.getElementById('fab-output')?.textContent.includes('refused honestly') && document.getElementById('fab-output')?.textContent.includes('only R/V/I')`, 8000);
-    if (!refused) throw new Error('diode netlist did not refuse honestly through UI');
-    done('honest refusal visible: nonlinear elements refuse with the boundary named');
+    const diodeSolved = await waitFor(cdp, `document.getElementById('fab-output')?.textContent.includes('out')`, 8000);
+    if (!diodeSolved) throw new Error('diode netlist did not solve through UI');
+    // server-side truth: substitution proof — Vd + I·R == 5 within IEEE epsilon, silicon drop physical
+    const { solveDc: solveDcCheck, VT: vtCheck } = await import('../src/circuit/solver.js');
+    const dr = solveDcCheck('V1 in 0 5\nR1 in out 1k\nD1 out 0 1e-14');
+    const kvlRes = Math.abs(dr.diodeStates.D1.vd + dr.diodeStates.D1.id * 1000 - 5);
+    if (!(kvlRes < 1e-9)) throw new Error(`KVL residual not exact: ${kvlRes}`);
+    if (!(dr.diodeStates.D1.vd > 0.6 && dr.diodeStates.D1.vd < 0.8)) throw new Error(`silicon forward drop unphysical: ${dr.diodeStates.D1.vd}`);
+    const shock = 1e-14 * (Math.exp(dr.diodeStates.D1.vd / vtCheck) - 1);
+    if (!(Math.abs(dr.diodeStates.D1.id - shock) / dr.diodeStates.D1.id < 1e-9)) throw new Error('Shockley self-consistency violated');
+    done(`nonlinear diode exact: Vd=${dr.diodeStates.D1.vd.toFixed(6)}V silicon-physical, KVL residual ${kvlRes.toExponential(2)}, Shockley self-consistent, converged in ${dr.nonlinearIterations} NR iterations`);
+
+    // transistors still refuse by name through the UI
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'Q1 a b c 1';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, `#ckt-solve`);
+    const refused = await waitFor(cdp, `document.getElementById('fab-output')?.textContent.includes('refused honestly')`, 8000);
+    if (!refused) throw new Error('transistor netlist did not refuse honestly through UI');
+    done('honest refusal visible: transistors refuse by name (diodes now solve exactly)');
 
     // artifact files on disk with structural content
     const artifactDir = path.join(tmpHome, 'artifacts', 'circuit');

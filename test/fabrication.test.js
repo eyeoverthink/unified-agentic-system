@@ -300,3 +300,63 @@ test('RUB-FAB-overhang: exact overhang detection — canonical geometry arithmet
   assert.throws(() => analyzeOverhang(ceiling, { angleDeg: 0 }), /overhang angle must be in/, 'degenerate angle refuses honestly');
   assert.throws(() => analyzeOverhang(ceiling, { angleDeg: 90 }), /overhang angle must be in/, 'right angle refuses honestly');
 });
+
+test('RUB-FAB-06: support generation exact — canonical bridge byte-verified, occupancy termination exact, determinism byte-exact, backward compat exact', async () => {
+  const { sliceMesh, sliceToGcode } = await import('../src/fabrication/slicer.js');
+  const { buildPart, translate } = await import('../src/fabrication/generate.js');
+  const crypto = await import('node:crypto');
+
+  // canonical bridge: central leg 4x4x10 base-at-plate, slab 20x20x2 spanning z 10..12 —
+  // every expectation computable by hand exactly
+  const leg = translate(buildPart([{ primitive: 'box', params: { width: 4, depth: 4, height: 10 } }]), [0, 0, 5]);
+  const slab = translate(buildPart([{ primitive: 'box', params: { width: 20, depth: 20, height: 2 } }]), [0, 0, 11]);
+  const model = leg.concat(slab);
+
+  // 1. overhang detection inside the slicer: exactly the slab bottom face — 2 triangles
+  const plan = sliceMesh(model, { layerHeight: 1, supportSpacing: 2, supportAngleDeg: 45 });
+  assert.strictEqual(plan.supportOverhangCount, 2, 'exactly the slab bottom face detected — 2 triangles');
+
+  // 2. layer structure exact: 12 layers z 0.5..11.5; support beneath the slab span on
+  //    layers strictly below the ceiling plane, zero inside the slab
+  assert.strictEqual(plan.layerCount, 12, 'layer count exact');
+  for (const l of plan.layers) {
+    const segs = l.support || [];
+    if (l.z < 10) {
+      assert.strictEqual(segs.length, 12, `support segments exact at z=${l.z}: 8 full rows + 4 interrupted rows`);
+    } else {
+      assert.strictEqual(segs.length, 0, `no support inside the slab at z=${l.z} — occupancy termination exact`);
+    }
+  }
+
+  // 3. deep byte-exact geometry: interrupted rows exclude the leg footprint exactly —
+  //    grid points -1/1 fall inside the leg x,y in [-2,2] — segments break exactly there
+  const l05 = plan.layers.find((l) => l.z === 0.5);
+  const rowM1 = l05.support.filter((s) => s[0][1] === -1);
+  assert.deepStrictEqual(rowM1, [[[-9, -1], [-3, -1]], [[3, -1], [9, -1]]], 'leg-interrupted row byte-exact — support never inside the leg');
+  const rowM9 = l05.support.filter((s) => s[0][1] === -9);
+  assert.deepStrictEqual(rowM9, [[[-9, -9], [9, -9]]], 'full row byte-exact — contiguous run spanning the slab projection');
+
+  // 4. support extends exactly to the highest layer below the ceiling: z 9.5 carries it
+  //    (ceiling plane z=10 strictly overhead), z 10.5 does not (inside the slab)
+  const l95 = plan.layers.find((l) => l.z === 9.5);
+  assert.strictEqual((l95.support || []).length, 12, 'support reaches the last layer beneath the ceiling exactly');
+
+  // 5. G-code emission: support segments emit with disclosure comments; byte-determinism
+  //    across independent slices
+  const r1 = sliceToGcode(model, { layerHeight: 1, infillSpacing: 2, supportSpacing: 2 });
+  const r2 = sliceToGcode(model, { layerHeight: 1, infillSpacing: 2, supportSpacing: 2 });
+  const h1 = crypto.createHash('sha256').update(r1.gcode).digest('hex');
+  const h2 = crypto.createHash('sha256').update(r2.gcode).digest('hex');
+  assert.strictEqual(h1, h2, 'byte-determinism exact across independent slices');
+  assert.strictEqual((r1.gcode.match(/; support column segment/g) || []).length, 120, 'exactly 120 support segments emitted (12 per layer x 10 supported layers)');
+
+  // 6. backward compatibility byte-exact: zero supportSpacing produces zero support output
+  const r3 = sliceToGcode(model, { layerHeight: 1, infillSpacing: 2 });
+  assert.ok(!r3.gcode.includes('support column'), 'backward compat exact — no support without spacing');
+
+  // 7. models without overhangs produce zero support even when enabled — no noise emission
+  const plainBox = buildPart([{ primitive: 'box', params: { width: 20, depth: 10, height: 5 } }]);
+  const rbox = sliceMesh(plainBox, { layerHeight: 1, supportSpacing: 2 });
+  assert.strictEqual(rbox.supportOverhangCount, 0, 'no overhangs detected on a plain box');
+  assert.ok(rbox.layers.every((l) => (l.support || []).length === 0), 'zero support emission for self-supporting geometry');
+});

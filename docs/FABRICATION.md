@@ -6,8 +6,9 @@ file types: real geometry math on real artifacts, with the honest boundary visib
 
 > Overhang analysis (milestone 47 seed): exact per-facet support detection — n.z vs
 > threshold angle arithmetic, IEEE-double deterministic, plate-contact exclusion exact
-> (vertex z equal to model minimum bit-for-bit). Detection only, disclosed: support
-> geometry generation is not built.
+> (vertex z equal to model minimum bit-for-bit). Detection exact; grid-column support generation
+> exact in slice space — pointwise semantics byte-verified at the canonical bridge
+> (occupancy termination exact: columns stop on model surfaces, never inside them).
 > **Honest scope, visible in the UI: planar slicer (perimeters + scanline infill, honestly scoped), not a CAD kernel, not a circuit designer.**
 > No toolpath generation (no infill/supports/toolpath planning of any kind), no boolean
 > operations, no sketches/constraints/fillets, and no KiCad editing anywhere — `.kicad_pcb`

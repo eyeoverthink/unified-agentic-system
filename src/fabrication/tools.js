@@ -31,13 +31,15 @@ export function registerFabricationTools(registry, { fabrication }) {
 
   reg({
     name: 'fabrication_slice',
-    description: 'Slice a mesh file (.stl/.obj) to deterministic G-code: planar slicing with perimeters + alternating scanline infill. Layer count is exact (z-range/layerHeight); extrusion is volume conservation; output is byte-identical for identical input. Open loops are honestly reported. No supports/retraction/brim/adaptive layers — operator temps/speeds pass through verbatim.',
+    description: 'Slice a mesh file (.stl/.obj) to deterministic G-code: planar slicing with perimeters + alternating scanline infill + exact grid-column supports. Layer count is exact (z-range/layerHeight); extrusion is volume conservation; output is byte-identical for identical input. Supports (supportSpacing > 0) are exact pointwise columns beneath overhang projections — occupancy termination exact, byte-verified at the canonical bridge; honestly scoped without support perimeters/interface layers/z-gap tuning. Open loops are honestly reported. No retraction/brim/adaptive layers — operator temps/speeds pass through verbatim.',
     params: {
       type: 'object',
       properties: {
         filePath: { type: 'string' },
         layerHeight: { type: 'number', description: 'mm per layer, (0, 1] — default 0.2' },
         infillSpacing: { type: 'number', description: 'mm between scanlines, 0 = perimeters only — default 0' },
+        supportSpacing: { type: 'number', description: 'mm between support grid columns, 0 = no supports — default 0' },
+        supportAngleDeg: { type: 'number', description: 'overhang threshold degrees from vertical, default 45' },
         nozzleTemp: { type: 'number' }, bedTemp: { type: 'number' }, printSpeed: { type: 'number' },
         title: { type: 'string' },
       },

@@ -117,7 +117,7 @@ export class FabricationEngine {
    * Exact contracts: layer count is z-range / layerHeight; extrusion is volume
    * conservation; output is byte-deterministic. Open loops are reported honestly.
    */
-  slice({ filePath, layerHeight = 0.2, infillSpacing = 0, nozzleTemp = 205, bedTemp = 60, printSpeed = 40, title = null, register = true, actor = 'operator' } = {}) {
+  slice({ filePath, layerHeight = 0.2, infillSpacing = 0, supportSpacing = 0, supportAngleDeg = 45, nozzleTemp = 205, bedTemp = 60, printSpeed = 40, title = null, register = true, actor = 'operator' } = {}) {
     const abs = path.resolve(filePath);
     if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`file not found: ${filePath}`);
     const stat = fs.statSync(abs);
@@ -130,9 +130,12 @@ export class FabricationEngine {
     const parsed = ext === '.stl' ? parseStl(buf) : objToTriangles(parseObj(buf));
     if (parsed.triangles.length > 200_000) throw new Error(`mesh too large to slice honestly (${parsed.triangles.length} triangles) — cap 200k`);
     if (infillSpacing > 0 && infillSpacing < 0.5) throw new Error('infillSpacing below 0.5mm is denser than the nozzle — refuse dishonest geometry');
+    if (supportSpacing < 0 || supportSpacing > 20) throw new Error('supportSpacing must be 0..20 mm (0 = no supports)');
+    if (supportSpacing > 0 && supportSpacing < 0.5) throw new Error('supportSpacing below 0.5mm is denser than the nozzle — refuse dishonest geometry');
+    if (!(supportAngleDeg > 0 && supportAngleDeg < 90)) throw new Error('supportAngleDeg must be in (0, 90) degrees from vertical');
 
     const started = Date.now();
-    const result = sliceToGcode(parsed.triangles, { layerHeight, infillSpacing, nozzleTemp, bedTemp, printSpeed });
+    const result = sliceToGcode(parsed.triangles, { layerHeight, infillSpacing, supportSpacing, supportAngleDeg, nozzleTemp, bedTemp, printSpeed });
     const id = newId('slice');
     const safeTitle = (title || `slice-${path.basename(abs, ext)}`).replace(/[^\w\s.-]+/g, '').slice(0, 80);
     const outPath = path.join(this.dir, `${safeTitle.replace(/\s+/g, '-')}-${id.slice(-6)}.gcode`);

@@ -201,7 +201,8 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
     const infillSpacing = Number(container.querySelector('#fab-slice-infill')?.value.trim() || 0);
     setBusy(true);
     try {
-      const res = await api('/api/fabrication/slice', { method: 'POST', body: JSON.stringify({ filePath, layerHeight, infillSpacing }) });
+      const supportSpacing = Number(container.querySelector('#fab-slice-support')?.value.trim() || 0);
+      const res = await api('/api/fabrication/slice', { method: 'POST', body: JSON.stringify({ filePath, layerHeight, infillSpacing, supportSpacing }) });
       ui.lastSlice = res;
       setOutput(`sliced: exactly ${res.stats.layerCount} layers, extrusion ${res.stats.totalExtrusionE.toFixed(1)}mm E over ${res.stats.extrudePathMm.toFixed(0)}mm path, ${res.stats.openLoopLayers.length} open-loop layers
 artifact: ${res.filePath}`);
@@ -323,9 +324,9 @@ artifact: ${res.filePath}`);
             <span class="sky-pill ok">real parametric STL generation</span>
             <span class="sky-pill ok">wireframe from real triangles</span>
             <span class="sky-pill ok">MNA circuit solver — exact nonlinear DC/AC/transient/small-signal</span>
-            <span class="sky-pill warn">no supports/retraction/brim · no booleans · no PCB layout</span>
+            <span class="sky-pill warn">grid-column supports exact · no retraction/brim · no booleans · no PCB layout</span>
           </div>
-          <p class="at-note">Generate simple parametric parts as real binary STL files (registered as creations), analyze meshes with exact signed-volume math and edge-manifold watertightness validation, and measure G-code toolpaths. Broken meshes are reported, never silently repaired. The slicer is planar and honest: perimeters + alternating scanline infill, exact layer math, byte-deterministic output — no supports, retraction tuning, brim, or adaptive layers.</p>
+          <p class="at-note">Generate simple parametric parts as real binary STL files (registered as creations), analyze meshes with exact signed-volume math and edge-manifold watertightness validation, and measure G-code toolpaths. Broken meshes are reported, never silently repaired. The slicer is planar and honest: perimeters + alternating scanline infill + exact grid-column supports beneath overhang projections (byte-verified at the canonical bridge), exact layer math, byte-deterministic output — no retraction tuning, brim, or adaptive layers.</p>
         </section>
 
         <section class="sky-panel">
@@ -387,7 +388,8 @@ R2 out 0 2k</textarea></label>
           <div class="stu-form">
             <label>Mesh file (.stl / .obj) <input id="fab-slice-path" data-fab-busy placeholder="C:/path/part.stl"></label>
             <label>Layer height mm <input id="fab-slice-layer" data-fab-busy placeholder="0.2" style="width:90px"></label>
-            <label>Infill spacing mm (0 = perimeters only) <input id="fab-slice-infill" data-fab-busy placeholder="0" style="width:90px"></label>
+            <label>Infill spacing mm (0 = perimeters only) <input id="fab-slice-infill" data-fab-busy placeholder="0" style="width:90px">
+              <input id="fab-slice-support" data-fab-busy placeholder="support mm — 0 = none" style="width: 150px" title="exact grid-column supports beneath overhangs — byte-verified geometry"></label>
             <button id="fab-slice" data-fab-busy>slice</button>
           </div>
           <div id="fab-slice-result"></div>

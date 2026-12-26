@@ -1,6 +1,6 @@
 // Fabrication workbench: parametric part generation, mesh/G-code analysis, and real
 // canvas wireframe preview of actual triangle geometry. Honest boundary visible:
-// not a CAD kernel, not a circuit designer. The slicer is planar (perimeters + scanline infill), honestly scoped.
+// not a full CAD kernel; circuits exact, schematic capture kernel byte-verified. The slicer is planar (perimeters + scanline infill), honestly scoped.
 const ui = {
   caps: null,
   output: 'Generate a parametric part or analyze an existing mesh/toolpath. The wireframe is drawn from real triangle data — never a stock render.',
@@ -10,6 +10,8 @@ const ui = {
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+
+import { renderSchematicView, hashCanvas } from './schematic-view.js';
 
 function pretty(value) {
   if (typeof value === 'string') return value;
@@ -225,6 +227,62 @@ artifact: ${res.filePath}`);
     } catch (e) { setOutput(`slice refused honestly: ${e.message}`); } finally { setBusy(false); }
   }
 
+  const CANONICAL_SCHEMATIC = JSON.stringify({
+    gridSize: 2,
+    components: [
+      { id: 'V1', type: 'vsource', x: 0, y: 6, rotation: 0, value: 10 },
+      { id: 'R1', type: 'resistor', x: 6, y: 10, rotation: 90, value: 1000 },
+      { id: 'R2', type: 'resistor', x: 6, y: 4, rotation: 90, value: 1000 },
+      { id: 'G1', type: 'ground', x: 0, y: 0, rotation: 0 },
+    ],
+    wires: [
+      { points: [[0, 8], [0, 12], [6, 12]] },
+      { points: [[6, 8], [6, 6]] },
+      { points: [[6, 2], [6, 0], [0, 0]] },
+      { points: [[0, 0], [0, 4]] },
+    ],
+  }, null, 2);
+
+  async function renderSchematic() {
+    const raw = container.querySelector('#sch-json')?.value;
+    if (!raw?.trim()) { setOutput('enter a schematic document first'); return; }
+    let schematic;
+    try { schematic = JSON.parse(raw); } catch (e) { setOutput('schematic JSON does not parse: ' + e.message); return; }
+    setBusy(true);
+    try {
+      const layout = await api('/api/circuit/layout-schematic', { method: 'POST', body: JSON.stringify({ schematic }) });
+      const canvas = container.querySelector('#sch-canvas');
+      const stats = renderSchematicView(canvas, layout);
+      const { hash, lit } = hashCanvas(canvas);
+      const resultEl = container.querySelector('#sch-render-result');
+      if (resultEl) {
+        resultEl.innerHTML = `<span class="sky-pill">rendered — ${stats.components} components · ${stats.segments} wire segments · ${lit} lit pixels · bitmap hash ${hash}</span>`;
+      }
+    } catch (error) {
+      setOutput({ error: String(error?.message || error) });
+    } finally { setBusy(false); }
+  }
+
+  async function solveSchematicDoc() {
+    const raw = container.querySelector('#sch-json')?.value;
+    if (!raw?.trim()) { setOutput('enter a schematic document first'); return; }
+    let schematic;
+    try { schematic = JSON.parse(raw); } catch (e) { setOutput('schematic JSON does not parse: ' + e.message); return; }
+    setBusy(true);
+    try {
+      const res = await api('/api/circuit/solve-schematic', { method: 'POST', body: JSON.stringify({ schematic }) });
+      const rows = Object.entries(res.solution?.nodeVoltages || {})
+        .map(([node, v]) => `<tr data-role="sch-node" data-node="${escapeHtml(node)}"><td>${escapeHtml(node)}</td><td data-role="sch-voltage">${v}</td></tr>`).join('');
+      const resultEl = container.querySelector('#sch-solve-result');
+      if (resultEl) {
+        resultEl.innerHTML = `<span class="sky-pill">solved from schematic — synthesized netlist in artifact</span>
+          <table class="at-table"><thead><tr><th>net</th><th>voltage</th></tr></thead><tbody>${rows}</tbody></table>`;
+      }
+    } catch (error) {
+      setOutput({ error: String(error?.message || error) });
+    } finally { setBusy(false); }
+  }
+
   async function solveCircuit() {
     const netlist = container.querySelector('#ckt-netlist')?.value;
     if (!netlist?.trim()) { setOutput('enter a netlist first'); return; }
@@ -377,7 +435,7 @@ artifact: ${res.filePath}`);
 
         <section class="sky-panel">
           <h3>Circuit design <span class="sky-pill warn">nonlinear DC · AC phasor · transient · ideal op-amps · BJT+CMOS — no PCB layout</span></h3>
-          <p class="at-note">SPICE-like netlist, solved by exact Modified Nodal Analysis — IEEE-double deterministic: same netlist, byte-identical solution. Elements: <code>R</code> resistor, <code>C</code> capacitor, <code>L</code> inductor (reactives: AC + transient — the DC solver refuses them honestly), <code>V</code> voltage source, <code>I</code> current source, <code>D</code> diode (anode cathode Is [n]), <code>Q</code> NPN / <code>P</code> PNP transistors (collector base emitter Is [betaF] — polarity sigma-generalization exact, mirror symmetry byte-exact), <code>M</code> mosfet (drain gate source k VT0 [lambda] [nmos|pmos] — level-1, CMOS logic exact), <code>A</code> ideal op-amp (in+ in− out); node <code>0</code>/<code>GND</code> is ground; suffixes k/meg/m/u/n/g/p. Artifacts: .cir netlist, sha256-ledgered solution JSON, KiCad-compatible .net export. AC sources are zero-phase phasors (documented simplification). Diodes and transistors of both polarities solve exactly (Ebers-Moll, Newton-Raphson with junction-voltage limiting, KVL/KCL substitution truth at machine epsilon); transients solve exactly by backward-Euler companion integration (first-order dt error documented in the artifact, convergence ratio exactly 2.0 test-proven); ideal op-amps solve exactly (A in+ in− out — nullor model: virtual short exact arithmetic, closed-loop gain exact by feedback network, optional rails vp vn saturate piecewise-exactly in DC/AC/transient — region enforced exactly); Graphical capture refuses — floating nodes refuse loudly.</p>
+          <p class="at-note">SPICE-like netlist, solved by exact Modified Nodal Analysis — IEEE-double deterministic: same netlist, byte-identical solution. Elements: <code>R</code> resistor, <code>C</code> capacitor, <code>L</code> inductor (reactives: AC + transient — the DC solver refuses them honestly), <code>V</code> voltage source, <code>I</code> current source, <code>D</code> diode (anode cathode Is [n]), <code>Q</code> NPN / <code>P</code> PNP transistors (collector base emitter Is [betaF] — polarity sigma-generalization exact, mirror symmetry byte-exact), <code>M</code> mosfet (drain gate source k VT0 [lambda] [nmos|pmos] — level-1, CMOS logic exact), <code>A</code> ideal op-amp (in+ in− out); node <code>0</code>/<code>GND</code> is ground; suffixes k/meg/m/u/n/g/p. Artifacts: .cir netlist, sha256-ledgered solution JSON, KiCad-compatible .net export. AC sources are zero-phase phasors (documented simplification). Diodes and transistors of both polarities solve exactly (Ebers-Moll, Newton-Raphson with junction-voltage limiting, KVL/KCL substitution truth at machine epsilon); transients solve exactly by backward-Euler companion integration (first-order dt error documented in the artifact, convergence ratio exactly 2.0 test-proven); ideal op-amps solve exactly (A in+ in− out — nullor model: virtual short exact arithmetic, closed-loop gain exact by feedback network, optional rails vp vn saturate piecewise-exactly in DC/AC/transient — region enforced exactly); graphical capture exists as an exact connectivity kernel + byte-verified visualization below (interactive editing not yet built); floating nodes refuse loudly.</p>
           <div class="stu-form">
             <label>Netlist <textarea id="ckt-netlist" data-ckt-busy rows="5" style="width:100%;font-family:monospace">V1 in 0 9
 R1 in out 1k
@@ -395,6 +453,18 @@ R2 out 0 2k</textarea></label>
           </div>
           <div id="ckt-result"></div>
           <div id="ckt-ac-result"></div>
+          <h4 style="margin-top:14px">Schematic capture <span class="sky-pill warn">exact connectivity kernel · visualization byte-verified — interactive editing not yet built</span></h4>
+          <p class="at-note">Schematic documents (JSON: components on a grid + wire polylines) synthesize netlists exactly — union-find connectivity, rotation-aware pins, byte-deterministic. Rendering draws correct-by-construction symbols from server-computed exact pin geometry — the view never re-derives connectivity. Pins draw as red dots: where they land on wire ends, connectivity is visible, not assumed.</p>
+          <div class="stu-form">
+            <label>Schematic document <textarea id="sch-json" data-ckt-busy rows="10" style="width:100%;font-family:monospace;font-size:11px"></textarea></label>
+            <div class="sky-row">
+              <button id="sch-render" data-ckt-busy class="at-primary">render schematic</button>
+              <button id="sch-solve" data-ckt-busy class="at-primary">solve schematic DC</button>
+            </div>
+            <canvas id="sch-canvas" width="640" height="420" style="width:100%;max-width:640px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px"></canvas>
+            <div id="sch-render-result"></div>
+            <div id="sch-solve-result"></div>
+          </div>
         </section>
 
         <section class="sky-panel">
@@ -422,6 +492,10 @@ R2 out 0 2k</textarea></label>
     container.querySelector('#ckt-solve-ac')?.addEventListener('click', solveCircuitAc)
     container.querySelector('#ckt-solve-ssac')?.addEventListener('click', solveCircuitSsac);
     container.querySelector('#ckt-solve-tran')?.addEventListener('click', solveCircuitTransient);
+    container.querySelector('#sch-render')?.addEventListener('click', renderSchematic);
+    container.querySelector('#sch-solve')?.addEventListener('click', solveSchematicDoc);
+    const schEl = container.querySelector('#sch-json');
+    if (schEl && !schEl.value.trim()) schEl.value = CANONICAL_SCHEMATIC;
     container.querySelector('#fab-primitive')?.addEventListener('change', primitiveFields);
     primitiveFields();
     setOutput(ui.output);

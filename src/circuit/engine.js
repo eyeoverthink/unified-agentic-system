@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { solveDc, solveAcSweep, solveTransient, parseNetlist, CircuitError , solveSmallSignalAcSweep } from './solver.js';
-import { synthesizeNetlist } from './schematic.js';
+import { synthesizeNetlist, PIN_LAYOUTS, pinPosition } from './schematic.js';
 import { nowIso, newId } from '../core/util.js';
 
 export class CircuitEngine {
@@ -79,6 +79,37 @@ export class CircuitEngine {
    *  reactive elements, Newton-Raphson per timestep for nonlinear ones. The waveform
    *  points are byte-deterministic; integration error is first-order and documented,
    *  never hidden — the artifact records dt and the integration method beside the data. */
+  /**
+   * Exact drawing geometry for a schematic document — pin positions through the kernel,
+   * flattened wire segments, grid bounds. The browser renders from this data; geometry
+   * never duplicates into the view layer.
+   */
+  layoutSchematic({ schematic } = {}) {
+    if (!schematic || typeof schematic !== 'object') throw new CircuitError('schematic document is required');
+    // validation rides the synthesizer — errors are the same honest refusals
+    synthesizeNetlist(schematic);
+    const pins = [];
+    for (const comp of schematic.components) {
+      const layout = PIN_LAYOUTS[comp.type] || [];
+      pins.push({
+        id: comp.id, type: comp.type, x: comp.x, y: comp.y, rotation: comp.rotation || 0, value: comp.value ?? null,
+        pins: layout.map(([name]) => ({ name, pos: pinPosition(comp, name) })),
+      });
+    }
+    const segments = [];
+    for (const wire of schematic.wires || []) {
+      for (let i = 1; i < wire.points.length; i++) {
+        segments.push([wire.points[i - 1], wire.points[i]]);
+      }
+    }
+    let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+    const eat = (x, y) => { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); };
+    for (const comp of schematic.components) { eat(comp.x - 3, comp.y - 3); eat(comp.x + 3, comp.y + 3); }
+    for (const seg of segments) { eat(seg[0][0], seg[0][1]); eat(seg[1][0], seg[1][1]); }
+    if (!schematic.components.length) { minX = maxX = minY = maxY = 0; }
+    return { pins, segments, bounds: { minX, maxX, minY, maxY } };
+  }
+
   /**
    * Synthesize a netlist from a schematic document and solve it — exact connectivity,
    * byte-deterministic. The schematic kernel discloses warnings (floating pins, missing

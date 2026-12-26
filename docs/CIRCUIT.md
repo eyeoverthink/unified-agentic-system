@@ -17,7 +17,7 @@ KiCad-compatible netlist export. Milestones 30–37.
 > initialization documented, never a gmin hack that would perturb the answer).
 > CMOS logic is exact: inverter transfer symmetry at machine epsilon, logic levels
 > restore to the rails exactly. No PCB layout; schematic synthesis exact since milestone 51
-> (byte-deterministic netlists from grid schematics — the graphical canvas is the remaining gap, not the connectivity).
+> (byte-deterministic netlists from grid schematics, canvas visualization byte-verified — interactive editing is the remaining gap, not the connectivity or the rendering).
 > Small-signal AC linearizes nonlinear elements at the exact operating point —
 > the parameters ARE the converged Newton companion coefficients, exact arithmetic;
 > the gain equals the large-signal finite-difference truth at machine epsilon.
@@ -86,12 +86,13 @@ honesty recorded in the artifact itself.
 
 ## Agent tools
 
-`circuit_solve`, `circuit_solve_ac`, `circuit_solve_transient`, `circuit_analyze` (no artifacts), `circuit_capabilities` — category
-`circuit`, risk `safe`, boundary in every description.
+`circuit_solve`, `circuit_solve_ac`, `circuit_solve_transient`, `circuit_solve_ssac`, `circuit_analyze` (no artifacts),
+`circuit_solve_schematic` (synthesize + solve in all four analyses), `circuit_layout_schematic` (exact drawing geometry),
+`circuit_capabilities` — category `circuit`, risk `safe`, boundary in every description.
 
 ## Verification
 
-`npm run verify:circuit` — 21 browser proof points. Lane in the full matrix.
+`npm run verify:circuit` — 42 browser proof points. Lane in the full matrix.
 
 ## Ideal op-amps (milestone 38)
 
@@ -132,3 +133,28 @@ since the clamp avoids the exp(40)-saturation recovery wander). The non-converge
 refusal now reports the true convergence metric — final node-voltage movement — never
 the vacuous self-consistency of the final step (a cosmetic flaw latent since milestone
 35, corrected). Byte-determinism preserved: fixed operation order throughout.
+
+## Schematic capture (milestones 51-52)
+
+Schematic documents are JSON: `components: [{ id, type, x, y, rotation?, value }]` on a grid
+plus `wires: [{ points: [[x,y]...] }]` as axis-aligned polylines. **Synthesis is exact
+connectivity** (milestone 51): union-find net merging over coincident grid points — T-junctions
+exact, mid-wire crossings honestly non-connecting, rotation in exact 90-degree steps, reference
+designators ARE the element names (no double-lettering). Emission is byte-deterministic;
+same-element-order handwritten netlists produce byte-identical operating points (proven at the
+CE stage — reordering noise is Newton-Raphson path sensitivity at machine epsilon, honestly
+bounded, never synthesis error). Floating pins and missing ground are disclosed warnings,
+never hidden.
+
+**Visualization is byte-verified** (milestone 52): `POST /api/circuit/layout-schematic` (and the
+`circuit_layout_schematic` tool) expose exact drawing geometry — pin positions through the kernel,
+wires flattened to segments, grid bounds. The canvas renderer in the fabrication workbench consumes
+exactly this data; geometry is never re-derived in the view layer, so what is drawn IS what solves.
+Symbols are correct-by-construction IEEE-style forms around exact pin positions; pins draw as dots —
+where they land on wire vertices, connectivity is visible, never assumed. The bitmap is deterministic
+across renders (hash-verified in the browser chain); the canonical divider solves to exactly 5V at the midpoint through the canvas
+workflow (pixel counts are per-environment evidence, the determinism is the invariant).
+
+Remaining gap, honestly: interactive editing — placement, dragging, wire routing — is not built.
+The document is authored as JSON today; the kernel and the rendering beneath the future editor are
+the exact parts already proven.

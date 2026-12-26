@@ -543,6 +543,54 @@ async function main() {
     if ((schRes.schematic?.warnings || []).length !== 0) throw new Error('canonical schematic should disclose zero warnings');
     done('schematic synthesis exact through the API — byte-exact golden connectivity, divider midpoint exactly 5, warnings disclosed');
 
+    // ---------- schematic visualization phase: canvas rendering byte-verified by pixel readback ----------
+    // the canonical divider document is preloaded in the UI; render through the real browser chain
+    await clickWhenReady(cdp, `#sch-render`);
+    const renderPill = await waitFor(cdp, `document.querySelector('#sch-render-result .sky-pill')`, 8000);
+    if (!renderPill) throw new Error('schematic render did not complete through the UI');
+    const pillText = await evaluate(cdp, `document.querySelector('#sch-render-result .sky-pill')?.textContent || ''`);
+    const litMatch = pillText.match(/(\d+) lit pixels . bitmap hash (\d+)/);
+    if (!litMatch) throw new Error(`render pill malformed: ${pillText}`);
+    const lit1 = Number(litMatch[1]);
+    const hash1 = Number(litMatch[2]);
+    if (!(lit1 > 800)) throw new Error(`schematic render suspiciously sparse: ${lit1} lit pixels`);
+    // byte-deterministic rendering: re-render the same document — the bitmap hash must be identical
+    await evaluate(cdp, `document.getElementById('sch-render-result').innerHTML = ''`);
+    await clickWhenReady(cdp, `#sch-render`);
+    await waitFor(cdp, `document.querySelector('#sch-render-result .sky-pill')`, 8000);
+    const pill2 = await evaluate(cdp, `document.querySelector('#sch-render-result .sky-pill')?.textContent || ''`);
+    const m2 = pill2.match(/(\d+) lit pixels . bitmap hash (\d+)/);
+    if (!m2 || Number(m2[2]) !== hash1 || Number(m2[1]) !== lit1) {
+      throw new Error(`rendering not byte-deterministic: hash ${hash1}/${lit1} vs ${m2?.[2]}/${m2?.[1]}`);
+    }
+    // server-side layout truth: every component pin lands exactly on a wire vertex — connectivity visible, never assumed
+    const canonLayout = agency.circuit.layoutSchematic({
+      schematic: {
+        components: [
+          { id: 'V1', type: 'vsource', x: 0, y: 6, rotation: 0, value: 10 },
+          { id: 'R1', type: 'resistor', x: 6, y: 10, rotation: 90, value: 1000 },
+          { id: 'R2', type: 'resistor', x: 6, y: 4, rotation: 90, value: 1000 },
+          { id: 'G1', type: 'ground', x: 0, y: 0, rotation: 0 },
+        ],
+        wires: [
+          { points: [[0, 8], [0, 12], [6, 12]] }, { points: [[6, 8], [6, 6]] },
+          { points: [[6, 2], [6, 0], [0, 0]] }, { points: [[0, 0], [0, 4]] },
+        ],
+      },
+    });
+    const wireEnds = new Set();
+    for (const seg of canonLayout.segments) { wireEnds.add(seg[0][0] + ',' + seg[0][1]); wireEnds.add(seg[1][0] + ',' + seg[1][1]); }
+    let landings = 0; let pinCount = 0;
+    for (const comp of canonLayout.pins) for (const p of comp.pins) { pinCount++; if (wireEnds.has(p.pos[0] + ',' + p.pos[1])) landings++; }
+    if (landings !== pinCount) throw new Error(`pin landings inexact: ${landings}/${pinCount} — connectivity not fully visible`);
+    // the rendered schematic solves through the UI to the exact divider truth
+    await clickWhenReady(cdp, `#sch-solve`);
+    const schRow = await waitFor(cdp, `document.querySelector('[data-role="sch-node"][data-node="n1"] [data-role="sch-voltage"]')`, 8000);
+    if (!schRow) throw new Error('schematic solve did not render node rows through the UI');
+    const domSchV = await evaluate(cdp, `parseFloat(document.querySelector('[data-role="sch-node"][data-node="n1"] [data-role="sch-voltage"]')?.textContent)`);
+    if (domSchV !== 5) throw new Error(`schematic midpoint in DOM ${domSchV} != exactly 5`);
+    done(`schematic visualization exact: ${lit1} lit pixels, bitmap byte-deterministic across renders (hash ${hash1}), ${landings}/${pinCount} pin landings exact, midpoint exactly 5 through the canvas workflow`);
+
     console.log(`\nverify-circuit: PASS — ${verified.length} proof points`);
     process.exitCode = 0;
   } catch (e) {

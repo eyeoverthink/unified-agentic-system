@@ -84,7 +84,7 @@ export function registerCircuitTools(registry, { circuit }) {
 
   reg({
     name: 'circuit_solve_schematic',
-    description: 'Synthesize a byte-deterministic netlist from a schematic document and solve it — exact connectivity by union-find over coincident grid points (T-junctions exact, mid-wire crossings honestly non-connecting, rotation in exact 90-degree steps, reference designators are element names). Components: resistor/capacitor/inductor/vsource/isource/diode/npn/pnp/nmos/pmos/opamp/ground, pins on exact grid layouts. Returns the analysis result plus disclosed warnings (floating pins/missing ground reported, never hidden) and the synthesized netlist. Byte-verified at the CE stage: same-element-order handwritten netlists produce byte-identical operating points. The graphical canvas is the remaining gap — this is the exact connectivity kernel beneath it.',
+    description: 'Synthesize a byte-deterministic netlist from a schematic document and solve it — exact connectivity by union-find over coincident grid points (T-junctions exact, mid-wire crossings honestly non-connecting, rotation in exact 90-degree steps, reference designators are element names). Components: resistor/capacitor/inductor/vsource/isource/diode/npn/pnp/nmos/pmos/opamp/ground, pins on exact grid layouts. Returns the analysis result plus disclosed warnings (floating pins/missing ground reported, never hidden) and the synthesized netlist. Byte-verified at the CE stage: same-element-order handwritten netlists produce byte-identical operating points. The byte-verified canvas visualization renders these documents in the fabrication workbench (server-computed exact pin geometry, deterministic bitmap); interactive canvas editing is the remaining gap — this is the exact connectivity kernel beneath it.',
     params: {
       type: 'object',
       properties: {
@@ -98,5 +98,18 @@ export function registerCircuitTools(registry, { circuit }) {
       required: ['schematic'],
     },
     run: (p) => circuit.solveSchematic({ ...p, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'circuit_layout_schematic',
+    description: 'Exact drawing geometry for a schematic document — pin positions computed by the connectivity kernel (rotation-aware, byte-exact), wires flattened to segments, grid bounds. The canvas renderer consumes exactly this data: geometry never re-derives in the view layer, so what is drawn IS what solves. Validation refusals pass through identically to synthesis. Byte-deterministic.',
+    params: {
+      type: 'object',
+      properties: {
+        schematic: { type: 'object', description: '{ components: [{ id, type, x, y, rotation?, value, params? }], wires: [{ points: [[x,y]...] }] }' },
+      },
+      required: ['schematic'],
+    },
+    run: (p) => circuit.layoutSchematic({ schematic: p.schematic }),
   });
 }

@@ -590,6 +590,9 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     netlist: need(body.netlist, 'netlist required'),
     frequencies: need(body.frequencies, 'frequencies required'),
   }));
+  add('POST', '/api/circuit/layout-schematic', ({ body }) => a.circuit.layoutSchematic({
+    schematic: need(body.schematic, 'schematic required'),
+  }));
   add('POST', '/api/circuit/solve-schematic', ({ body }) => a.circuit.solveSchematic({
     schematic: body.schematic, analysis: body.analysis || 'dc', frequencies: body.frequencies,
     dt: body.dt, steps: body.steps, title: body.title, actor: 'operator',

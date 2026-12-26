@@ -1009,3 +1009,81 @@ test('RUB-CKT-18: transistor-level schematic round-trip — CE amplifier topolog
   assert.ok(delta < 1e-12, `reordering noise bounded at machine epsilon: ${delta}`);
   assert.ok(delta >= 0, 'delta is a real number');
 });
+
+test('RUB-CKT-19: schematic layout geometry exact — kernel pin positions, segment flattening, bounds, refusal passthrough, byte-determinism', async () => {
+  const { CircuitEngine } = await import('../src/circuit/engine.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'rub-ckt-19-'));
+  const engine = new CircuitEngine({ home });
+
+  const divider = {
+    gridSize: 2,
+    components: [
+      { id: 'V1', type: 'vsource', x: 0, y: 6, rotation: 0, value: 10 },
+      { id: 'R1', type: 'resistor', x: 6, y: 10, rotation: 90, value: 1000 },
+      { id: 'R2', type: 'resistor', x: 6, y: 4, rotation: 90, value: 1000 },
+      { id: 'G1', type: 'ground', x: 0, y: 0, rotation: 0 },
+    ],
+    wires: [
+      { points: [[0, 8], [0, 12], [6, 12]] },
+      { points: [[6, 8], [6, 6]] },
+      { points: [[6, 2], [6, 0], [0, 0]] },
+      { points: [[0, 0], [0, 4]] },
+    ],
+  };
+
+  // 1. pin positions byte-exact — kernel geometry exposed, never re-derived
+  const layout = engine.layoutSchematic({ schematic: divider });
+  const pinMap = {};
+  for (const comp of layout.pins) for (const p of comp.pins) pinMap[comp.id + '.' + p.name] = p.pos;
+  assert.deepStrictEqual(pinMap['V1.plus'], [0, 8], 'vsource plus pin exact');
+  assert.deepStrictEqual(pinMap['V1.minus'], [0, 4], 'vsource minus pin exact');
+  assert.deepStrictEqual(pinMap['R1.p1'], [6, 12], 'rotated resistor upper pin exact');
+  assert.deepStrictEqual(pinMap['R1.p0'], [6, 8], 'rotated resistor lower pin exact');
+  assert.deepStrictEqual(pinMap['R2.p1'], [6, 6], 'R2 upper pin exact');
+  assert.deepStrictEqual(pinMap['R2.p0'], [6, 2], 'R2 lower pin exact');
+  assert.deepStrictEqual(pinMap['G1.pin'], [0, 0], 'ground pin exact');
+
+  // 2. segment flattening exact — polylines become consecutive pairs, order preserved
+  assert.strictEqual(layout.segments.length, 6, 'polylines of 3+2+3+2 vertices flatten to exactly 2+1+2+1 = 6 segments');
+  assert.deepStrictEqual(layout.segments[0], [[0, 8], [0, 12]], 'first segment exact');
+  assert.deepStrictEqual(layout.segments[3], [[6, 2], [6, 0]], 'multi-vertex polyline interior segment exact — order preserved');
+
+  // 3. bounds exact — component extents padded by 3, wire vertices included
+  assert.deepStrictEqual(layout.bounds, { minX: -3, maxX: 9, minY: -3, maxY: 13 }, 'bounds exact — component extents padded by 3 dominate');
+
+  // 4. every pin lands exactly on a wire vertex — connectivity visible in the drawing, never assumed
+  const ends = new Set();
+  for (const seg of layout.segments) { ends.add(seg[0][0] + ',' + seg[0][1]); ends.add(seg[1][0] + ',' + seg[1][1]); }
+  let landings = 0;
+  for (const comp of layout.pins) for (const p of comp.pins) if (ends.has(p.pos[0] + ',' + p.pos[1])) landings++;
+  assert.strictEqual(landings, 7, 'all 7 pins land exactly on wire vertices');
+
+  // 5. byte-determinism — same document, byte-identical layout JSON
+  const again = engine.layoutSchematic({ schematic: divider });
+  assert.strictEqual(JSON.stringify(again), JSON.stringify(layout), 'layout byte-deterministic');
+
+  // 6. refusal passthrough — invalid schematics refuse through the layout path with the same honesty
+  assert.throws(
+    () => engine.layoutSchematic({ schematic: { components: [{ id: 'X1', type: 'flux-capacitor', x: 0, y: 0, value: 1 }], wires: [] } }),
+    /unknown component type/,
+    'unknown types refuse through layout exactly as through synthesis',
+  );
+  assert.throws(() => engine.layoutSchematic({}), /schematic document is required/, 'missing document refuses');
+
+  // 7. rotation correctness across all four quarter-turns — the kernel rotation matrix exact
+  for (const [rot, expect] of [[0, [8, 6]], [90, [6, 8]], [180, [4, 6]], [270, [6, 4]]]) {
+    const lay = engine.layoutSchematic({
+      schematic: {
+        components: [{ id: 'R1', type: 'resistor', x: 6, y: 6, rotation: rot, value: 1 }],
+        wires: [],
+      },
+    });
+    const p1 = lay.pins[0].pins.find((p) => p.name === 'p1');
+    assert.deepStrictEqual(p1.pos, expect, `rotation ${rot} pin position exact`);
+  }
+
+  fs.rmSync(home, { recursive: true, force: true });
+});

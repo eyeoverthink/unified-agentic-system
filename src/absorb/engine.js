@@ -7,13 +7,13 @@ import path from 'node:path';
 import { extractJson, newId, nowIso, sha256, sleep, truncate } from '../core/util.js';
 import { htmlToText } from '../tools/builtin.js';
 import { hydrate } from '../storage/db.js';
+import { validatedFetch as sharedValidatedFetch } from '../net/fetch-validated.js';
 
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_EXTRACT_INPUT_CHARS = 14000;
 const MAX_CRAWL_PAGES = 5;
 const MAX_LINKS_PER_PAGE = 40;
-const REDIRECT_LIMIT = 4;
 const BINARY_EXT_RE = /\.(?:7z|avi|bin|bmp|dll|exe|gif|gz|ico|iso|jar|jpeg|jpg|m4a|mov|mp3|mp4|ogg|pdf|png|rar|tar|wav|webm|webp|zip)(?:$|\?)/i;
 
 const MIME_EXT = {
@@ -91,23 +91,6 @@ function safeExtension(sourceUrl, mime) {
   return MIME_EXT[mime] || '.bin';
 }
 
-async function readLimited(response, maxBytes, label) {
-  const declared = Number(response.headers.get('content-length') || 0);
-  if (declared > maxBytes) throw new Error(`${label} exceeds ${maxBytes} bytes (declared ${declared})`);
-  const chunks = [];
-  let total = 0;
-  try {
-    for await (const chunk of response.body) {
-      total += chunk.length;
-      if (total > maxBytes) throw new Error(`${label} exceeds ${maxBytes} bytes`);
-      chunks.push(Buffer.from(chunk));
-    }
-  } catch (error) {
-    try { await response.body?.cancel?.(); } catch { /* ignore */ }
-    throw error;
-  }
-  return Buffer.concat(chunks);
-}
 
 function normalizeText(text) {
   return String(text || '').replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{4,}/g, '\n\n\n').trim();
@@ -241,33 +224,9 @@ export class AbsorbEngine {
   }
 
   async #fetchValidated(rawUrl, { maxBytes, label, accept = '*/*' }) {
-    let current = String(rawUrl || '').trim();
-    if (!current) throw new Error('url required');
-    for (let redirectCount = 0; redirectCount <= REDIRECT_LIMIT; redirectCount += 1) {
-      const check = await this.sandbox.checkNetwork(current, { allowLoopback: true, requireAllowlist: false });
-      if (!check.allow) throw new Error(`absorb network blocked: ${check.reason}`);
-      const headers = this.identity?.headersForRequest(check.url.href, { accept }) || { accept };
-      const response = await fetch(check.url.href, {
-        method: 'GET',
-        headers,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(20000),
-      });
-      this.identity?.recordResponseHeaders(check.url.href, response.headers);
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (!location) throw new Error(`${label} redirect had no location`);
-        try { await response.body?.cancel?.(); } catch { /* ignore */ }
-        current = new URL(location, check.url).href;
-        if (redirectCount === REDIRECT_LIMIT) throw new Error(`${label} exceeded ${REDIRECT_LIMIT} redirects`);
-        continue;
-      }
-      if (!response.ok) throw new Error(`${label} returned HTTP ${response.status}`);
-      const mime = cleanMime(response.headers.get('content-type'));
-      const body = await readLimited(response, maxBytes, label);
-      return { finalUrl: check.url.href, status: response.status, mime, body, headers: response.headers };
-    }
-    throw new Error(`${label} redirect resolution failed`);
+    return sharedValidatedFetch(rawUrl, {
+      sandbox: this.sandbox, identity: this.identity, maxBytes, label, accept, name: 'absorb',
+    });
   }
 
   #storeArtifact(buffer, sourceUrl, mime) {

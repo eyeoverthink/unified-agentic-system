@@ -149,6 +149,13 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
   });
   add('POST', '/api/absorb/download', async ({ body }) => a.absorb.download(need(body.url, 'url required'), { actor: 'operator' }));
   add('POST', '/api/absorb/crawl', async ({ body }) => a.absorb.crawl(need(body.url, 'url required'), { actor: 'operator', maxPages: body.maxPages || 3 }));
+  add('POST', '/api/webview/navigate', async ({ body }) => a.webview.navigate(need(body.url, 'url required'), { actor: 'operator' }));
+  add('POST', '/api/webview/back', async () => a.webview.back());
+  add('POST', '/api/webview/forward', async () => a.webview.forward());
+  add('GET', '/api/webview/state', () => a.webview.state());
+  add('POST', '/api/webview/scrape', async ({ body }) => a.webview.scrape(need(body.url, 'url required'), { actor: 'operator' }));
+  add('POST', '/api/webview/download', async ({ body }) => a.webview.download(need(body.url, 'url required'), { actor: 'operator' }));
+  add('GET', '/api/webview/capabilities', () => a.webview.capabilities());
   add('POST', '/api/absorb/knowledge', async ({ body }) => a.absorb.absorb(need(body.url, 'url required'), {
     actor: 'operator',
     extractFacts: body.extractFacts !== false,

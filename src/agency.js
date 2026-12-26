@@ -77,6 +77,8 @@ import { VisualOperator } from './skydive/visual-operator.js';
 import { DesktopBridge } from './skydive/desktop-bridge.js';
 import { registerSkydiveTools } from './skydive/tools.js';
 import { AbsorbEngine } from './absorb/engine.js';
+import { WebviewEngine } from './webview/engine.js';
+import { registerWebviewTools } from './webview/tools.js';
 import { registerAbsorbTools } from './absorb/tools.js';
 import { AgentManager } from './agents/manager.js';
 import { registerAgentManagerTools } from './agents/manager-tools.js';
@@ -396,6 +398,7 @@ export class Agency {
     this.desktopBridge = new DesktopBridge({ home: this.cfg.home, router: this.router, ledger: this.ledger, bus: this.bus });
     this.skydive.desktopBridge = this.desktopBridge;
     this.absorb = new AbsorbEngine({ home: this.cfg.home, store: this.store, sandbox: this.sandbox, router: this.router, memory: this.memory, knowledgeFacts: this.knowledgeFacts, identity: browserIdentity, ledger: this.ledger, bus: this.bus });
+    this.webview = new WebviewEngine({ home: this.cfg.home, sandbox: this.sandbox, identity: browserIdentity, store: this.store, ledger: this.ledger });
     this.mediaAssets = new MediaAssets({ store: this.store, home: this.cfg.home, ledger: this.ledger, bus: this.bus });
     this.comfyui = new ComfyUiClient({
       baseUrl: this.cfg.media?.comfyuiUrl || undefined,
@@ -562,6 +565,7 @@ export class Agency {
     });
     registerSkydiveTools(this.tools, { skydive: this.skydive, desktop: this.desktopBridge });
     registerAbsorbTools(this.tools, this.absorb);
+    registerWebviewTools(this.tools, this.webview);
     registerAgentManagerTools(this.tools, { manager: this.agentManager, teaching: this.teaching });
     registerMediaTools(this.tools, { assets: this.mediaAssets, media: this.media, comfyui: this.comfyui });
     registerEditingTools(this.tools, { editing: this.editing });

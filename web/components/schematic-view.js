@@ -7,6 +7,48 @@
 // Honest boundary: visualization only — no editing interactions yet (the capture milestone);
 // symbols are correct-but-minimal forms, not drafting-quality artwork.
 
+/**
+ * Exact fit transform for a layout on a W x H canvas — uniform scale, centered, y-up to y-down.
+ * Exported because editing inverts exactly this arithmetic: same input, same pixels, same inverse.
+ */
+export function fitTransform(layout, W, H) {
+  const b = layout.bounds;
+  const spanX = Math.max(1e-9, b.maxX - b.minX);
+  const spanY = Math.max(1e-9, b.maxY - b.minY);
+  const margin = 24;
+  const scale = Math.min((W - margin * 2) / spanX, (H - margin * 2) / spanY);
+  return {
+    scale, margin, spanX, spanY, W, H,
+    minX: b.minX, minY: b.minY,
+    padX: (W - margin * 2 - spanX * scale) / 2,
+    padY: (H - margin * 2 - spanY * scale) / 2,
+  };
+}
+
+/** Forward: schematic grid (x, y) -> canvas pixels. */
+export function forwardTransform(t, x, y) {
+  return [
+    t.margin + (x - t.minX) * t.scale + t.padX,
+    t.H - (t.margin + (y - t.minY) * t.scale + t.padY),
+  ];
+}
+
+/**
+ * Inverse: canvas pixels -> schematic grid coordinates (floating point).
+ * Exact inverse arithmetic of forwardTransform: forward then inverse round-trips
+ * to within machine epsilon, and integer grid points snap exactly by rounding.
+ */
+export function invertTransform(t, pxX, pxY) {
+  const x = (pxX - t.margin - t.padX) / t.scale + t.minX;
+  const y = (t.H - pxY - t.margin - t.padY) / t.scale + t.minY;
+  return [x, y];
+}
+
+/** Snap floating grid coordinates to the integer grid — exact for positions within half a cell. */
+export function snapToGrid(x, y) {
+  return [Math.round(x), Math.round(y)];
+}
+
 /** Draw a schematic layout onto a canvas. Returns stroke statistics for verification. */
 export function renderSchematicView(canvas, layout) {
   const ctx = canvas.getContext('2d');
@@ -17,16 +59,9 @@ export function renderSchematicView(canvas, layout) {
   if (!layout || !layout.pins) return { strokes: 0, segments: 0 };
 
   // fit: uniform scale with margin, schematic y-up mapped to canvas y-down
-  const b = layout.bounds;
-  const spanX = Math.max(1e-9, b.maxX - b.minX);
-  const spanY = Math.max(1e-9, b.maxY - b.minY);
-  const margin = 24;
-  const scale = Math.min((W - margin * 2) / spanX, (H - margin * 2) / spanY);
-  const cellPx = scale; // one grid unit in pixels — symbol sizing derives from it
-  const px = (x, y) => [
-    margin + (x - b.minX) * scale + (W - margin * 2 - spanX * scale) / 2,
-    H - (margin + (y - b.minY) * scale + (H - margin * 2 - spanY * scale) / 2),
-  ];
+  const t = fitTransform(layout, W, H);
+  const cellPx = t.scale; // one grid unit in pixels — symbol sizing derives from it
+  const px = (x, y) => forwardTransform(t, x, y);
 
   let strokes = 0;
   // wires first — beneath symbols

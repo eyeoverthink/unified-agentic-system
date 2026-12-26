@@ -17,7 +17,7 @@ KiCad-compatible netlist export. Milestones 30–37.
 > initialization documented, never a gmin hack that would perturb the answer).
 > CMOS logic is exact: inverter transfer symmetry at machine epsilon, logic levels
 > restore to the rails exactly. No PCB layout; schematic synthesis exact since milestone 51
-> (byte-deterministic netlists from grid schematics, canvas visualization byte-verified — interactive editing is the remaining gap, not the connectivity or the rendering).
+> (byte-deterministic netlists from grid schematics, canvas visualization byte-verified, click-to-place exact — wire routing/dragging/deletion are the remaining gaps, not the connectivity, rendering, or placement).
 > Small-signal AC linearizes nonlinear elements at the exact operating point —
 > the parameters ARE the converged Newton companion coefficients, exact arithmetic;
 > the gain equals the large-signal finite-difference truth at machine epsilon.
@@ -92,7 +92,7 @@ honesty recorded in the artifact itself.
 
 ## Verification
 
-`npm run verify:circuit` — 42 browser proof points. Lane in the full matrix.
+`npm run verify:circuit` — 43 browser proof points. Lane in the full matrix.
 
 ## Ideal op-amps (milestone 38)
 
@@ -155,6 +155,13 @@ where they land on wire vertices, connectivity is visible, never assumed. The bi
 across renders (hash-verified in the browser chain); the canonical divider solves to exactly 5V at the midpoint through the canvas
 workflow (pixel counts are per-environment evidence, the determinism is the invariant).
 
-Remaining gap, honestly: interactive editing — placement, dragging, wire routing — is not built.
-The document is authored as JSON today; the kernel and the rendering beneath the future editor are
-the exact parts already proven.
+**Click-to-place is exact** (milestone 53): the canvas is a live input device — clicks invert exactly
+the render transform (round-trip deviation zero, test-enforced), snap to the integer grid by exact
+quantization, append the component to the JSON document (the single source of truth — no parallel
+state), and re-render through the server layout path. Reference designators generate with exact
+prefix discipline (R/C/L/V/I/D/Q/P/M/A/G, lowest unused integer). Verified through real canvas clicks:
+independent test-side arithmetic targets grid points in bitmap pixels and the snap returns exactly
+the integer positions — non-circular.
+
+Remaining gaps, honestly: wire routing interaction, dragging, deletion. Placement is exact; the
+document remains hand-authored for wires today.

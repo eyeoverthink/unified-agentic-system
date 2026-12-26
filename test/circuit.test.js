@@ -1087,3 +1087,46 @@ test('RUB-CKT-19: schematic layout geometry exact — kernel pin positions, segm
 
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+test('RUB-CKT-20: schematic view transform exact — forward/inverse round-trip zero deviation, integer snap exact, fit arithmetic byte-exact', async () => {
+  const { fitTransform, forwardTransform, invertTransform, snapToGrid } = await import('../web/components/schematic-view.js');
+
+  // 1. fit arithmetic exact on the canonical divider bounds
+  const layout = { bounds: { minX: -3, maxX: 9, minY: -3, maxY: 13 } };
+  const t = fitTransform(layout, 640, 420);
+  assert.strictEqual(t.scale, 23.25, 'scale exactly min(592/12, 372/16) = 23.25');
+  assert.strictEqual(t.padX, 156.5, 'horizontal centering padding exact');
+  assert.strictEqual(t.padY, 0, 'vertical span fills exactly — zero padding');
+
+  // 2. forward/inverse round-trip is zero-deviation exact across the whole grid —
+  //    the inverse is exact arithmetic, not approximate numeric inversion
+  let worst = 0;
+  for (let gx = -3; gx <= 9; gx++) {
+    for (let gy = -3; gy <= 13; gy++) {
+      const [px, py] = forwardTransform(t, gx, gy);
+      const [ix, iy] = invertTransform(t, px, py);
+      worst = Math.max(worst, Math.abs(ix - gx), Math.abs(iy - gy));
+      const [sx, sy] = snapToGrid(ix, iy);
+      assert.strictEqual(sx, gx, `snap x exact at grid (${gx},${gy})`);
+      assert.strictEqual(sy, gy, `snap y exact at grid (${gx},${gy})`);
+    }
+  }
+  assert.strictEqual(worst, 0, 'round-trip deviation exactly zero — inverse arithmetic exact');
+
+  // 3. snapping tolerance exact: positions within half a cell snap to the right integer,
+  //    positions beyond half a cell snap to the neighbor — the half-open discipline
+  const [px2] = forwardTransform(t, 2, 4);
+  const nearX = px2 + 0.49 * t.scale; // just inside the cell
+  const farX = px2 + 0.51 * t.scale;  // just into the neighbor
+  const [ixn] = invertTransform(t, nearX, forwardTransform(t, 2, 4)[1]);
+  const [ixf] = invertTransform(t, farX, forwardTransform(t, 2, 4)[1]);
+  assert.strictEqual(snapToGrid(ixn, 0)[0], 2, 'near-half snaps to the true cell');
+  assert.strictEqual(snapToGrid(ixf, 0)[0], 3, 'beyond-half snaps to the neighbor — exact quantization');
+
+  // 4. fit centers correctly: the middle of the span maps to the middle of the canvas
+  const midX = (-3 + 9) / 2;
+  const midY = (-3 + 13) / 2;
+  const [cx, cy] = forwardTransform(t, midX, midY);
+  assert.strictEqual(cx, 320, 'span center x maps exactly to canvas center');
+  assert.strictEqual(cy, 210, 'span center y maps exactly to canvas center');
+});

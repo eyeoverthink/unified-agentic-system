@@ -11,7 +11,7 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-import { renderSchematicView, hashCanvas } from './schematic-view.js';
+import { renderSchematicView, hashCanvas, fitTransform, invertTransform, snapToGrid } from './schematic-view.js';
 
 function pretty(value) {
   if (typeof value === 'string') return value;
@@ -243,6 +243,67 @@ artifact: ${res.filePath}`);
     ],
   }, null, 2);
 
+  // --- interactive editing, first exact brick: click-to-place -------------------
+  // the document stays the single source of truth: a click computes grid coordinates by
+  // inverting exactly the render transform, snaps to the integer grid, appends the component
+  // to the JSON document, and re-renders through the server layout path. No parallel state.
+  const TYPE_PREFIX = {
+    resistor: 'R', capacitor: 'C', inductor: 'L', vsource: 'V', isource: 'I',
+    diode: 'D', npn: 'Q', pnp: 'P', nmos: 'M', pmos: 'M', opamp: 'A', ground: 'G',
+  };
+  const TYPE_DEFAULT_VALUE = {
+    resistor: 1000, capacitor: 1e-6, inductor: 1e-3, vsource: 10, isource: 0.001,
+    diode: 1e-14, npn: 1e-15, pnp: 1e-15, nmos: 0.001, pmos: 0.001, opamp: null, ground: null,
+  };
+  const schState = { layout: null, rotation: 0 };
+
+  function nextDesignator(doc, type) {
+    const prefix = TYPE_PREFIX[type] || 'X';
+    const used = new Set((doc.components || []).map((c) => c.id));
+    for (let n = 1; n < 1000; n++) {
+      if (!used.has(prefix + n)) return prefix + n;
+    }
+    return prefix + 1000; // unreachable in practice — disclosed bound
+  }
+
+  function schematicClick(evt) {
+    const canvas = container.querySelector('#sch-canvas');
+    const raw = container.querySelector('#sch-json')?.value;
+    if (!canvas || !raw?.trim() || !schState.layout) return;
+    let doc;
+    try { doc = JSON.parse(raw); } catch { setOutput('schematic JSON does not parse — fix it before placing'); return; }
+    const type = container.querySelector('#sch-place-type')?.value || 'resistor';
+    const rect = canvas.getBoundingClientRect();
+    // bitmap pixels from CSS pixels — exact ratio scaling; snapping absorbs sub-cell deviation
+    const bx = (evt.clientX - rect.left) * (canvas.width / rect.width);
+    const by = (evt.clientY - rect.top) * (canvas.height / rect.height);
+    const t = fitTransform(schState.layout, canvas.width, canvas.height);
+    const [fx, fy] = invertTransform(t, bx, by);
+    const [gx, gy] = snapToGrid(fx, fy);
+    const valRaw = container.querySelector('#sch-place-value')?.value?.trim();
+    let value = TYPE_DEFAULT_VALUE[type] ?? null;
+    if (valRaw) {
+      const parsed = Number.parseFloat(valRaw);
+      if (!Number.isFinite(parsed)) { setOutput(`placement value "${valRaw}" is not a number — placement refused`); return; }
+      value = parsed;
+    }
+    const comp = { id: nextDesignator(doc, type), type, x: gx, y: gy, rotation: schState.rotation };
+    if (value !== null && type !== 'ground' && type !== 'opamp') comp.value = value;
+    doc.components = [...(doc.components || []), comp];
+    // the document is data — re-serialization normalizes formatting deterministically (disclosed)
+    const json = JSON.stringify(doc, null, 2);
+    container.querySelector('#sch-json').value = json;
+    const pill = container.querySelector('#sch-place-result');
+    if (pill) pill.innerHTML = `<span class="sky-pill">placed ${comp.id} at exactly (${gx}, ${gy}) rotation ${comp.rotation}°</span>`;
+    renderSchematic();
+  }
+
+  function cycleRotation() {
+    schState.rotation = (schState.rotation + 90) % 360;
+    const btn = container.querySelector('#sch-place-rot');
+    if (btn) btn.textContent = `rotation ${schState.rotation}°`;
+  }
+
   async function renderSchematic() {
     const raw = container.querySelector('#sch-json')?.value;
     if (!raw?.trim()) { setOutput('enter a schematic document first'); return; }
@@ -251,6 +312,7 @@ artifact: ${res.filePath}`);
     setBusy(true);
     try {
       const layout = await api('/api/circuit/layout-schematic', { method: 'POST', body: JSON.stringify({ schematic }) });
+      schState.layout = layout;
       const canvas = container.querySelector('#sch-canvas');
       const stats = renderSchematicView(canvas, layout);
       const { hash, lit } = hashCanvas(canvas);
@@ -453,13 +515,27 @@ R2 out 0 2k</textarea></label>
           </div>
           <div id="ckt-result"></div>
           <div id="ckt-ac-result"></div>
-          <h4 style="margin-top:14px">Schematic capture <span class="sky-pill warn">exact connectivity kernel · visualization byte-verified — interactive editing not yet built</span></h4>
+          <h4 style="margin-top:14px">Schematic capture <span class="sky-pill warn">exact connectivity kernel · byte-verified visualization · click-to-place exact — wire routing, dragging, deletion not yet built</span></h4>
           <p class="at-note">Schematic documents (JSON: components on a grid + wire polylines) synthesize netlists exactly — union-find connectivity, rotation-aware pins, byte-deterministic. Rendering draws correct-by-construction symbols from server-computed exact pin geometry — the view never re-derives connectivity. Pins draw as red dots: where they land on wire ends, connectivity is visible, not assumed.</p>
           <div class="stu-form">
             <label>Schematic document <textarea id="sch-json" data-ckt-busy rows="10" style="width:100%;font-family:monospace;font-size:11px"></textarea></label>
             <div class="sky-row">
               <button id="sch-render" data-ckt-busy class="at-primary">render schematic</button>
               <button id="sch-solve" data-ckt-busy class="at-primary">solve schematic DC</button>
+            </div>
+            <div class="sky-row" style="align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="sky-pill warn">click-to-place exact — editing brick 1: placement only; wires, dragging, deletion not yet built</span>
+              <select id="sch-place-type" data-ckt-busy>
+                <option value="resistor">resistor</option><option value="capacitor">capacitor</option>
+                <option value="inductor">inductor</option><option value="vsource">vsource</option>
+                <option value="isource">isource</option><option value="diode">diode</option>
+                <option value="npn">npn</option><option value="pnp">pnp</option>
+                <option value="nmos">nmos</option><option value="pmos">pmos</option>
+                <option value="opamp">opamp</option><option value="ground">ground</option>
+              </select>
+              <input id="sch-place-value" data-ckt-busy placeholder="value — default per type" style="width:150px">
+              <button id="sch-place-rot" data-ckt-busy type="button">rotation 0°</button>
+              <span id="sch-place-result"></span>
             </div>
             <canvas id="sch-canvas" width="640" height="420" style="width:100%;max-width:640px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px"></canvas>
             <div id="sch-render-result"></div>
@@ -494,6 +570,8 @@ R2 out 0 2k</textarea></label>
     container.querySelector('#ckt-solve-tran')?.addEventListener('click', solveCircuitTransient);
     container.querySelector('#sch-render')?.addEventListener('click', renderSchematic);
     container.querySelector('#sch-solve')?.addEventListener('click', solveSchematicDoc);
+    container.querySelector('#sch-canvas')?.addEventListener('click', schematicClick);
+    container.querySelector('#sch-place-rot')?.addEventListener('click', cycleRotation);
     const schEl = container.querySelector('#sch-json');
     if (schEl && !schEl.value.trim()) schEl.value = CANONICAL_SCHEMATIC;
     container.querySelector('#fab-primitive')?.addEventListener('change', primitiveFields);

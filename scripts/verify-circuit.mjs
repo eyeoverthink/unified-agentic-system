@@ -591,6 +591,63 @@ async function main() {
     if (domSchV !== 5) throw new Error(`schematic midpoint in DOM ${domSchV} != exactly 5`);
     done(`schematic visualization exact: ${lit1} lit pixels, bitmap byte-deterministic across renders (hash ${hash1}), ${landings}/${pinCount} pin landings exact, midpoint exactly 5 through the canvas workflow`);
 
+    // ---------- click-to-place phase: interactive editing brick 1 — exact inverse-transform placement ----------
+    // the canonical schematic is still rendered (bounds {-3..9, -3..13}, transform fixed for interior placements).
+    // INDEPENDENT arithmetic in this test computes bitmap pixels for grid targets — non-circular round-trip:
+    // any transform bug shifts the click, and only exact inversion snaps back to the integer grid point.
+    // scale = min(592/12, 372/16) = 23.25; padX = 156.5; padY = 0 — verified against the kernel bounds.
+    const schScale = 23.25; const schPadX = 156.5;
+    const pxOf = (gx) => 24 + (gx + 3) * schScale + schPadX;
+    const pyOf = (gy) => 420 - (24 + (gy + 3) * schScale);
+    const clickGrid = async (gx, gy) => {
+      const bx = pxOf(gx); const by = pyOf(gy);
+      await evaluate(cdp, `(() => {
+        const c = document.getElementById('sch-canvas');
+        const r = c.getBoundingClientRect();
+        const cx = r.left + (${bx}) * (r.width / c.width);
+        const cy = r.top + (${by}) * (r.height / c.height);
+        c.dispatchEvent(new MouseEvent('click', { clientX: cx, clientY: cy, bubbles: true }));
+        return true;
+      })()`);
+    };
+    // placement 1: resistor at empty interior grid point (2, 4) — default value, rotation 0
+    const docBefore = await evaluate(cdp, `document.getElementById('sch-json').value`);
+    await clickGrid(2, 4);
+    await sleep(250);
+    const doc1 = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
+    const placed1 = doc1.components.find((c) => c.id === 'R3');
+    if (!placed1) throw new Error('click did not place R3 — next designator discipline broken');
+    if (placed1.x !== 2 || placed1.y !== 4) throw new Error(`R3 snapped to (${placed1.x},${placed1.y}) — expected exactly (2,4): inverse transform inexact`);
+    if (placed1.type !== 'resistor' || placed1.rotation !== 0 || placed1.value !== 1000) {
+      throw new Error(`R3 fields wrong: ${JSON.stringify(placed1)}`);
+    }
+    if (doc1.components.length !== JSON.parse(docBefore).components.length + 1) throw new Error('document component count did not grow by exactly one');
+    // placement 2: rotation 90 + explicit value 4700 at (3, 10) — interior edge, bounds unchanged (y+3 == 13 exactly)
+    await evaluate(cdp, `(() => { document.getElementById('sch-place-value').value = '4700'; return true; })()`);
+    await clickWhenReady(cdp, `#sch-place-rot`);
+    const rotLabel = await evaluate(cdp, `document.getElementById('sch-place-rot').textContent`);
+    if (!rotLabel.includes('90')) throw new Error(`rotation button did not cycle to 90: ${rotLabel}`);
+    await clickGrid(3, 10);
+    await sleep(250);
+    const doc2 = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
+    const placed2 = doc2.components.find((c) => c.id === 'R4');
+    if (!placed2) throw new Error('second placement missing R4 — designator sequence broken');
+    if (placed2.x !== 3 || placed2.y !== 10) throw new Error(`R4 snapped to (${placed2.x},${placed2.y}) — expected exactly (3,10)`);
+    if (placed2.rotation !== 90 || placed2.value !== 4700) throw new Error(`R4 rotation/value wrong: ${JSON.stringify(placed2)}`);
+    // re-rendered bitmap must differ from the pre-placement bitmap — the placement is visible, not just data
+    const pillAfterPlace = await waitFor(cdp, `document.querySelector('#sch-render-result .sky-pill')`, 8000);
+    if (!pillAfterPlace) throw new Error('post-placement render did not complete');
+    const pillText3 = await evaluate(cdp, `document.querySelector('#sch-render-result .sky-pill')?.textContent || ''`);
+    const m3 = pillText3.match(/(\d+) lit pixels . bitmap hash (\d+)/);
+    if (!m3) throw new Error(`post-placement pill malformed: ${pillText3}`);
+    if (Number(m3[2]) === hash1) throw new Error('bitmap unchanged after placing two components — placement not visible');
+    // layout truth server-side: the placed document still lays out exactly (bounds unchanged for interior placements)
+    const layAfter = agency.circuit.layoutSchematic({ schematic: doc2 });
+    if (layAfter.bounds.maxY !== 13 || layAfter.bounds.maxX !== 9) throw new Error(`bounds shifted on interior placement: ${JSON.stringify(layAfter.bounds)}`);
+    const r4lay = layAfter.pins.find((p) => p.id === 'R4');
+    if (!r4lay || r4lay.rotation !== 90) throw new Error('R4 missing from server layout or rotation wrong');
+    done(`click-to-place exact: R3 snapped to exactly (2,4) and R4 to exactly (3,10) rotation 90 value 4700 through real canvas clicks, inverse transform non-circularly verified, designator discipline exact, bitmap visibly updated (hash ${m3[2]} != ${hash1})`);
+
     console.log(`\nverify-circuit: PASS — ${verified.length} proof points`);
     process.exitCode = 0;
   } catch (e) {

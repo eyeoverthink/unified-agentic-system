@@ -6,7 +6,7 @@ export function registerFabricationTools(registry, { fabrication }) {
 
   reg({
     name: 'fabrication_generate',
-    description: 'Generate a parametric part as a real binary STL: an array of pieces { primitive: box|cylinder|cone|sphere|extrude (params: points [[x,y]...] + height — exact watertight profile extrusion, concave profiles correct by ear-clipping), params, at?: [x,y,z] }. Output is watertightness/volume analyzed against the actual artifact and registered as a creation. Honest boundary: primitives only — no booleans, sweeps, sketches, constraints, or fillets. Not a CAD kernel.',
+    description: 'Generate a parametric part as a real binary STL: an array of pieces { primitive: box|cylinder|cone|sphere|extrude (points [[x,y]...] + height — exact watertight extrusion, concave correct by ear-clipping)|revolve (points [[r,z]...] r>=0 + segments — exact faceted solid of revolution, inscribed-N-gon closed forms test-enforced), params, at?: [x,y,z] }. Output is watertightness/volume analyzed against the actual artifact and registered as a creation. Honest boundary: primitives only — no booleans, sweeps, sketches, constraints, or fillets. Not a CAD kernel.',
     params: {
       type: 'object',
       properties: {

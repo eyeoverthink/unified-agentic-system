@@ -1,10 +1,10 @@
 // Parametric mesh generation: real triangulated primitives (box, cylinder, cone, sphere)
 // composed into single binary STL files. Dependency-free.
 //
-// Honest boundary: primitives plus exact profile extrusion — no boolean operations, no
-// constraints, no fillets/chamfers, no revolve, no holes in profiles. Profile extrusion is
-// the CAD kernel's first honest brick: simple (non-self-intersecting) 2D polygons extrude
-// into watertight correctly-wound solids with exact arithmetic throughout.
+// Honest boundary: primitives plus exact profile extrusion/revolution — no boolean
+// operations, no constraints, no fillets/chamfers, no holes in profiles, no partial-angle
+// revolution. Profiles are the CAD kernel's first honest bricks: simple (non-self-
+// intersecting) 2D polygons become watertight correctly-wound solids, exact arithmetic throughout.
 
 function normalize(v) {
   const l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1;
@@ -136,9 +136,49 @@ export function translate(triangles, [dx, dy, dz]) {
   return triangles.map((t) => ({ a: off(t.a), b: off(t.b), c: off(t.c), n: t.n }));
 }
 
-const PRIMITIVES = { box, cylinder, cone, sphere, extrude: (params) => extrudeProfile(params.points, params.height) };
+const PRIMITIVES = { box, cylinder, cone, sphere, extrude: (params) => extrudeProfile(params.points, params.height), revolve: (params) => revolveProfile(params.points, { segments: params.segments }) };
 
 /** Build a part from a spec: array of { primitive, params, at }. */
+/** Shared exact validation for closed simple polygon profiles — used by extrude and revolve.
+ * Returns the vertex list canonicalized counterclockwise by exact shoelace sign. */
+function validateSimpleProfile(points, { coordNames = '[x, y]' } = {}) {
+  const EPSX = 1e-12;
+  if (!Array.isArray(points) || points.length < 3) throw new Error('profile needs at least 3 vertices');
+  const pts = points.map((pt) => {
+    if (!Array.isArray(pt) || pt.length < 2 || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) {
+      throw new Error(`profile vertices must be finite ${coordNames} pairs`);
+    }
+    return [pt[0], pt[1]];
+  });
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i]; const b = pts[(i + 1) % n];
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < EPSX) throw new Error(`zero-length edge at vertex ${i} — degenerate profile`);
+  }
+  const segIntersect = (a, b, c, d) => {
+    const d1 = (c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0]);
+    const d2 = (d[0] - a[0]) * (b[1] - a[1]) - (d[1] - a[1]) * (b[0] - a[0]);
+    const d3 = (a[0] - c[0]) * (d[1] - c[1]) - (a[1] - c[1]) * (d[0] - c[0]);
+    const d4 = (b[0] - c[0]) * (d[1] - c[1]) - (b[1] - c[1]) * (d[0] - c[0]);
+    return ((d1 > EPSX && d2 < -EPSX) || (d1 < -EPSX && d2 > EPSX)) && ((d3 > EPSX && d4 < -EPSX) || (d3 < -EPSX && d4 > EPSX));
+  };
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (j === i || (j + 1) % n === i || (i + 1) % n === j) continue;
+      const a = pts[i]; const b = pts[(i + 1) % n];
+      const c = pts[j]; const d = pts[(j + 1) % n];
+      if (segIntersect(a, b, c, d)) throw new Error(`self-intersecting profile — edges ${i} and ${j} cross; only simple polygons revolve/extrude honestly`);
+    }
+  }
+  let signed = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i]; const b = pts[(i + 1) % n];
+    signed += a[0] * b[1] - b[0] * a[1];
+  }
+  if (Math.abs(signed) < EPSX) throw new Error('zero-area profile — degenerate polygon refuses honestly');
+  return { ccw: signed > 0 ? pts.slice() : pts.slice().reverse(), area: Math.abs(signed) / 2 };
+}
+
 /**
  * Extrude a closed 2D polygon profile along z into a watertight, correctly-wound solid —
  * the CAD kernel's first honest brick. Exact arithmetic throughout:
@@ -250,6 +290,72 @@ export function extrudeProfile(points, height) {
     triangles.push(tri(t2(k, z0), t2(j, z0), t2(i, z0)));       // bottom — down
   }
   triangles.profileArea = polyArea;
+  return triangles;
+}
+
+/**
+ * Revolve a closed 2D profile in the r-z half-plane around the z-axis into a watertight
+ * faceted solid of revolution — the CAD kernel's second brick. Exact arithmetic:
+ * - profile validated by the shared exact simple-polygon validator (r must be >= 0 —
+ *   negative radii refuse honestly rather than double-covering space);
+ * - axis edges (r = 0 at both ends) sweep nothing and are skipped exactly;
+ * - apex vertices (r = 0) collapse rings to exact triangles — watertight by construction
+ *   because axis points coincide bit-for-bit across segments;
+ * - orientation self-verified: the signed volume of the consistent construction is
+ *   computed exactly and every triangle is inverted if negative — deterministic either way.
+ * Canonical verification: the faceted cylinder is exactly the inscribed-N-gon prism,
+ * volume = height x (segments/2) x R^2 x sin(2pi/segments) — test-enforced.
+ * Honest boundary: full 360-degree revolution only — no partial angles, no helices.
+ */
+export function revolveProfile(points, { segments = 32 } = {}) {
+  segments = Math.max(3, Math.min(512, Math.floor(segments)));
+  const { ccw } = validateSimpleProfile(points, { coordNames: '[r, z]' });
+  for (const [r] of ccw) {
+    if (r < -1e-12) throw new Error('profile radius must be >= 0 — negative radii double-cover space and refuse honestly');
+  }
+  const n = ccw.length;
+  const ring = (r, z, ai) => {
+    const a = (ai / segments) * Math.PI * 2;
+    return [r * Math.cos(a), r * Math.sin(a), z];
+  };
+  const triangles = [];
+  for (let e = 0; e < n; e++) {
+    const [r0, z0] = ccw[e];
+    const [r1, z1] = ccw[(e + 1) % n];
+    const axis0 = Math.abs(r0) < 1e-12;
+    const axis1 = Math.abs(r1) < 1e-12;
+    if (axis0 && axis1) continue; // axis edges sweep nothing — interior to the solid
+    for (let j = 0; j < segments; j++) {
+      const v00 = ring(r0, z0, j);
+      const v01 = ring(r1, z1, j);
+      const v10 = ring(r0, z0, j + 1);
+      const v11 = ring(r1, z1, j + 1);
+      if (axis0) {
+        triangles.push(tri(v00, v11, v01)); // apex at edge start — ring collapses exactly
+      } else if (axis1) {
+        triangles.push(tri(v00, v10, v01)); // apex at edge end
+      } else {
+        triangles.push(tri(v00, v10, v11));
+        triangles.push(tri(v00, v11, v01));
+      }
+    }
+  }
+  if (!triangles.length) throw new Error('profile lies entirely on the axis — nothing to revolve');
+  // orientation self-verification — exact signed volume of the consistent construction
+  let v6 = 0;
+  for (const t of triangles) {
+    v6 += t.a[0] * (t.b[1] * t.c[2] - t.c[1] * t.b[2])
+        + t.b[0] * (t.c[1] * t.a[2] - t.a[1] * t.c[2])
+        + t.c[0] * (t.a[1] * t.b[2] - t.b[1] * t.a[2]);
+  }
+  if (v6 < 0) {
+    // invert every winding — uniform, exact, deterministic
+    for (const t of triangles) {
+      const tmp = t.b; t.b = t.c; t.c = tmp;
+      const nn = normalize(cross(sub(t.b, t.a), sub(t.c, t.a)));
+      t.n = nn;
+    }
+  }
   return triangles;
 }
 

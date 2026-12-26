@@ -408,3 +408,55 @@ test('RUB-FAB-07: profile extrusion exact — volume/area/watertightness byte-ve
   assert.strictEqual(plan.layerCount, 3, 'extruded L slices into exactly 3 layers at height 1');
   assert.strictEqual(plan.openLoopLayers.length, 0, 'extruded profiles slice with zero open loops — watertight construction proof in slice space');
 });
+
+test('RUB-FAB-08: profile revolution exact — inscribed-N-gon closed forms at machine epsilon, watertight, apex/axis handling exact, negative radii refuse honestly', async () => {
+  const { revolveProfile } = await import('../src/fabrication/generate.js');
+  const { analyzeMesh } = await import('../src/fabrication/mesh.js');
+  const plain = (tris) => tris.map((t) => ({ a: t.a, b: t.b, c: t.c }));
+  const N = 32; const R = 5; const H = 10;
+
+  // 1. faceted cylinder IS exactly the inscribed-N-gon prism:
+  //    volume = height x (segments/2) x R^2 x sin(2pi/segments) — independent closed form
+  const cyl = revolveProfile([[0, 0], [R, 0], [R, H], [0, H]], { segments: N });
+  const resCyl = analyzeMesh(plain(cyl));
+  const exactCyl = H * (N / 2) * R * R * Math.sin((2 * Math.PI) / N);
+  assert.ok(Math.abs(resCyl.volume / exactCyl - 1) < 1e-12, `cylinder volume matches exact closed form at machine epsilon: ratio ${resCyl.volume / exactCyl}`);
+  assert.strictEqual(resCyl.watertight, true, 'revolved cylinder watertight');
+  assert.ok(resCyl.volume > 0, 'orientation self-verified — volume positive (outward windings)');
+
+  // 2. annular ring off-axis — a second independent closed form:
+  //    volume = H x (N/2) sin(2pi/N) x (R2^2 - R1^2)
+  const R1 = 3; const R2 = 7;
+  const ring = revolveProfile([[R1, 0], [R2, 0], [R2, H], [R1, H]], { segments: N });
+  const resRing = analyzeMesh(plain(ring));
+  const exactRing = H * (N / 2) * Math.sin((2 * Math.PI) / N) * (R2 * R2 - R1 * R1);
+  assert.ok(Math.abs(resRing.volume / exactRing - 1) < 1e-12, `annulus volume matches exact closed form: ratio ${resRing.volume / exactRing}`);
+  assert.strictEqual(resRing.watertight, true, 'annulus watertight — torus-class genus handled');
+
+  // 3. axis handling exact: pure-axis edges sweep nothing, apex vertices collapse exactly —
+  //    cone profile [[0,0],[R,0],[0,H]]: radial edge 1 tri/segment (apex at origin),
+  //    slope edge 1 tri/segment (apex at tip), axis edge skipped — exactly 2N triangles
+  const cone = revolveProfile([[0, 0], [R, 0], [0, H]], { segments: N });
+  assert.strictEqual(cone.length, 2 * N, 'apex/axis triangle count exact');
+  const resCone = analyzeMesh(plain(cone));
+  assert.strictEqual(resCone.watertight, true, 'cone watertight — apex points coincide bit-for-bit across segments');
+
+  // 4. winding canonicalization: reversed input produces identical volume and watertightness
+  const cylRev = revolveProfile([[0, H], [R, H], [R, 0], [0, 0]], { segments: N });
+  const resRev = analyzeMesh(plain(cylRev));
+  assert.ok(Math.abs(resRev.volume / exactCyl - 1) < 1e-12, 'reversed input volume identical — orientation self-verification exact');
+
+  // 5. degenerate input refuses honestly
+  assert.throws(() => revolveProfile([[-1, 0], [2, 0], [2, 2]], {}), /radius must be >= 0/, 'negative radius refuses — no double-covering');
+  assert.throws(() => revolveProfile([[0, 0], [0, 2], [0, 4]], {}), /nothing to revolve|zero-area/, 'pure-axis profile refuses honestly');
+  assert.throws(() => revolveProfile([[0, 0], [2, 2], [2, 0], [0, 2]], {}), /self-intersecting/, 'bowtie refuses');
+
+  // 6. composition: revolve flows through buildPart and the slicer — kernel consistency
+  const { buildPart } = await import('../src/fabrication/generate.js');
+  const { sliceMesh } = await import('../src/fabrication/slicer.js');
+  const tris = buildPart([{ primitive: 'revolve', params: { points: [[0, 0], [R, 0], [R, H], [0, H]], segments: N }, at: [0, 0, 20] }]);
+  const resComp = analyzeMesh(plain(tris));
+  assert.strictEqual(resComp.watertight, true, 'composed revolve watertight');
+  const plan = sliceMesh(plain(tris), { layerHeight: 2 });
+  assert.strictEqual(plan.openLoopLayers.length, 0, 'revolved solids slice with zero open loops — watertightness in slice space');
+});

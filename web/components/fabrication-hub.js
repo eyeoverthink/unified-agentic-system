@@ -98,13 +98,14 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
       cone: [['radius', 5], ['height', 10], ['segments', 32]],
       sphere: [['radius', 5], ['segments', 24], ['rings', 12]],
       extrude: [['height', 5]],
+      revolve: [['segments', 32]],
     }[prim] || [];
     const el = container.querySelector('#fab-params');
     if (!el) return;
     el.innerHTML = fields.map(([k, d]) => `
       <label>${k} <input data-fab-param="${k}" data-fab-busy type="number" step="any" value="${d}"></label>
-    `).join('') + (prim === 'extrude' ? `
-      <label style="grid-column: 1/-1">profile points x,y per pair — exact simple polygon, concave correct <input data-fab-points data-fab-busy placeholder="0,0 4,0 4,2 2,2 2,4 0,4" data-advice="space-separated x,y pairs — a simple closed profile, no self-intersections"></label>
+    `).join('') + ((prim === 'extrude' || prim === 'revolve') ? `
+      <label style="grid-column: 1/-1">profile points x,y per pair — exact simple polygon, concave correct <input data-fab-points data-fab-busy placeholder="0,0 4,0 4,2 2,2 2,4 0,4" data-advice="space-separated pairs — simple closed profile, no self-intersections; extrude takes x,y — revolve takes r,z with r >= 0"></label>
     ` : '');
   }
 
@@ -350,6 +351,7 @@ artifact: ${res.filePath}`);
                 <option value="cone">cone</option>
                 <option value="sphere">sphere</option>
                 <option value="extrude">extrude (sketch profile)</option>
+                <option value="revolve">revolve (sketch profile)</option>
               </select>
             </label>
             <div id="fab-params" class="fab-param-grid"></div>

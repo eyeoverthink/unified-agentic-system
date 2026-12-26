@@ -163,6 +163,26 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
     actor: 'operator',
   }));
   add('GET', '/api/recording/capabilities', () => a.recording.capabilities());
+  add('GET', '/api/recording/loops', () => a.recording.listLoops());
+  add('POST', '/api/recording/loops/start', async ({ body }) => {
+    const sessionId = need(body.sessionId, 'sessionId required — recording harvests an already-consented desktop session');
+    const session = a.desktopBridge.get(sessionId);
+    if (!session) throw new HttpError(404, 'desktop session not found — start one first (consent discipline)');
+    if (session.status !== 'running') throw new HttpError(409, `desktop session ${sessionId} is ${session.status}, not running`);
+    const producer = async () => {
+      const capture = await a.desktopBridge.capture(sessionId, { actor: 'operator' });
+      return Buffer.from(capture.dataBase64, 'base64');
+    };
+    return await a.recording.startCaptureLoop({
+      frameProducer: producer,
+      intervalMs: body.intervalMs || 500,
+      fps: body.fps || 2,
+      maxFrames: body.maxFrames || 1200,
+      title: body.title || null,
+      actor: 'operator',
+    });
+  });
+  add('POST', '/api/recording/loops/:id/stop', async ({ params }) => a.recording.stopCaptureLoop(params.id, { actor: 'operator' }));
   add('POST', '/api/absorb/knowledge', async ({ body }) => a.absorb.absorb(need(body.url, 'url required'), {
     actor: 'operator',
     extractFacts: body.extractFacts !== false,

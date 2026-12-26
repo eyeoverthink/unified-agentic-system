@@ -569,7 +569,18 @@ export class Agency {
     registerSkydiveTools(this.tools, { skydive: this.skydive, desktop: this.desktopBridge });
     registerAbsorbTools(this.tools, this.absorb);
     registerWebviewTools(this.tools, this.webview);
-    registerRecordingTools(this.tools, this.recording);
+    registerRecordingTools(this.tools, this.recording, {
+      startCaptureForSession: async (sessionId, opts) => {
+        const session = this.desktopBridge.get(sessionId);
+        if (!session) throw new Error('desktop session not found — start one first (consent discipline)');
+        if (session.status !== 'running') throw new Error(`desktop session is ${session.status}, not running`);
+        const producer = async () => {
+          const capture = await this.desktopBridge.capture(sessionId, { actor: opts.actor || 'agent' });
+          return Buffer.from(capture.dataBase64, 'base64');
+        };
+        return await this.recording.startCaptureLoop({ frameProducer: producer, ...opts });
+      },
+    });
     registerAgentManagerTools(this.tools, { manager: this.agentManager, teaching: this.teaching });
     registerMediaTools(this.tools, { assets: this.mediaAssets, media: this.media, comfyui: this.comfyui });
     registerEditingTools(this.tools, { editing: this.editing });

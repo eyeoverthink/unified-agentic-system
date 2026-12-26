@@ -124,3 +124,80 @@ test('RUB-REC-01: PNG IHDR parsing exact, dimension mismatch and odd dimensions 
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// RUB-REC-02: capture loops exact — recorder-owned sequential ordering regardless of source naming,
+// maxFrames auto-stop exact, assembly frames equal written frames, producer errors counted honestly,
+// invalid producers refused. Consent composition enforced: the producer is injected, never self-captured.
+test('RUB-REC-02: capture loop exact — ordering recorder-owned, auto-stop exact, assembly exact', async () => {
+  const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-test-src-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-test-h-'));
+  try {
+    const srcFiles = await makeFrames(srcDir, { rate: 4, duration: 3, prefix: 'src' });
+    let cursor = 0;
+    const producer = async () => {
+      const f = srcFiles[cursor % srcFiles.length];
+      cursor += 1;
+      return fs.readFileSync(path.join(srcDir, f));
+    };
+    const { registry } = stubAssets();
+    const eng = new RecordingEngine({ home, assets: registry });
+    const loop = await eng.startCaptureLoop({ frameProducer: producer, intervalMs: 100, fps: 4, maxFrames: 8 });
+    assert.equal(loop.status, 'recording');
+    // wait for auto-stop: exactly 8 frames, never more
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const current = eng.loops.get(loop.id);
+      if (current.framesWritten >= 8) break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    const stopped = await eng.stopCaptureLoop(loop.id, {});
+    assert.equal(stopped.loop.framesWritten, 8);
+    assert.equal(stopped.assembly.frames, 8);
+    assert.equal(stopped.assembly.probe.video.countedFrames, 8);
+    // recorder-owned ordering: zero-padded sequential regardless of cycling source names
+    const names = fs.readdirSync(stopped.loop.framesDir).sort();
+    assert.deepEqual(names, Array.from({ length: 8 }, (_, i) => `frame-${String(i + 1).padStart(5, '0')}.png`));
+    assert.equal(stopped.loop.status, 'assembled');
+  } finally {
+    fs.rmSync(srcDir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('RUB-REC-02: producer errors counted honestly, invalid producers refused, too-few-frames honest', async () => {
+  const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-test-src-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-test-h-'));
+  try {
+    const srcFiles = await makeFrames(srcDir, { rate: 2, duration: 1, prefix: 'src' });
+    const { registry } = stubAssets();
+    const eng = new RecordingEngine({ home, assets: registry });
+
+    // null producer refused — consent composition is structural, not a warning
+    await assert.rejects(() => eng.startCaptureLoop({ frameProducer: null }), /frameProducer required/);
+
+    // flaky producer: loop survives, errors counted honestly
+    let calls = 0;
+    const flaky = async () => {
+      calls += 1;
+      if (calls % 2 === 0) throw new Error('synthetic capture failure');
+      return fs.readFileSync(path.join(srcDir, srcFiles[0]));
+    };
+    const loop = await eng.startCaptureLoop({ frameProducer: flaky, intervalMs: 100, fps: 4, maxFrames: 200 });
+    await new Promise((r) => setTimeout(r, 550));
+    const stopped = await eng.stopCaptureLoop(loop.id, {});
+    assert.ok(stopped.loop.framesWritten > 0, 'some frames written despite failures');
+    assert.ok(stopped.loop.captureErrors > 0, 'errors counted honestly');
+
+    // immediate stop with zero frames: assembly refuses honestly, frames dir preserved
+    const loop2 = await eng.startCaptureLoop({ frameProducer: async () => {
+      await new Promise((r) => setTimeout(r, 400));
+      return fs.readFileSync(path.join(srcDir, srcFiles[0]));
+    }, intervalMs: 100, fps: 4 });
+    const stopped2 = await eng.stopCaptureLoop(loop2.id, {});
+    assert.match(stopped2.assemblyError || '', /too few frames/);
+    assert.ok(fs.existsSync(stopped2.loop.framesDir), 'frames directory preserved honestly');
+  } finally {
+    fs.rmSync(srcDir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

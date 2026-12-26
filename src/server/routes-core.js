@@ -580,6 +580,12 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     frequencies: need(body.frequencies, 'frequencies required'),
     title: body.title, actor: 'operator',
   }));
+  add('POST', '/api/circuit/solve-transient', ({ body }) => a.circuit.solveTransient({
+    netlist: need(body.netlist, 'netlist required'),
+    dt: need(body.dt, 'dt required'),
+    steps: need(body.steps, 'steps required'),
+    title: body.title, actor: 'operator',
+  }));
   add('POST', '/api/circuit/analyze-ac', ({ body }) => a.circuit.analyzeAc({
     netlist: need(body.netlist, 'netlist required'),
     frequencies: need(body.frequencies, 'frequencies required'),

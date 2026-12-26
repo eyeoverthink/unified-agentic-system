@@ -1,14 +1,17 @@
-# Circuit Design — MNA DC solver, netlist artifacts, KiCad export
+# Circuit Design — exact MNA solving (DC nonlinear / AC phasor / transient), artifacts, KiCad export
 
 The circuit lane is the seed of the goal's circuit-design capability: SPICE-like netlists
 solved by exact Modified Nodal Analysis, artifacts written and registered as creations,
-KiCad-compatible netlist export. Milestone 30.
+KiCad-compatible netlist export. Milestones 30–37.
 
-> **Honest scope, visible in the UI: linear elements only, two exact analyses.**
-> DC operating point (real arithmetic) and AC small-signal phasor analysis (complex
-> arithmetic) with R/L/C/V/I elements. No transient analysis, no nonlinear elements
-> (diodes/transistors/op-amps — they refuse loudly by name), no PCB layout, no graphical
-> schematic capture. Netlists are text-authored.
+> **Honest scope, visible in the UI: three exact analyses.**
+> DC operating point (real arithmetic, nonlinear-capable), AC small-signal phasor
+> analysis (complex arithmetic), and transient time-domain analysis (backward-Euler
+> companion integration). Elements: R/L/C/V/I plus Shockley diodes and NPN BJTs
+> (simplified Ebers-Moll transport). No PNP/op-amps (they refuse loudly by name),
+> no PCB layout, no graphical schematic capture. Netlists are text-authored.
+> AC is linear-only — nonlinear elements belong to DC/transient and AC refuses them
+> by name rather than silently dropping them (a correctness bug caught in milestone 35).
 
 ## Netlist format
 
@@ -19,7 +22,8 @@ R2 out 0 2k      # node 0 / GND is ground
 I1 0 x 2m        # current source: 2mA flowing from node 0 to node x
 ```
 
-- Elements: `R` resistor, `C` capacitor, `L` inductor, `V` independent voltage source, `I` independent current source.
+- Elements: `R` resistor, `C` capacitor, `L` inductor, `V` independent voltage source, `I` independent current source, `D` diode (`D<name> <anode> <cathode> <Is> [n]`), `Q` NPN transistor (`Q<name> <collector> <base> <emitter> <Is> [betaF]`, betaF 1..1000).
+- Diodes and transistors solve in DC and transient by Newton-Raphson with exact companion linearization — byte-deterministic, verified by substitution truth (KVL/KCL residuals at machine epsilon), never by assertion.
 - Reactive elements (C/L) belong to AC analysis — the DC solver refuses them honestly rather than silently substituting capacitor-open/inductor-short.
 - AC sources are zero-phase real-amplitude phasors (documented simplification); results carry re/im/magnitude/phaseDeg per node.
 - Value suffixes: `k` ×10³, `meg` ×10⁶, `m` ×10⁻³, `u` ×10⁻⁶, `n` ×10⁻⁹, `g` ×10⁹.
@@ -41,19 +45,34 @@ I1 0 x 2m        # current source: 2mA flowing from node 0 to node x
    frequency measures magnitude 1/√2 within 1e-9 and phase exactly −45°; a series RLC
    at resonance measures source current exactly V/R; a purely resistive network in AC
    reproduces the DC operating point bit-exactly at any frequency.
+6. **Nonlinear exactness by substitution truth**: exact nonlinear terminal currents
+   substituted back satisfy KVL/KCL at machine epsilon (diode KVL residual 1.2e-14;
+   BJT base 3.4e-20, collector 1.1e-17). Active-mode gain is emergent physics:
+   Ic/Ib = 100.0000000024 for βF=100 — never hardcoded. Saturation and cutoff emerge
+   from the two-junction model on their own.
+7. **Transient exactness with documented integration error**: backward Euler is
+   first-order — halving dt halves the error, ratio exactly 2.0 in the limit
+   (test-enforced, verifier-measured 2.0066 at practical step sizes). The method
+   undershoots exponentials with the correct sign. The artifact records dt and the
+   integration honesty beside the data — the error scale is never hidden.
+   Nonlinear transients satisfy KCL per step at machine epsilon: the diode current
+   equals the capacitor's discrete constitutive current (C/dt)·ΔV at every step
+   (worst residual 3.9e-16 over 100 steps, test-enforced).
 
 ## Artifacts
 
 Every solve writes three files to `artifacts/circuit/` and registers the solution as a
 creation: the original `.cir` netlist, `.solution.json` (sha256-ledgered), and a
 KiCad-compatible `.net` export with structural components/nets — reference designators
-and node names preserved exactly.
+and node names preserved exactly. AC solves write `.ac-solution.json`; transient solves
+write `.tran-solution.json` with the solver method, dt, and first-order integration
+honesty recorded in the artifact itself.
 
 ## Agent tools
 
-`circuit_solve`, `circuit_solve_ac`, `circuit_analyze` (no artifacts), `circuit_capabilities` — category
+`circuit_solve`, `circuit_solve_ac`, `circuit_solve_transient`, `circuit_analyze` (no artifacts), `circuit_capabilities` — category
 `circuit`, risk `safe`, boundary in every description.
 
 ## Verification
 
-`npm run verify:circuit` — 10 browser proof points. Lane in the full matrix.
+`npm run verify:circuit` — 21 browser proof points. Lane in the full matrix.

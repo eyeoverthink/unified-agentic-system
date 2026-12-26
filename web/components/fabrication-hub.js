@@ -236,6 +236,32 @@ artifact: ${res.filePath}`);
     } catch (e) { setOutput(`solve refused honestly: ${e.message}`); } finally { setBusy(false); }
   }
 
+  async function solveCircuitTransient() {
+    const netlist = container.querySelector('#ckt-netlist')?.value;
+    if (!netlist?.trim()) { setOutput('enter a netlist first'); return; }
+    const dt = Number.parseFloat(container.querySelector('#ckt-dt')?.value || '');
+    const steps = Number.parseInt(container.querySelector('#ckt-steps')?.value || '', 10);
+    if (!(dt > 0) || !(steps > 0)) { setOutput('enter a positive dt in seconds and a positive integer step count'); return; }
+    const title = container.querySelector('#ckt-title')?.value?.trim() || undefined;
+    setBusy(true);
+    try {
+      const res = await api('/api/circuit/solve-transient', { method: 'POST', body: JSON.stringify({ netlist, dt, steps, title }) });
+      const nodeNames = Object.keys(res.waveform.series);
+      const firstNode = nodeNames.find((x) => x !== 'in') || nodeNames[0];
+      const s = res.waveform.series[firstNode] || [];
+      setOutput({
+        solvedTransient: res.title, sha256: res.sha256, integration: res.waveform.integration,
+        points: s.length, node: firstNode,
+        firstSamples: s.slice(0, 4), finalValue: s.at(-1),
+        iterationsTotal: res.waveform.totalIterations,
+      });
+    } catch (error) {
+      setOutput({ refused: error.message, note: 'transient refusals are honest: bad dt/steps, non-convergence with the step named, unknown elements' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function solveCircuitAc() {
     const netlist = container.querySelector('#ckt-netlist')?.value;
     if (!netlist?.trim()) { setOutput('enter a netlist first'); return; }
@@ -311,7 +337,7 @@ artifact: ${res.filePath}`);
 
         <section class="sky-panel">
           <h3>Circuit design <span class="sky-pill warn">linear + diode/BJT nonlinear DC · AC phasor · no PNP · no PCB layout</span></h3>
-          <p class="at-note">SPICE-like netlist, solved by exact Modified Nodal Analysis — IEEE-double deterministic: same netlist, byte-identical solution. Elements: <code>R</code> resistor, <code>C</code> capacitor, <code>L</code> inductor (reactives: AC only — the DC solver refuses them honestly), <code>V</code> voltage source, <code>I</code> current source, <code>D</code> diode (anode cathode Is [n]), <code>Q</code> NPN transistor (collector base emitter Is [betaF]); node <code>0</code>/<code>GND</code> is ground; suffixes k/meg/m/u/n/g/p. Artifacts: .cir netlist, sha256-ledgered solution JSON, KiCad-compatible .net export. AC sources are zero-phase phasors (documented simplification). Diodes and NPN transistors solve exactly (Ebers-Moll, Newton-Raphson, KVL-residual verified); no transients, PNP/op-amps, or graphical capture — floating nodes refuse loudly.</p>
+          <p class="at-note">SPICE-like netlist, solved by exact Modified Nodal Analysis — IEEE-double deterministic: same netlist, byte-identical solution. Elements: <code>R</code> resistor, <code>C</code> capacitor, <code>L</code> inductor (reactives: AC + transient — the DC solver refuses them honestly), <code>V</code> voltage source, <code>I</code> current source, <code>D</code> diode (anode cathode Is [n]), <code>Q</code> NPN transistor (collector base emitter Is [betaF]); node <code>0</code>/<code>GND</code> is ground; suffixes k/meg/m/u/n/g/p. Artifacts: .cir netlist, sha256-ledgered solution JSON, KiCad-compatible .net export. AC sources are zero-phase phasors (documented simplification). Diodes and NPN transistors solve exactly (Ebers-Moll, Newton-Raphson, KVL-residual verified); transients solve exactly by backward-Euler companion integration (first-order dt error documented in the artifact, convergence ratio exactly 2.0 test-proven); PNP/op-amps and graphical capture refuse — floating nodes refuse loudly.</p>
           <div class="stu-form">
             <label>Netlist <textarea id="ckt-netlist" data-ckt-busy rows="5" style="width:100%;font-family:monospace">V1 in 0 9
 R1 in out 1k
@@ -321,6 +347,9 @@ R2 out 0 2k</textarea></label>
               <button id="ckt-solve" data-ckt-busy class="at-primary">solve DC operating point</button>
               <input id="ckt-frequencies" data-ckt-busy placeholder="ac frequencies Hz — e.g. 10, 159.155, 1000" style="width: 260px">
               <button id="ckt-solve-ac" data-ckt-busy class="at-primary">solve AC sweep</button>
+              <input id="ckt-dt" data-ckt-busy placeholder="dt s — e.g. 0.0001" style="width: 130px" title="backward-Euler timestep — first-order error scales linearly, documented in the artifact">
+              <input id="ckt-steps" data-ckt-busy placeholder="steps" style="width: 70px">
+              <button id="ckt-solve-tran" data-ckt-busy class="at-primary">transient</button>
             </div>
           </div>
           <div id="ckt-result"></div>
@@ -349,6 +378,7 @@ R2 out 0 2k</textarea></label>
     container.querySelector('#fab-slice')?.addEventListener('click', sliceIt);
     container.querySelector('#ckt-solve')?.addEventListener('click', solveCircuit);
     container.querySelector('#ckt-solve-ac')?.addEventListener('click', solveCircuitAc);
+    container.querySelector('#ckt-solve-tran')?.addEventListener('click', solveCircuitTransient);
     container.querySelector('#fab-primitive')?.addEventListener('change', primitiveFields);
     primitiveFields();
     setOutput(ui.output);

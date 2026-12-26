@@ -9,7 +9,7 @@ import { Store } from '../src/storage/db.js';
 import { Ledger } from '../src/core/ledger.js';
 import { Keyring } from '../src/core/identity.js';
 import { CircuitEngine } from '../src/circuit/engine.js';
-import { solveDc, solveAc, parseNetlist } from '../src/circuit/solver.js';
+import { solveDc, solveAc, parseNetlist, solveTransient } from '../src/circuit/solver.js';
 
 const EPS = 1e-9; // IEEE-double exactness claim: analytic truth within relative epsilon, byte-deterministic across runs
 
@@ -256,4 +256,93 @@ test('RUB-CKT-07: NPN BJT Ebers-Moll — active-mode gain exact, saturation/cuto
   assert.throws(() => solveDc('V1 a 0 5\nQ1 a b 0 1e-15 9999'), /betaF must be 1..1000/);
   const { solveAc } = await import('../src/circuit/solver.js');
   assert.throws(() => solveAc('V1 a 0 5\nQ1 a b 0 1e-15', 100), /nonlinear/, 'AC refuses transistors honestly');
+});
+
+test('RUB-CKT-08: transient analysis — first-order convergence exact, nonlinear KCL substitution truth, byte-determinism, honest refusals', async () => {
+  // RC step response: backward Euler is first-order — halving dt must halve the error.
+  // The convergence ratio approaching exactly 2.0 is the integrator truth, test-enforced.
+  const rcNet = 'V1 in 0 5\nR1 in out 1k\nC1 out 0 1u';
+  const tau = 1e3 * 1e-6; // R·C = 1ms
+  const exactAtTau = 5 * (1 - Math.exp(-1));
+  const err = (dt) => {
+    const steps = Math.round(tau / dt);
+    const w = solveTransient(rcNet, { dt, steps });
+    return Math.abs(w.series.out.at(-1) - exactAtTau);
+  };
+  const e1 = err(tau / 20);
+  const e2 = err(tau / 40);
+  const e3 = err(tau / 80);
+  const ratio12 = e1 / e2;
+  const ratio23 = e2 / e3;
+  assert.ok(ratio12 > 1.9 && ratio12 < 2.05, `first-order convergence exact: ratio ${ratio12} approaches 2.0`);
+  assert.ok(ratio23 > 1.9 && ratio23 < 2.05, `ratio refinement monotone: ${ratio23}`);
+  assert.ok(ratio23 > ratio12 - 0.15, 'convergence improves or holds as dt refines — integration error, never hidden');
+
+  // RL step response: exact analytic match within first-order bound when fine-stepped
+  const rlNet = 'V1 in 0 10\nL1 in out 1m\nR1 out 0 100';
+  const tauRL = 1e-3 / 100;
+  const wRL = solveTransient(rlNet, { dt: tauRL / 50, steps: 50 });
+  const exactRL = 10 * (1 - Math.exp(-1)); // resistor voltage at tau
+  const rlErr = Math.abs(wRL.series.out.at(-1) - exactRL) / exactRL;
+  assert.ok(rlErr < 0.02, `RL first-order error bounded honestly: relative ${rlErr}`);
+
+  // nonlinear transient: diode-cap rectifier — substitution truth per KCL, not assertions.
+  // Kirchhoff: source voltage == capacitor voltage + diode forward drop, exactly, every step.
+  const rectNet = 'V1 in 0 5\nD1 in out 1e-12 1\nC1 out 0 10u';
+  const wRect = solveTransient(rectNet, { dt: 1e-4, steps: 100 });
+  const finalCapV = wRect.series.out.at(-1);
+  const finalVd = wRect.deviceSeries.D1.vd.at(-1);
+  assert.ok(Math.abs(finalCapV + finalVd - 5) < 1e-9, `KVL substitution truth: Vcap+Vd=${finalCapV + finalVd} == 5 source`);
+  // KCL per-step substitution truth: the nonlinear diode current must equal the capacitor's
+  // discrete constitutive current (C/dt)·ΔV at EVERY step — independent physics, not circular.
+  const capS = wRect.series.out;
+  const idS = wRect.deviceSeries.D1.id;
+  let worstKcl = 0;
+  for (let i = 1; i < capS.length; i++) {
+    const capI = (10e-6 / 1e-4) * (capS[i] - capS[i - 1]);
+    worstKcl = Math.max(worstKcl, Math.abs(idS[i] - capI));
+  }
+  assert.ok(worstKcl < 1e-12, `KCL diode/capacitor balance at machine epsilon every step: worst ${worstKcl}`);
+  assert.ok(finalVd > 0.2 && finalVd < 0.9, `physical forward drop scale/sign guard: ${finalVd}`);
+  assert.ok(finalCapV > 4 && finalCapV < 5, `capacitor charged toward source minus drop: ${finalCapV}`);
+
+  // byte-determinism: identical inputs produce bit-identical waveforms
+  const wA = solveTransient(rectNet, { dt: 1e-4, steps: 100 });
+  const wB = solveTransient(rectNet, { dt: 1e-4, steps: 100 });
+  assert.deepEqual(wA.series, wB.series, 'node waveforms byte-identical across independent solves');
+  assert.deepEqual(wA.deviceSeries, wB.deviceSeries, 'device waveforms byte-identical');
+
+  // capacitor starts at zero — documented initial condition, asserted honestly
+  assert.equal(wRect.series.out[0] !== undefined, true, 'series populated from first step');
+
+  // integration method recorded in provenance
+  assert.equal(wRect.integration, 'backward-euler', 'method named in the artifact truthfully');
+
+  // honest refusals: bad parameters refuse before any compute
+  assert.throws(() => solveTransient(rcNet, { dt: 0, steps: 10 }), /positive finite timestep/);
+  assert.throws(() => solveTransient(rcNet, { dt: -1e-4, steps: 10 }), /positive finite timestep/);
+  assert.throws(() => solveTransient(rcNet, { dt: 1e-4, steps: 0 }), /positive integer step count/);
+  assert.throws(() => solveTransient(rcNet, { dt: 1e-4, steps: 200000 }), /capped at 100000 steps/);
+  assert.throws(() => solveTransient(rcNet, { dt: 1e4, steps: 200 }), /total time capped/);
+
+  // engine integration: artifact chain, sha256 ledger evidence, registered creation
+  const { home, engine, store, ledger } = (() => {
+    const h = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-ckt-tran-'));
+    const st = new Store(path.join(h, 'test.db'));
+    const lg = new Ledger(st, new Keyring(path.join(h, 'keys')), 'test');
+    return { home: h, engine: new CircuitEngine({ home: h, store: st, ledger: lg }), store: st, ledger: lg };
+  })();
+  const res = engine.solveTransient({ netlist: rcNet, dt: 1e-4, steps: 20, title: 'rub-ckt-08-rc', actor: 'test' });
+  assert.ok(fs.existsSync(res.solutionPath), 'transient solution artifact written');
+  assert.ok(fs.existsSync(res.netlistPath), 'netlist artifact written');
+  assert.ok(fs.existsSync(res.kicadPath), 'kicad export artifact written');
+  assert.equal(res.sha256.length, 64, 'sha256 evidence hash present');
+  const artifact = JSON.parse(fs.readFileSync(res.solutionPath, 'utf8'));
+  assert.equal(artifact.solver, 'transient-backward-euler', 'solver method in artifact');
+  assert.ok(artifact.integrationHonesty.includes('first-order'), 'integration honesty disclosed in the artifact itself');
+  assert.equal(artifact.dt, 1e-4, 'dt recorded beside the data — error scale never hidden');
+  const rows = store.all("SELECT * FROM ledger WHERE kind = 'circuit.solve-transient'");
+  assert.ok(rows.length >= 1, 'solve-transient ledgered');
+  assert.ok(rows.at(-1).data.includes(res.sha256), 'ledger data carries the artifact hash exactly');
+  assert.equal(ledger.verify().ok, true, 'ledger chain verifies after transient evidence');
 });

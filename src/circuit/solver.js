@@ -6,7 +6,8 @@
 // Honest boundary: DC nonlinear solving covers Shockley diodes and NPN BJTs
 // (simplified Ebers-Moll transport: ideal junctions, reverse beta 1, no parasitics)
 // via Newton-Raphson companion modeling — byte-deterministic, fixed operation order.
-// No PNP, no transients, no PCB layout. Refuses what it cannot solve exactly.
+// Transient: backward-Euler companion integration, first-order, dt documented per artifact.
+// No PNP, no PCB layout. Refuses what it cannot solve exactly.
 
 export class CircuitError extends Error {}
 
@@ -462,4 +463,219 @@ export function solveAcSweep(netlistText, frequencies) {
   if (!Array.isArray(frequencies) || frequencies.length === 0) throw new CircuitError('sweep needs a non-empty frequency list');
   if (frequencies.length > 1000) throw new CircuitError('sweep capped at 1000 points — documented bound, not a limit of the math');
   return frequencies.map((f) => solveAc(netlistText, f));
+}
+
+/** Transient analysis — backward-Euler time stepping with exact companion models.
+ *  Capacitor: I(t+dt) = C/dt·(V(t+dt) − V(t)) → conductance C/dt + history current source.
+ *  Inductor:  I(t+dt) = I(t) + dt/L·V(t+dt)   → conductance dt/L + history current source.
+ *  Sources step on at t=0 (documented): the classic step response. Capacitors start at 0V,
+ *  inductors at 0A — initial-condition injection is honestly not built yet.
+ *  Nonlinear elements (D/Q) solve per-timestep by the same Newton-Raphson companion
+ *  machinery as the DC solver, continuing from the previous timestep as initial guess —
+ *  fixed operation order throughout, byte-deterministic on the same IEEE-double platform.
+ *  Backward Euler is first-order implicit and unconditionally stable — the documented
+ *  integration honesty: not trapezoidal (no second-order accuracy claim), timestep error
+ *  is real and the caller chooses dt; the solver never hides it. */
+export function solveTransient(netlistText, { dt, steps } = {}) {
+  if (!(dt > 0) || !Number.isFinite(dt)) throw new CircuitError(`transient needs a positive finite timestep in seconds, got ${dt}`);
+  if (!Number.isInteger(steps) || steps < 1) throw new CircuitError('transient needs a positive integer step count');
+  if (steps > 100000) throw new CircuitError('transient capped at 100000 steps — documented bound, not a limit of the math');
+  if (dt * steps > 1e6) throw new CircuitError('transient total time capped at 1e6 seconds — documented bound');
+  const { components, nodes } = parseNetlist(netlistText);
+
+  const nodeList = [...nodes].sort();
+  const nodeIndex = new Map(nodeList.map((n, i) => [n, i]));
+  const vsrcs = components.filter((c) => c.kind === 'V');
+  const n = nodeList.length;
+  const m = vsrcs.length;
+  const size = n + m;
+  if (n === 0) throw new CircuitError('no non-ground nodes — nothing to solve');
+  const idx = (node) => (isGround(node) ? -1 : nodeIndex.get(node));
+
+  // history state: capacitor voltages and inductor currents, zero initial conditions documented
+  const caps = components.filter((c) => c.kind === 'C');
+  const inductors = components.filter((c) => c.kind === 'L');
+  const diodes = components.filter((c) => c.kind === 'D');
+  const transistors = components.filter((c) => c.kind === 'Q');
+  const capV = new Map(caps.map((c) => [c.name, 0]));
+  const indI = new Map(inductors.map((c) => [c.name, 0]));
+  const dState = new Map(diodes.map((d) => [d.name, 0]));
+  const tState = new Map(transistors.map((q) => [q.name, { vbe: 0, vbc: 0 }]));
+
+  const stampAndSolve = () => {
+    const A = Array.from({ length: size }, () => new Array(size).fill(0));
+    const z = new Array(size).fill(0);
+    for (const c of components) {
+      const ia = idx(c.a);
+      const ib = idx(c.b);
+      if (c.kind === 'R') {
+        const g = 1 / c.value;
+        if (ia >= 0) A[ia][ia] += g;
+        if (ib >= 0) A[ib][ib] += g;
+        if (ia >= 0 && ib >= 0) { A[ia][ib] -= g; A[ib][ia] -= g; }
+      } else if (c.kind === 'I') {
+        if (ia >= 0) z[ia] -= c.value;
+        if (ib >= 0) z[ib] += c.value;
+      } else if (c.kind === 'V') {
+        const k = n + vsrcs.indexOf(c);
+        if (ia >= 0) { A[ia][k] += 1; A[k][ia] += 1; }
+        if (ib >= 0) { A[ib][k] -= 1; A[k][ib] -= 1; }
+        z[k] += c.value;
+      } else if (c.kind === 'C') {
+        // backward-Euler companion: conductance C/dt; history constant current
+        // source value -(C/dt)·V_prev flowing a→b → z[ia] += (C/dt)·V_prev, z[ib] -= it
+        const g = c.value / dt;
+        const vprev = capV.get(c.name) ?? 0;
+        const iconst = -g * vprev;
+        if (ia >= 0) A[ia][ia] += g;
+        if (ib >= 0) A[ib][ib] += g;
+        if (ia >= 0 && ib >= 0) { A[ia][ib] -= g; A[ib][ia] -= g; }
+        if (ia >= 0) z[ia] -= iconst;
+        if (ib >= 0) z[ib] += iconst;
+      } else if (c.kind === 'L') {
+        // backward-Euler companion: conductance dt/L; history constant current
+        // source value I_prev flowing a→b
+        const g = dt / c.value;
+        const iprev = indI.get(c.name) ?? 0;
+        if (ia >= 0) A[ia][ia] += g;
+        if (ib >= 0) A[ib][ib] += g;
+        if (ia >= 0 && ib >= 0) { A[ia][ib] -= g; A[ib][ia] -= g; }
+        if (ia >= 0) z[ia] -= iprev;
+        if (ib >= 0) z[ib] += iprev;
+      } else if (c.kind === 'D') {
+        const vd = dState.get(c.name) ?? 0;
+        const nvt = c.emissionN * VT;
+        const arg = Math.min(vd / nvt, 40);
+        const ev = Math.exp(arg);
+        const gd = (c.value / nvt) * ev;
+        const id = c.value * (ev - 1);
+        const ieq = id - gd * vd;
+        if (ia >= 0) A[ia][ia] += gd;
+        if (ib >= 0) A[ib][ib] += gd;
+        if (ia >= 0 && ib >= 0) { A[ia][ib] -= gd; A[ib][ia] -= gd; }
+        if (ia >= 0) z[ia] -= ieq;
+        if (ib >= 0) z[ib] += ieq;
+      } else if (c.kind === 'Q') {
+        const st = tState.get(c.name) ?? { vbe: 0, vbc: 0 };
+        const ef = Math.exp(Math.min(st.vbe / VT, 40));
+        const er = Math.exp(Math.min(st.vbc / VT, 40));
+        const is = c.value;
+        const betaF = c.betaF ?? 100;
+        const gbe = (is / (betaF * VT)) * ef;
+        const gbc = (is / VT) * er;
+        const ibe0 = (is / betaF) * (ef - 1);
+        const ibc0 = is * (er - 1);
+        const it0 = is * (ef - er);
+        const gmf = (is / VT) * ef;
+        const gmr = (is / VT) * er;
+        const ieqbe = ibe0 - gbe * st.vbe;
+        const ieqbc = ibc0 - gbc * st.vbc;
+        const ieqt = it0 - gmf * st.vbe + gmr * st.vbc;
+        const nc = idx(c.a);
+        const nb = idx(c.b);
+        const ne = idx(c.c);
+        if (nb >= 0) A[nb][nb] += gbe;
+        if (ne >= 0) A[ne][ne] += gbe;
+        if (nb >= 0 && ne >= 0) { A[nb][ne] -= gbe; A[ne][nb] -= gbe; }
+        if (nb >= 0) z[nb] -= ieqbe;
+        if (ne >= 0) z[ne] += ieqbe;
+        if (nb >= 0) A[nb][nb] += gbc;
+        if (nc >= 0) A[nc][nc] += gbc;
+        if (nb >= 0 && nc >= 0) { A[nb][nc] -= gbc; A[nc][nb] -= gbc; }
+        if (nb >= 0) z[nb] -= ieqbc;
+        if (nc >= 0) z[nc] += ieqbc;
+        if (nc >= 0) {
+          if (nb >= 0) A[nc][nb] += gmf - gmr;
+          if (ne >= 0) A[nc][ne] -= gmf;
+          A[nc][nc] += gmr;
+          z[nc] -= ieqt;
+        }
+        if (ne >= 0) {
+          if (nb >= 0) A[ne][nb] += -gmf + gmr;
+          A[ne][ne] += gmf;
+          if (nc >= 0) A[ne][nc] -= gmr;
+          z[ne] += ieqt;
+        }
+      }
+    }
+    return solveLinear(A, z);
+  };
+
+  const times = [];
+  const series = {};
+  for (const node of nodeList) series[node] = [];
+  const deviceSeries = {};
+  const iterationsPerStep = [];
+  let totalIterations = 0;
+
+  for (let step = 0; step < steps; step++) {
+    // Newton-Raphson per timestep — converges linearly-stamped system with nonlinear companions
+    let x = null;
+    let prev = null;
+    let iterations = 0;
+    const MAX_ITER = 1000;
+    for (; iterations < MAX_ITER; iterations++) {
+      x = stampAndSolve();
+      if (diodes.length === 0 && transistors.length === 0) { iterations++; break; }
+      let maxDelta = 0;
+      if (prev != null) {
+        for (let i = 0; i < n; i++) maxDelta = Math.max(maxDelta, Math.abs(x[i] - prev[i]));
+      }
+      // update nonlinear state from this iteration before the convergence verdict —
+      // the next iteration (if any) linearizes at the newest point, fixed order
+      for (const d of diodes) {
+        const va = isGround(d.a) ? 0 : x[nodeIndex.get(d.a)];
+        const vb = isGround(d.b) ? 0 : x[nodeIndex.get(d.b)];
+        dState.set(d.name, va - vb);
+      }
+      for (const q of transistors) {
+        const vb = isGround(q.b) ? 0 : x[nodeIndex.get(q.b)];
+        const ve = isGround(q.c) ? 0 : x[nodeIndex.get(q.c)];
+        const vc = isGround(q.a) ? 0 : x[nodeIndex.get(q.a)];
+        tState.set(q.name, { vbe: vb - ve, vbc: vb - vc });
+      }
+      if (prev != null && maxDelta < 1e-9) { iterations++; break; }
+      prev = x;
+    }
+    if (iterations >= MAX_ITER) {
+      throw new CircuitError(`transient step ${step} (t=${step * dt}s) did not converge in ${MAX_ITER} iterations — honest refusal rather than a wrong waveform presented as exact`);
+    }
+    totalIterations += iterations;
+    iterationsPerStep.push(iterations);
+
+    // record and advance history in fixed order
+    times.push(step * dt + dt); // backward-Euler solution addresses the END of each step
+    for (const node of nodeList) series[node].push(x[nodeIndex.get(node)]);
+    for (const c of caps) {
+      const va = isGround(c.a) ? 0 : x[nodeIndex.get(c.a)];
+      const vb = isGround(c.b) ? 0 : x[nodeIndex.get(c.b)];
+      capV.set(c.name, va - vb);
+    }
+    for (const c of inductors) {
+      const va = isGround(c.a) ? 0 : x[nodeIndex.get(c.a)];
+      const vb = isGround(c.b) ? 0 : x[nodeIndex.get(c.b)];
+      indI.set(c.name, (indI.get(c.name) ?? 0) + (dt / c.value) * (va - vb));
+    }
+    for (const d of diodes) {
+      const va = isGround(d.a) ? 0 : x[nodeIndex.get(d.a)];
+      const vb = isGround(d.b) ? 0 : x[nodeIndex.get(d.b)];
+      const vd = va - vb;
+      const nvt = d.emissionN * VT;
+      (deviceSeries[d.name] ??= { vd: [], id: [] }).vd.push(vd);
+      deviceSeries[d.name].id.push(d.value * (Math.exp(Math.min(vd / nvt, 40)) - 1));
+    }
+  }
+
+  return {
+    times,
+    series,
+    deviceSeries,
+    dt,
+    steps,
+    iterationsPerStep,
+    totalIterations,
+    nodeCount: n,
+    componentCount: components.length,
+    integration: 'backward-euler',
+  };
 }

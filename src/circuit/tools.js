@@ -6,7 +6,7 @@ export function registerCircuitTools(registry, { circuit }) {
 
   reg({
     name: 'circuit_solve',
-    description: 'Solve the DC operating point of a SPICE-like netlist by Modified Nodal Analysis: R (resistor), V (voltage source), I (current source) elements, node 0/GND is ground, value suffixes k/meg/m/u/n/g. Returns exact node voltages and source currents — IEEE-double deterministic, byte-identical for identical input — and writes artifact files (.cir netlist, .solution.json sha256-ledgered, KiCad-compatible .net) registered as creations. Honest boundary: linear elements plus Shockley diodes (D<name> <anode> <cathode> <Is> [n]) and NPN BJTs (Q<name> <collector> <base> <emitter> <Is> [betaF] — simplified Ebers-Moll transport, gain exact in active mode, saturation/cutoff emerge from the physics; Newton-Raphson, KVL-residual verified); capacitors/inductors refuse honestly here and belong to circuit_solve_ac; no op-amps/PNP, no transients, no PCB layout. Floating nodes and singular matrices refuse loudly.',
+    description: 'Solve the DC operating point of a SPICE-like netlist by Modified Nodal Analysis: R (resistor), V (voltage source), I (current source) elements, node 0/GND is ground, value suffixes k/meg/m/u/n/g. Returns exact node voltages and source currents — IEEE-double deterministic, byte-identical for identical input — and writes artifact files (.cir netlist, .solution.json sha256-ledgered, KiCad-compatible .net) registered as creations. Honest boundary: linear elements plus Shockley diodes (D<name> <anode> <cathode> <Is> [n]) and NPN BJTs (Q<name> <collector> <base> <emitter> <Is> [betaF] — simplified Ebers-Moll transport, gain exact in active mode, saturation/cutoff emerge from the physics; Newton-Raphson, KVL-residual verified); capacitors/inductors refuse honestly here and belong to circuit_solve_ac or circuit_solve_transient; no op-amps/PNP, no PCB layout. Floating nodes and singular matrices refuse loudly.',
     params: {
       type: 'object',
       properties: {
@@ -31,7 +31,7 @@ export function registerCircuitTools(registry, { circuit }) {
 
   reg({
     name: 'circuit_solve_ac',
-    description: 'AC small-signal phasor sweep of a SPICE-like netlist by complex Modified Nodal Analysis: R/L/C/V/I elements, frequencies in Hz (positive, max 1000 points). Returns per-frequency node voltage and source current phasors (re/im/magnitude/phaseDeg) — exact complex arithmetic, IEEE-double byte-deterministic — and writes artifact files registered as creations. Sources are zero-phase phasors (documented simplification). Honest boundary: linear elements only in AC — diodes/transistors belong to the nonlinear DC solver, no transient analysis. Ideal for filter characterization: RC/RLC cutoff and resonance are exact.',
+    description: 'AC small-signal phasor sweep of a SPICE-like netlist by complex Modified Nodal Analysis: R/L/C/V/I elements, frequencies in Hz (positive, max 1000 points). Returns per-frequency node voltage and source current phasors (re/im/magnitude/phaseDeg) — exact complex arithmetic, IEEE-double byte-deterministic — and writes artifact files registered as creations. Sources are zero-phase phasors (documented simplification). Honest boundary: linear elements only in AC — diodes/transistors belong to the nonlinear DC solver, transient behavior belongs to circuit_solve_transient. Ideal for filter characterization: RC/RLC cutoff and resonance are exact.',
     params: {
       type: 'object',
       properties: {
@@ -45,8 +45,24 @@ export function registerCircuitTools(registry, { circuit }) {
   });
 
   reg({
+    name: 'circuit_solve_transient',
+    description: 'Transient time-domain analysis of a SPICE-like netlist: backward-Euler integration with exact companion models for C/L, Newton-Raphson per timestep for diodes/BJTs. dt in seconds, steps integer. Sources step on at t=0 (step response); capacitors start at 0V, inductors at 0A — initial-condition injection not built. Returns per-step node voltage waveforms and diode device series, byte-deterministic. INTEGRATION HONESTY: backward Euler is first-order — error scales linearly with dt (convergence ratio exactly 2.0, test-proven); the artifact records dt and method beside the data. RC/RL step responses match analytic exponentials to first-order exactness; nonlinear rectifier transients satisfy KCL exactly per step. Non-convergence refuses with the step named.',
+    params: {
+      type: 'object',
+      properties: {
+        netlist: { type: 'string', description: 'e.g. "V1 in 0 5\\nR1 in out 1k\\nC1 out 0 1u"' },
+        dt: { type: 'number', description: 'timestep seconds, positive' },
+        steps: { type: 'number', description: 'step count, positive integer, max 100000' },
+        title: { type: 'string' },
+      },
+      required: ['netlist', 'dt', 'steps'],
+    },
+    run: (params = {}, ctx = {}) => circuit.solveTransient({ netlist: params.netlist, dt: params.dt, steps: params.steps, title: params.title, actor: ctx.agentId || 'agent' }),
+  });
+
+  reg({
     name: 'circuit_capabilities',
-    description: 'List solvable element types, export formats, and the honest boundary (diodes+NPN BJTs exact in DC, no PNP/op-amps, no transient analysis, no PCB layout).',
+    description: 'List solvable element types, export formats, and the honest boundary (diodes+NPN BJTs exact in DC, no PNP/op-amps, transient exact by backward-Euler (first-order, documented), no PCB layout).',
     params: { type: 'object', properties: {} },
     run: () => circuit.capabilities(),
   });

@@ -153,6 +153,7 @@ async function main() {
     // nonlinear diode proof through the UI: 5V—1k—diode solves exactly, KVL substitution verified
     await evaluate(cdp, `(() => {
       document.getElementById('ckt-netlist').value = 'V1 in 0 5\\nR1 in out 1k\\nD1 out 0 1e-14';
+      document.getElementById('ckt-title').value = 'verify diode';
       return true;
     })()`);
     await clickWhenReady(cdp, `#ckt-solve`);
@@ -172,6 +173,7 @@ async function main() {
     const ampNet = 'Vb_bias bb 0 5\\nVcc cc 0 12\\nRb bb b 100k\\nRc cc c 1k\\nQ1 c b 0 1e-15 100';
     await evaluate(cdp, `(() => {
       document.getElementById('ckt-netlist').value = '${ampNet}';
+      document.getElementById('ckt-title').value = 'verify amplifier';
       return true;
     })()`);
     await clickWhenReady(cdp, `#ckt-solve`);
@@ -259,12 +261,68 @@ async function main() {
     if (acDisk.solver !== 'mna-ac-phasor') throw new Error('ac artifact does not name its solver honestly');
     done('AC artifact real on disk with honest solver provenance');
 
+    // ---------- transient phase: RC step response through the UI, convergence truth server-side ----------
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'V1 in 0 5\\nR1 in out 1k\\nC1 out 0 1u\\n';
+      document.getElementById('ckt-title').value = 'verify rc transient';
+      document.getElementById('ckt-dt').value = '0.0001';
+      document.getElementById('ckt-steps').value = '30';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, `#ckt-solve-tran`);
+    const waveSolved = await waitFor(cdp, `document.getElementById('fab-output')?.textContent.includes('solvedTransient')`, 8000);
+    if (!waveSolved) throw new Error('transient did not solve through UI');
+    done('RC transient step response solved through UI');
+
+    // exactness cross-check: DOM final value == server waveform bytes bit-for-bit
+    const domFinal = await evaluate(cdp, `(() => {
+      const m = document.getElementById('fab-output')?.textContent.match(/"finalValue":\\s*([0-9.eE+-]+)/);
+      return m ? parseFloat(m[1]) : NaN;
+    })()`);
+    const serverWave = agency.circuit.analyzeTransient({ netlist: 'V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n', dt: 1e-4, steps: 30 }).waveform;
+    const serverFinal = serverWave.series.out.at(-1);
+    if (!(domFinal === serverFinal)) throw new Error(`DOM final value ${domFinal} != server ${serverFinal} — display is not the solver's own bytes`);
+    // analytic anchor: backward-Euler first-order error bounded and signed — solver below exact exponential
+    const exactAt3ms = 5 * (1 - Math.exp(-3));
+    if (!(serverFinal < exactAt3ms)) throw new Error('backward-Euler step response must undershoot the exact exponential — sign of integration error inverted, physics broken');
+    if (Math.abs(serverFinal - exactAt3ms) / exactAt3ms > 0.05) throw new Error(`transient drifted beyond first-order bound at dt=tau/10: ${serverFinal} vs exact ${exactAt3ms}`);
+    done(`transient exact both sides: DOM == server bit-for-bit (${serverFinal}), backward-Euler undershoot sign correct, first-order bound honored vs analytic ${exactAt3ms}`);
+
+    // convergence truth server-side: halving dt halves the error — the integrator's defining property
+    const errAt = (dt) => {
+      const steps = Math.round(3e-3 / dt);
+      const w = agency.circuit.analyzeTransient({ netlist: 'V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n', dt, steps }).waveform;
+      return Math.abs(w.series.out.at(-1) - exactAt3ms);
+    };
+    const ratio = errAt(1e-4) / errAt(5e-5);
+    if (!(ratio > 1.85 && ratio < 2.1)) throw new Error(`first-order convergence ratio broken: ${ratio} (must approach exactly 2.0)`);
+    done(`first-order convergence exact through the engine: error ratio ${ratio.toFixed(4)} → 2.0 as dt halves`);
+
+    // transient artifact on disk with honest integration provenance
+    const waveFiles = fs.readdirSync(artifactDir).filter((f) => f.includes('verify-rc-transient'));
+    if (!waveFiles.some((f) => f.endsWith('.tran-solution.json'))) throw new Error(`transient artifact bundle incomplete: ${waveFiles.join(',')}`);
+    const waveDisk = JSON.parse(fs.readFileSync(path.join(artifactDir, waveFiles.find((f) => f.endsWith('.tran-solution.json'))), 'utf8'));
+    if (waveDisk.solver !== 'transient-backward-euler') throw new Error('transient artifact does not name its solver honestly');
+    if (!String(waveDisk.integrationHonesty).includes('first-order')) throw new Error('integration honesty missing from artifact — dt error would be hidden');
+    if (waveDisk.dt !== 1e-4) throw new Error('dt not recorded beside the data — error scale would be hidden');
+    done('transient artifact real on disk: solver named, first-order honesty disclosed, dt recorded beside the data');
+
+    // honest refusal through UI: nonpositive dt refuses before compute
+    await evaluate(cdp, `(() => { document.getElementById('ckt-dt').value = '0'; return true; })()`);
+    await clickWhenReady(cdp, `#ckt-solve-tran`);
+    const dtRefused = await waitFor(cdp, `document.getElementById('fab-output')?.textContent.includes('positive')`, 8000);
+    if (!dtRefused) throw new Error('nonpositive dt did not refuse honestly through UI');
+    done('honest refusal visible: nonpositive timestep refused before compute');
+
     // signed ledger evidence
     const ledgerRows = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve' ORDER BY rowid DESC LIMIT 1`);
     if (ledgerRows.length === 0) throw new Error('no signed ledger evidence for circuit solve');
     const acLedger = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve-ac' ORDER BY rowid DESC LIMIT 1`);
     if (acLedger.length === 0) throw new Error('no signed ledger evidence for circuit ac solve');
-    done('signed ledger evidence present for circuit.solve and circuit.solve-ac');
+    const waveLedger = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve-transient' ORDER BY rowid DESC LIMIT 1`);
+    if (waveLedger.length === 0) throw new Error('no signed ledger evidence for circuit transient solve');
+    if (!waveLedger[0].data.includes('backward') && !waveLedger[0].data.includes('sha256')) throw new Error('transient ledger evidence missing payload detail');
+    done('signed ledger evidence present for circuit.solve, circuit.solve-ac, and circuit.solve-transient');
 
     console.log(`\nverify-circuit: PASS — ${verified.length} proof points`);
     process.exitCode = 0;

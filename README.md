@@ -35,6 +35,7 @@
 - [Fabrication Guide](docs/FABRICATION.md)
 - [Mail Hosting Guide](docs/MAIL.md)
 - [CRM Guide](docs/CRM.md)
+- [Circuit Design Guide](docs/CIRCUIT.md)
 - [Timeline Editing Guide](docs/TIMELINE.md)
 - [Absorb Guide](docs/ABSORB.md)
 - [Open Frontier — what is honestly not built yet](#open-frontier--what-is-honestly-not-built-yet)
@@ -120,7 +121,7 @@ Every screenshot below was captured live against an isolated running `unified_ag
 ### 1. Scott OS Workbench — Intent · Canvas · Proof
 ![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
 
-The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **286 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **289 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
 
 ### 2. Vaughn IDE — Personal Sovereign Creation Environment
 ![Vaughn IDE](docs/screenshots/09-vaughn-ide.png)
@@ -232,6 +233,10 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **CRM — Pipeline & Prospecting** is the in-house answer to sales-navigator CRM, deepened in milestone 29: a pipeline board with statuses in funnel order, customer detail with activity timeline and payments, and prospecting automation that is exact arithmetic instead of vibes. Lead scoring is documented and byte-reproducible (+2/activity in 90d, recency tiers +30/+15/+5, +1/whole-dollar paid capped +25, status weights, clamped [0,100]) — the verifier cross-checks the DOM badge against the server's arithmetic for the same customer, both sides exact. CSV import/export roundtrips RFC-4180 quoting byte-exactly (commas and escaped quotes survive), dedups by case-insensitive email with exact counts and a reason for every skip, and the browser-computed sha256 of export bytes is proven equal to the server's bytes. Privacy masking is enforced, not cosmetic: milestone 29's verifier caught the raw `private_json` column leaking plaintext alongside masked fields — fixed and test-enforced. Honest boundary visible: **no scraping, nothing sends itself** — no LinkedIn automation, no self-firing sequences. The honest guide is [`docs/CRM.md`](docs/CRM.md).
 
+### 21c. Circuit Design — exact MNA linear-DC solver
+
+**Circuit Design** seeds the goal's circuit capability in milestone 30: SPICE-like netlists (R/V/I elements, engineering suffixes) solved by exact Modified Nodal Analysis — Gaussian elimination in fixed operation order, so solutions are IEEE-double byte-deterministic and match analytic truth within 1e-9 (the divider probes 6V, the mixed-source derivation probes exactly 9.9V, hand-verified). The DOM voltage display is proven bit-identical to the solver's own bytes — the UI never shows a rounded shadow of the math. Artifacts are real: `.cir` netlist, sha256-ledgered solution JSON, and a structural KiCad-compatible `.net` export, registered as creations. Refusals are features: diodes, transistors, capacitors refuse by name; floating nodes fail loudly as singular. Honest boundary visible: **linear DC only — no nonlinear elements, no AC/transient, no PCB layout, no graphical capture**. The honest guide is [`docs/CIRCUIT.md`](docs/CIRCUIT.md).
+
 ### 22. Capture Studio — OBS-like compositing on real substrate
 
 ![Capture Studio](docs/screenshots/22-capture-studio.png)
@@ -281,7 +286,7 @@ The program's goal was the one-stop sovereign creation environment. What exists 
 
 - **Remote deployment and self-update**: the Deploy lane delivers measured, rollback-verified updates to local targets, and the mTLS transport (milestone 27) delivers byte-verified artifacts to a receiving instance over mutual TLS trusted only by the system's own CA — handshake refusal test-enforced, sha256 verification on every artifact, rollback byte-exact. Still unbuilt: internet exposure for the transport, a release pipeline for teams, an upstream watcher firing cycles automatically, and a supervisor that swaps this runtime's own running process.
 - **Full NLE editing**: the Timeline lane is real and deepened in milestone 28 — PiP overlays, drawtext titles, and exact speed ramps are byte-proven (pixel separation inside/outside overlay windows, font-rendered text pixels, zero-delta speed math probe-verified). Still missing: effects/filters beyond compositing, keyframes, color grading, live preview scrubbing — and fade is the only transition. Music production exists as a composition lane (oscillator synthesis, byte-verified), but MIDI input, VST/plugins, sample libraries, effects racks and live recording do not.
-- **CAD and circuit design**: the Fabrication Workbench analyzes meshes/G-code, generates parametric primitives, and slices them deterministically (planar, honestly scoped — no supports/retraction/brim/adaptive layers), but there is no CAD kernel (no booleans/sketches/constraints) and no circuit schematic/PCB editor anywhere.
+- **CAD and circuit design**: the Fabrication Workbench analyzes meshes/G-code, generates parametric primitives, and slices them deterministically (planar, honestly scoped — no supports/retraction/brim/adaptive layers), but there is no CAD kernel (no booleans/sketches/constraints). Circuit design seeded in milestone 30: an exact MNA linear-DC solver with KiCad netlist export (analytic-truth verified, byte-deterministic) — still missing: nonlinear elements (diodes/transistors), AC/transient analysis, graphical schematic capture, and PCB layout.
 
 - **Music playback / Spotify login**: streaming-service playback is not built — provider sign-in exists for LLM providers only. Local composition and WAV rendering are real (section 20).
 - **Social-media posting and Google Drive sync**: not built. Feeds are read-only public RSS/Atom/YouTube; there is no OAuth-posting surface and no cloud-drive bridge.
@@ -598,6 +603,7 @@ Results below are from the whole-program matrix run of the final verification pa
 | `verify:music` | **PASS** — exact compile sample math (92,610 samples), artifact byte structure, A440 measured from rendered PCM, byte-identical artifact serving, ledger exactness |
 | `verify:tls` | **PASS** — openssl x509 artifacts, independent chain verification, TLS 1.3 handshake byte proof, plaintext/untrusted-client rejection, port closure |
 | `verify:crm` | **PASS** — deterministic lead score exact on both sides of the wire, CSV import counts exact, RFC-4180 quoting byte-exact, export sha256 browser-equals-server, merge-exact roundtrip, privacy masking enforced in API bytes, ledger evidence |
+| `verify:circuit` | **PASS** — MNA divider exact vs analytic 6V within IEEE eps, DOM voltage bit-identical to server solution, nonlinear refusal visible, KiCad export structural, solution byte-deterministic, ledger evidence |
 | `node bin/uas.js bench` (local Ollama) | historical project baseline **7 / 8 PASS**; model benchmarking, not part of the lane matrix |
 
 "One-time evidence" means exactly what it says: the proof was executed and recorded once (fleet accountability ledger), but it depends on live machines/network/models and is not a repeatable offline gate.

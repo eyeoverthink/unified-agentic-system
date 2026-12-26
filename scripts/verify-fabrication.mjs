@@ -138,7 +138,7 @@ async function main() {
 
     const honesty = await evaluate(cdp, `document.body.innerText.includes('planar slicer') && document.body.innerText.includes('not a CAD kernel')`);
     if (!honesty) throw new Error('fabrication honesty boundary not visible');
-    done('honesty boundary visible: planar slicer honestly scoped, not a CAD kernel, not a circuit designer');
+    done('honesty boundary visible: planar slicer honestly scoped, not a CAD kernel, circuits scoped linear DC');
 
     // generate a 20x10x5 box through the real UI — analytic volume exactly 1000 mm³
     await evaluate(cdp, `(() => {
@@ -252,7 +252,7 @@ async function main() {
     console.log(JSON.stringify({
       ok: true,
       verified,
-      honesty: 'The generated part is a real binary STL written to disk and registered as a creation; volume is exact by the signed-volume method; the wireframe is verified from actual canvas bitmap readback, not assumed. The slicer is planar and honest — perimeters + alternating scanline infill with exact layer arithmetic, byte-deterministic output proven by sha256 across independent slices, extrusion by exact volume conservation; no supports/retraction/brim/adaptive layers, no CAD kernel, no circuit designer — the UI says so.',
+      honesty: 'The generated part is a real binary STL written to disk and registered as a creation; volume is exact by the signed-volume method; the wireframe is verified from actual canvas bitmap readback, not assumed. The slicer is planar and honest — perimeters + alternating scanline infill with exact layer arithmetic, byte-deterministic output proven by sha256 across independent slices, extrusion by exact volume conservation; no supports/retraction/brim/adaptive layers, no CAD kernel; circuit design is the circuit lane scoped to linear DC — the UI says so.',
     }, null, 2));
   } catch (error) {
     console.error(`verify-fabrication: FAIL — ${error.message}`);

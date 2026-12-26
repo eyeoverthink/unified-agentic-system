@@ -29,6 +29,7 @@ const LANES = [
   { id: 'music', script: 'scripts/verify-music.mjs', lane: 'Music production: exact PCM synthesis + byte-verified frequency proof' },
   { id: 'tls', script: 'scripts/verify-tls.mjs', lane: 'TLS termination: real x509 CA + byte-verified TLS proxy proofs' },
   { id: 'crm', script: 'scripts/verify-crm.mjs', lane: 'CRM pipeline: deterministic scoring + byte-exact CSV roundtrip + privacy masking' },
+  { id: 'circuit', script: 'scripts/verify-circuit.mjs', lane: 'Circuit design: MNA DC solver exact vs analytic truth + KiCad export' },
 ];
 
 // the kill-cap catches hangs, not slowness — patience scales with measured event-loop

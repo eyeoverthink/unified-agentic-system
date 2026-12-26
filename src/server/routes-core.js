@@ -567,6 +567,15 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     filePath: need(body.filePath, 'filePath required'),
   }));
 
+  // ---------- Circuit design ----------
+  add('GET', '/api/circuit', () => ({ capabilities: a.circuit.capabilities() }));
+  add('POST', '/api/circuit/solve', ({ body }) => a.circuit.solve({
+    netlist: need(body.netlist, 'netlist required'), title: body.title, actor: 'operator',
+  }));
+  add('POST', '/api/circuit/analyze', ({ body }) => a.circuit.analyze({
+    netlist: need(body.netlist, 'netlist required'),
+  }));
+
   // ---------- Service hosting ----------
   add('GET', '/api/hosting', () => ({
     services: a.hosting.list(),

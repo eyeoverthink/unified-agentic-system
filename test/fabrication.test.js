@@ -155,7 +155,8 @@ test('RUB-FAB-03: G-code statistics measured from real moves; honest refusals fo
     assert.match(caps.boundary, /planar slicing/, "boundary honestly claims the slicing that exists");
     assert.match(caps.boundary, /NOT a full slicer/, "and honestly scopes what is missing");
     assert.match(caps.boundary, /NOT a CAD kernel/);
-    assert.match(caps.boundary, /NOT a circuit designer/);
+    assert.match(caps.boundary, /circuit design is the circuit lane/, "circuits honestly scoped to the circuit lane");
+    assert.match(caps.boundary, /no PCB layout or nonlinear elements/, "and what circuit work refuses");
 
     // ledger evidence
     const kinds = new Set(store.all("SELECT kind FROM ledger WHERE kind LIKE 'fabrication.%'").map((r) => r.kind));

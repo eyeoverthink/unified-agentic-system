@@ -1,0 +1,208 @@
+#!/usr/bin/env node
+// Real-browser circuit-design smoke: solve a voltage divider through the operator UI ->
+// node voltages cross-checked server-side against analytic truth within IEEE epsilon AND
+// exact DOM-server equality -> honest refusal for nonlinear elements -> artifact files on
+// disk with structural KiCad content -> solution byte determinism across independent
+// solves -> signed ledger evidence. Nothing is a mock: every voltage is measured math.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Agency } from '../src/agency.js';
+import { createServer } from '../src/server/server.js';
+import { locateBrowser } from '../src/skydive/cdp.js';
+
+const BROWSER = locateBrowser();
+if (!BROWSER) {
+  console.error('verify-circuit: Edge/Chrome not found; real-browser smoke cannot run on this machine.');
+  process.exit(2);
+}
+
+const EPS = 1e-9;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (!msg.id || !this.pending.has(msg.id)) return;
+      const { resolve, reject } = this.pending.get(msg.id);
+      this.pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+      else resolve(msg.result);
+    });
+  }
+  async ready() {
+    if (this.ws.readyState === WebSocket.OPEN) return;
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+  }
+  send(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  close() { try { this.ws.close(); } catch { /* ignore */ } }
+}
+
+async function evaluate(cdp, expression) {
+  const res = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
+  if (res.exceptionDetails) throw new Error(`browser evaluation failed: ${JSON.stringify(res.exceptionDetails).slice(0, 500)}`);
+  return res.result?.value;
+}
+
+let SCALE = 1;
+let scaleMeasuredAt = 0;
+async function measureScale() {
+  const start = process.hrtime.bigint();
+  await sleep(120);
+  const lagMs = Number(process.hrtime.bigint() - start) / 1e6 - 120;
+  SCALE = Math.min(3, Math.max(1, 1 + lagMs / 60));
+}
+
+async function waitFor(cdp, expression, timeoutMs = 15000) {
+  if (Date.now() - scaleMeasuredAt > 5000) { scaleMeasuredAt = Date.now(); await measureScale(); }
+  const end = Date.now() + timeoutMs * SCALE;
+  while (Date.now() < end) {
+    if (await evaluate(cdp, expression).catch(() => false)) return true;
+    await sleep(200);
+  }
+  return false;
+}
+
+async function clickWhenReady(cdp, selector, timeoutMs = 10000) {
+  const ready = await waitFor(cdp, `(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    return !!el && !el.disabled;
+  })()`, timeoutMs);
+  if (!ready) throw new Error(`control never became ready: ${selector}`);
+  await evaluate(cdp, `document.querySelector(${JSON.stringify(selector)})?.click()`);
+}
+
+async function main() {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-ckt-verify-home-'));
+  const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-ckt-verify-edge-'));
+
+  const agency = new Agency({ home: tmpHome });
+  await agency.boot();
+  const server = createServer(agency);
+  let edge = null;
+  let cdp = null;
+  const verified = [];
+  const t0 = Date.now();
+
+  function done(item) {
+    verified.push(item);
+    console.log(`  ok ${item} (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+  }
+
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address();
+
+    const debugPort = 28500 + Math.floor(Math.random() * 400);
+    edge = spawn(BROWSER, [
+      '--headless=new', `--remote-debugging-port=${debugPort}`, '--disable-gpu',
+      '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+      `--user-data-dir=${tmpProfile}`, 'about:blank',
+    ], { stdio: 'ignore' });
+    for (let i = 0; i < 40; i++) {
+      try { await fetch(`http://127.0.0.1:${debugPort}/json/version`); break; } catch { await sleep(200); }
+    }
+
+    const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(`http://127.0.0.1:${port}/#token=${encodeURIComponent(agency.cfg.apiToken)}`)}`, { method: 'PUT' })).json();
+    cdp = new CdpClient(target.webSocketDebuggerUrl);
+    await cdp.ready();
+    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 12000);
+    if (!connected) throw new Error('operator workbench did not connect');
+    done('authenticated workbench');
+
+    await evaluate(cdp, `document.querySelector('.nav-btn[data-tab="fabrication"]')?.click()`);
+    const panelReady = await waitFor(cdp, `document.getElementById('ckt-netlist') && document.body.innerText.includes('linear DC only')`, 8000);
+    if (!panelReady) throw new Error('circuit panel did not render inside fabrication tab');
+    done('circuit panel render inside fabrication tab');
+
+    const boundary = await evaluate(cdp, `document.body.innerText.includes('no PCB layout') && document.body.innerText.includes('nonlinear')`);
+    if (!boundary) throw new Error('honesty boundary not visible');
+    done('honesty boundary visible: linear DC only, no nonlinear elements, no PCB layout');
+
+    // solve the default divider through the UI (V1 9V, R1 1k, R2 2k -> out = analytically 6V)
+    await evaluate(cdp, `(() => { document.getElementById('ckt-title').value = 'verify divider'; return true; })()`);
+    await clickWhenReady(cdp, `#ckt-solve`);
+    const solved = await waitFor(cdp, `document.querySelector('[data-role="ckt-node"][data-node="out"]') && document.getElementById('fab-output')?.textContent.includes('nodeVoltages')`, 8000);
+    if (!solved) throw new Error('circuit did not solve through UI');
+    done('divider solved through UI');
+
+    // exactness cross-check: DOM voltage == server solution bytes, both within eps of analytic 6V
+    const domVoltage = await evaluate(cdp, `parseFloat(document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent)`);
+    const serverSolution = agency.circuit.analyze({ netlist: 'V1 in 0 9\nR1 in out 1k\nR2 out 0 2k\n' }).solution;
+    if (Math.abs(serverSolution.nodeVoltages.out - 6) > EPS * 6) throw new Error(`server solution drifted from analytic truth: ${serverSolution.nodeVoltages.out}`);
+    if (domVoltage !== serverSolution.nodeVoltages.out) throw new Error(`DOM voltage ${domVoltage} != server ${serverSolution.nodeVoltages.out} — display is not the solver's own bytes`);
+    done(`voltage exact both sides: out = ${serverSolution.nodeVoltages.out} V (analytic 6V within IEEE eps, DOM == server bit-for-bit)`);
+
+    // honest refusal: a diode netlist must refuse with the boundary in the message
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'D1 out 0 0.7';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, `#ckt-solve`);
+    const refused = await waitFor(cdp, `document.getElementById('fab-output')?.textContent.includes('refused honestly') && document.getElementById('fab-output')?.textContent.includes('only R/V/I')`, 8000);
+    if (!refused) throw new Error('diode netlist did not refuse honestly through UI');
+    done('honest refusal visible: nonlinear elements refuse with the boundary named');
+
+    // artifact files on disk with structural content
+    const artifactDir = path.join(tmpHome, 'artifacts', 'circuit');
+    const files = fs.readdirSync(artifactDir);
+    const sol = files.find((f) => f.endsWith('.solution.json') && f.includes('verify-divider'));
+    const cir = files.find((f) => f.endsWith('.cir') && f.includes('verify-divider'));
+    const net = files.find((f) => f.endsWith('.kicad.net') && f.includes('verify-divider'));
+    if (!sol || !cir || !net) throw new Error(`artifact bundle incomplete: ${files.join(',')}`);
+    const kicadBytes = fs.readFileSync(path.join(artifactDir, net), 'utf8');
+    if (!kicadBytes.includes('(comp (ref R1) (value 1000ohm))')) throw new Error('kicad export missing R1 component');
+    if (!kicadBytes.includes('(name "GND")')) throw new Error('kicad export missing GND net');
+    if (!kicadBytes.includes('(node (ref R2) (pin 1))')) throw new Error('kicad export missing R2 pin-1 node');
+    done('artifact bundle real on disk: .cir + .solution.json + structural KiCad .net');
+
+    // solution byte determinism across independent solves
+    const s1 = JSON.stringify(agency.circuit.analyze({ netlist: 'V1 in 0 9\nR1 in out 1k\nR2 out 0 2k\n' }).solution);
+    const s2 = JSON.stringify(agency.circuit.analyze({ netlist: 'V1 in 0 9\nR1 in out 1k\nR2 out 0 2k\n' }).solution);
+    if (s1 !== s2) throw new Error('solution bytes not deterministic');
+    done('solution byte-deterministic across independent solves');
+
+    // deeper exactness: mixed-source nodal hand-derivation — x = 9.9 exactly
+    const mixed = agency.circuit.analyze({ netlist: 'V1 in 0 10\nI1 0 x 1m\nR1 in x 1k\nR2 x 0 9k\n' }).solution;
+    if (Math.abs(mixed.nodeVoltages.x - 9.9) > EPS * 9.9) throw new Error(`mixed-source nodal math drifted: ${mixed.nodeVoltages.x}`);
+    done('mixed-source nodal arithmetic exact against hand derivation (x = 9.9V)');
+
+    // signed ledger evidence
+    const ledgerRows = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve' ORDER BY rowid DESC LIMIT 1`);
+    if (ledgerRows.length === 0) throw new Error('no signed ledger evidence for circuit solve');
+    done('signed ledger evidence present for circuit.solve');
+
+    console.log(`\nverify-circuit: PASS — ${verified.length} proof points`);
+    process.exitCode = 0;
+  } catch (e) {
+    console.error(`verify-circuit: FAIL — ${e.message}`);
+    process.exitCode = 1;
+  } finally {
+    try { cdp?.close(); } catch { /* ignore */ }
+    try { edge?.kill(); } catch { /* ignore */ }
+    try { server.close(); } catch { /* ignore */ }
+    try { await agency.shutdown?.(); } catch { /* ignore */ }
+    for (let i = 0; i < 3; i++) {
+      try { fs.rmSync(tmpHome, { recursive: true, force: true }); fs.rmSync(tmpProfile, { recursive: true, force: true }); break; } catch { await sleep(300); }
+    }
+  }
+}
+
+main();

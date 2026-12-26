@@ -55,7 +55,7 @@ export function registerFabricationTools(registry, { fabrication }) {
 
   reg({
     name: 'fabrication_capabilities',
-    description: 'List fabrication primitives, analyzable formats, and the honest boundary (not a slicer, not a CAD kernel, not a circuit designer).',
+    description: 'List fabrication primitives, analyzable formats, and the honest boundary (planar slicer only, not a CAD kernel; circuits are the circuit lane, linear DC only).',
     params: { type: 'object', properties: {} },
     run: () => fabrication.capabilities(),
   });

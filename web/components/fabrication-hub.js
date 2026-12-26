@@ -87,7 +87,7 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
 
   function setBusy(busy) {
     ui.busy = busy;
-    container.querySelectorAll('[data-fab-busy]').forEach((el) => { el.disabled = busy; });
+    container.querySelectorAll('[data-fab-busy], [data-ckt-busy]').forEach((el) => { el.disabled = busy; });
   }
 
   function primitiveFields() {
@@ -212,17 +212,42 @@ artifact: ${res.filePath}`);
     } catch (e) { setOutput(`slice refused honestly: ${e.message}`); } finally { setBusy(false); }
   }
 
+  async function solveCircuit() {
+    const netlist = container.querySelector('#ckt-netlist')?.value;
+    if (!netlist?.trim()) { setOutput('enter a netlist first'); return; }
+    const title = container.querySelector('#ckt-title')?.value?.trim() || undefined;
+    setBusy(true);
+    try {
+      const res = await api('/api/circuit/solve', { method: 'POST', body: JSON.stringify({ netlist, title }) });
+      setOutput({
+        solved: res.title, sha256: res.sha256,
+        nodeVoltages: res.solution.nodeVoltages,
+        sourceCurrents: res.solution.sourceCurrents,
+        artifacts: res.paths,
+        registeredAsCreation: Boolean(res.creation?.id),
+      });
+      const el = container.querySelector('#ckt-result');
+      if (el) {
+        const rows = Object.entries(res.solution.nodeVoltages)
+          .map(([n, v]) => `<div class="at-note" data-role="ckt-node" data-node="${escapeHtml(n)}">node <strong>${escapeHtml(n)}</strong> = <span data-role="ckt-voltage">${v}</span> V</div>`)
+          .join('');
+        el.innerHTML = `${rows}<div class="at-note">sha256 <code>${res.sha256.slice(0, 16)}…</code> · ${res.solution.componentCount} components · deterministic MNA solution</div>`;
+      }
+    } catch (e) { setOutput(`solve refused honestly: ${e.message}`); } finally { setBusy(false); }
+  }
+
   function renderShell() {
     container.innerHTML = `
       <div class="sky-shell">
         <section class="sky-panel">
-          <h3>Fabrication Workbench <span class="sky-pill warn">planar slicer · not a CAD kernel · not a circuit designer</span></h3>
+          <h3>Fabrication Workbench <span class="sky-pill warn">planar slicer · not a CAD kernel · circuits: linear DC only</span></h3>
           <div class="sky-caps">
             <span class="sky-pill ok">exact signed-volume analysis</span>
             <span class="sky-pill ok">edge-manifold watertightness</span>
             <span class="sky-pill ok">real parametric STL generation</span>
             <span class="sky-pill ok">wireframe from real triangles</span>
-            <span class="sky-pill warn">no supports/retraction/brim · no booleans · no kicad editing</span>
+            <span class="sky-pill ok">MNA circuit solver — exact linear DC</span>
+            <span class="sky-pill warn">no supports/retraction/brim · no booleans · no PCB layout · no nonlinear/AC circuits</span>
           </div>
           <p class="at-note">Generate simple parametric parts as real binary STL files (registered as creations), analyze meshes with exact signed-volume math and edge-manifold watertightness validation, and measure G-code toolpaths. Broken meshes are reported, never silently repaired. The slicer is planar and honest: perimeters + alternating scanline infill, exact layer math, byte-deterministic output — no supports, retraction tuning, brim, or adaptive layers.</p>
         </section>
@@ -260,6 +285,19 @@ artifact: ${res.filePath}`);
         </section>
 
         <section class="sky-panel">
+          <h3>Circuit design <span class="sky-pill warn">linear DC only · no nonlinear elements · no PCB layout</span></h3>
+          <p class="at-note">SPICE-like netlist, solved by exact Modified Nodal Analysis — IEEE-double deterministic: same netlist, byte-identical solution. Elements: <code>R</code> resistor, <code>V</code> voltage source, <code>I</code> current source; node <code>0</code>/<code>GND</code> is ground; suffixes k/meg/m/u/n/g. Artifacts: .cir netlist, sha256-ledgered solution JSON, KiCad-compatible .net export. No AC, transients, capacitors/inductors, diodes/transistors, or graphical capture — floating nodes refuse loudly.</p>
+          <div class="stu-form">
+            <label>Netlist <textarea id="ckt-netlist" data-ckt-busy rows="5" style="width:100%;font-family:monospace">V1 in 0 9
+R1 in out 1k
+R2 out 0 2k</textarea></label>
+            <label>Title <input id="ckt-title" data-ckt-busy placeholder="my divider"></label>
+            <button id="ckt-solve" data-ckt-busy class="at-primary">solve DC operating point</button>
+          </div>
+          <div id="ckt-result"></div>
+        </section>
+
+        <section class="sky-panel">
           <h3>Slice to G-code <span class="sky-pill">deterministic — same input = same bytes</span></h3>
           <div class="stu-form">
             <label>Mesh file (.stl / .obj) <input id="fab-slice-path" data-fab-busy placeholder="C:/path/part.stl"></label>
@@ -279,6 +317,7 @@ artifact: ${res.filePath}`);
     container.querySelector('#fab-generate')?.addEventListener('click', generate);
     container.querySelector('#fab-analyze')?.addEventListener('click', analyze);
     container.querySelector('#fab-slice')?.addEventListener('click', sliceIt);
+    container.querySelector('#ckt-solve')?.addEventListener('click', solveCircuit);
     container.querySelector('#fab-primitive')?.addEventListener('change', primitiveFields);
     primitiveFields();
     setOutput(ui.output);

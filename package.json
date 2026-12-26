@@ -41,6 +41,7 @@
     "verify:music": "node scripts/verify-music.mjs",
     "verify:tls": "node scripts/verify-tls.mjs",
     "verify:crm": "node scripts/verify-crm.mjs",
+    "verify:circuit": "node scripts/verify-circuit.mjs",
     "verify:all": "node scripts/verify-all.mjs",
     "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
   },

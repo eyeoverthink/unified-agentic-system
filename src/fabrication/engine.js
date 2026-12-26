@@ -160,7 +160,7 @@ export class FabricationEngine {
       primitives: ['box', 'cylinder', 'cone', 'sphere'],
       analyzable: ['.stl', '.obj', '.gcode'],
       recognizedOnly: ['.3mf', '.step', '.stp', '.amf', '.dxf', '.kicad_pcb', '.kicad_sch', '.brd', '.gerber'],
-      boundary: 'mesh analysis + parametric generation + G-code statistics + planar slicing (perimeters + alternating scanline infill, deterministic byte-identical output, exact extrusion math). NOT a full slicer: no supports, retraction tuning, brim/raft, adaptive layers, or mesh repair. NOT a CAD kernel (no booleans/sketches/constraints). NOT a circuit designer (kicad files recognized by type only)',
+      boundary: 'mesh analysis + parametric generation + G-code statistics + planar slicing (perimeters + alternating scanline infill, deterministic byte-identical output, exact extrusion math). NOT a full slicer: no supports, retraction tuning, brim/raft, adaptive layers, or mesh repair. NOT a CAD kernel (no booleans/sketches/constraints). circuit design is the circuit lane (linear DC MNA solver) — no PCB layout or nonlinear elements anywhere',
     };
   }
 }

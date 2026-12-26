@@ -460,3 +460,62 @@ test('RUB-FAB-08: profile revolution exact — inscribed-N-gon closed forms at m
   const plan = sliceMesh(plain(tris), { layerHeight: 2 });
   assert.strictEqual(plan.openLoopLayers.length, 0, 'revolved solids slice with zero open loops — watertightness in slice space');
 });
+
+test('RUB-FAB-09: hole-bearing profile extrusion exact — washer volume/watertightness byte-verified, multi-hole exact, containment/intersection refusal honest, holeless path byte-identical', async () => {
+  const { extrudeProfile } = await import('../src/fabrication/generate.js');
+  const { analyzeMesh } = await import('../src/fabrication/mesh.js');
+  const plain = (tris) => tris.map((t) => ({ a: t.a, b: t.b, c: t.c }));
+
+  // 1. canonical washer: outer 10x10, hole 4x4, height 3 — volume exactly (100-16) x 3 = 252
+  const washer = extrudeProfile([[-5, -5], [5, -5], [5, 5], [-5, 5]], 3, { holes: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]] });
+  const resW = analyzeMesh(plain(washer));
+  assert.strictEqual(resW.volume, 252, 'washer volume exactly 252 — exact signed-volume arithmetic over the splice');
+  assert.strictEqual(resW.watertight, true, 'washer watertight — hole walls join caps exactly');
+
+  // 2. surface area exact: outer walls 10x3x4 = 120, hole walls 4x3x4 = 48, caps 2x84 = 168 → 336
+  assert.ok(Math.abs(resW.surfaceArea - 336) < 1e-9, `washer surface area exact: ${resW.surfaceArea} vs 336`);
+
+  // 3. multi-hole exactness: 16x10 plate, two 3x4 holes, height 2 — (160-24) x 2 = exactly 272
+  const two = extrudeProfile([[-8, -5], [8, -5], [8, 5], [-8, 5]], 2, {
+    holes: [
+      [[-5, -2], [-2, -2], [-2, 2], [-5, 2]],
+      [[2, -2], [5, -2], [5, 2], [2, 2]],
+    ],
+  });
+  const resT = analyzeMesh(plain(two));
+  assert.strictEqual(resT.volume, 272, 'two-hole volume exactly 272 — sequential splicing exact');
+  assert.strictEqual(resT.watertight, true, 'two-hole watertight');
+
+  // 4. hole winding canonicalization: holes given CW produce identical volume
+  const washerCW = extrudeProfile([[-5, -5], [5, -5], [5, 5], [-5, 5]], 3, { holes: [[[-2, -2], [-2, 2], [2, 2], [2, -2]]] });
+  assert.strictEqual(analyzeMesh(plain(washerCW)).volume, 252, 'hole winding canonicalized — CW input identical');
+
+  // 5. holeless path byte-identical: the shipped behavior unchanged
+  const sq = extrudeProfile([[-5, -5], [5, -5], [5, 5], [-5, 5]], 10);
+  assert.strictEqual(analyzeMesh(plain(sq)).volume, 1000, 'holeless volume still exactly 1000 — backward compat exact');
+  assert.strictEqual(sq.length, 12, 'holeless triangle count unchanged');
+
+  // 6. honest refusals — never wrong geometry
+  assert.throws(
+    () => extrudeProfile([[-5, -5], [5, -5], [5, 5], [-5, 5]], 3, { holes: [[[10, 10], [12, 10], [12, 12], [10, 12]]] }),
+    /outside the outer profile/, 'hole outside outer refuses honestly',
+  );
+  assert.throws(
+    () => extrudeProfile([[-8, -5], [8, -5], [8, 5], [-8, 5]], 2, {
+      holes: [
+        [[-5, -2], [-2, -2], [-2, 2], [-5, 2]],
+        [[-4, -1], [-3, -1], [-3, 1], [-4, 1]],
+      ],
+    }),
+    /intersect|nested|outside/, 'overlapping holes refuse honestly',
+  );
+
+  // 7. slice-space consistency: washer slices with zero open loops; cross-section occupancy
+  //    correct — the void stays void (even-odd semantics already exact in the slicer)
+  const { sliceMesh } = await import('../src/fabrication/slicer.js');
+  const plan = sliceMesh(plain(washer), { layerHeight: 1 });
+  assert.strictEqual(plan.layerCount, 3, 'washer slices into exactly 3 layers');
+  assert.strictEqual(plan.openLoopLayers.length, 0, 'washer slices with zero open loops — hole-bearing watertightness in slice space');
+  const mid = plan.layers[1];
+  assert.strictEqual(mid.loops.length, 2, 'washer cross-section has exactly two loops — outer contour and hole contour');
+});

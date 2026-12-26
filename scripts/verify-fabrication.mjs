@@ -260,6 +260,16 @@ async function main() {
     if (!lsupGcode.includes('G1')) throw new Error('extruded profile produced no extrusion moves');
     done('extruded profiles slice with exact support columns — kernel and slicer compose');
 
+    // hole-bearing profiles exact through the real engine path: canonical washer volume
+    // exactly (outer-inner) x height — bridging and containment validation executed
+    const washer = agency.fabrication.generate({
+      spec: [{ primitive: 'extrude', params: { points: [[-5, -5], [5, -5], [5, 5], [-5, 5]], height: 3, holes: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]] } }],
+      title: 'verifier-washer-proof', register: false, actor: 'operator',
+    });
+    if (washer.analysis.volume !== 252) throw new Error(`washer volume not exact: ${washer.analysis.volume} vs exactly 252`);
+    if (!washer.analysis.watertight) throw new Error('washer not watertight');
+    done('hole-bearing extrusion exact — canonical washer volume exactly 252, watertight through the engine');
+
     // ledger evidence
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'fabrication.%'").map((r) => r.kind));
     if (!kinds.has('fabrication.generate') || !kinds.has('fabrication.analyze') || !kinds.has('fabrication.slice')) throw new Error('fabrication lifecycle missing from ledger');

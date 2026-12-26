@@ -2,8 +2,8 @@
 // composed into single binary STL files. Dependency-free.
 //
 // Honest boundary: primitives plus exact profile extrusion/revolution — no boolean
-// operations, no constraints, no fillets/chamfers, no holes in profiles, no partial-angle
-// revolution. Profiles are the CAD kernel's first honest bricks: simple (non-self-
+// operations, no constraints, no fillets/chamfers, no partial-angle revolution. Holes in
+// extrusion profiles exact since milestone 50 (ray-cast bridging, void-in-void refused). Profiles are the CAD kernel's first honest bricks: simple (non-self-
 // intersecting) 2D polygons become watertight correctly-wound solids, exact arithmetic throughout.
 
 function normalize(v) {
@@ -136,7 +136,7 @@ export function translate(triangles, [dx, dy, dz]) {
   return triangles.map((t) => ({ a: off(t.a), b: off(t.b), c: off(t.c), n: t.n }));
 }
 
-const PRIMITIVES = { box, cylinder, cone, sphere, extrude: (params) => extrudeProfile(params.points, params.height), revolve: (params) => revolveProfile(params.points, { segments: params.segments }) };
+const PRIMITIVES = { box, cylinder, cone, sphere, extrude: (params) => extrudeProfile(params.points, params.height, { holes: params.holes }), revolve: (params) => revolveProfile(params.points, { segments: params.segments }) };
 
 /** Build a part from a spec: array of { primitive, params, at }. */
 /** Shared exact validation for closed simple polygon profiles — used by extrude and revolve.
@@ -179,6 +179,140 @@ function validateSimpleProfile(points, { coordNames = '[x, y]' } = {}) {
   return { ccw: signed > 0 ? pts.slice() : pts.slice().reverse(), area: Math.abs(signed) / 2 };
 }
 
+/** Strict cross-product helper for hole bridging — exact arithmetic. */
+function crossz2(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
+
+function segCrossStrict(a, b, c, d) {
+  const EPSX = 1e-12;
+  const d1 = crossz2(a, b, c); const d2 = crossz2(a, b, d);
+  const d3 = crossz2(c, d, a); const d4 = crossz2(c, d, b);
+  return ((d1 > EPSX && d2 < -EPSX) || (d1 < -EPSX && d2 > EPSX)) && ((d3 > EPSX && d4 < -EPSX) || (d3 < -EPSX && d4 > EPSX));
+}
+
+const samePt = (p, q) => Math.abs(p[0] - q[0]) < 1e-12 && Math.abs(p[1] - q[1]) < 1e-12;
+
+/** Exact visibility: segment xy crosses no edge of any loop (shared endpoints excepted). */
+function visiblePair(x, y, loops) {
+  for (const loop of loops) {
+    for (let i = 0; i < loop.length; i++) {
+      const a = loop[i]; const b = loop[(i + 1) % loop.length];
+      if (samePt(a, x) || samePt(b, x) || samePt(a, y) || samePt(b, y)) continue;
+      if (segCrossStrict(x, y, a, b)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Splice one hole into the outer polygon by a ray-cast bridge — exact arithmetic.
+ * The standard construction: rightmost hole vertex H, horizontal ray to the outer
+ * boundary, bridge to a visible endpoint of the struck edge, walk the hole in its own
+ * winding back to H, return across the zero-width channel. Configurations without a
+ * visible endpoint refuse honestly — wrong geometry is never emitted.
+ */
+function spliceHole(outer, hole, otherLoops = []) {
+  const EPSX = 1e-12;
+  let hi = 0;
+  for (let i = 1; i < hole.length; i++) {
+    if (hole[i][0] > hole[hi][0] + EPSX || (Math.abs(hole[i][0] - hole[hi][0]) <= EPSX && hole[i][1] > hole[hi][1])) hi = i;
+  }
+  const H = hole[hi];
+  let best = null;
+  for (let i = 0; i < outer.length; i++) {
+    const a = outer[i]; const b = outer[(i + 1) % outer.length];
+    const dy = b[1] - a[1];
+    if (Math.abs(dy) < 1e-15) continue;
+    const t = (H[1] - a[1]) / dy;
+    if (t < -EPSX || t > 1 + EPSX) continue;
+    const xi = a[0] + t * (b[0] - a[0]);
+    if (xi > H[0] + EPSX && (!best || xi < best.xi)) best = { xi, edge: i };
+  }
+  if (!best) throw new Error('hole bridge: ray never meets the outer boundary — hole is not inside honestly');
+  const loops = [outer, hole, ...otherLoops];
+  const cands = [];
+  const e0 = outer[best.edge]; const e1 = outer[(best.edge + 1) % outer.length];
+  if (visiblePair(H, e0, loops)) cands.push({ v: e0, idx: best.edge });
+  if (visiblePair(H, e1, loops)) cands.push({ v: e1, idx: (best.edge + 1) % outer.length });
+  if (!cands.length) throw new Error('hole bridge: no visible outer vertex — degenerate visibility refuses honestly (exact for canonical geometry)');
+  cands.sort((p, q) => (Math.hypot(H[0] - p.v[0], H[1] - p.v[1]) - Math.hypot(H[0] - q.v[0], H[1] - q.v[1])) || (p.idx - q.idx));
+  const T = cands[0];
+  const holeWalk = [];
+  for (let k = 0; k < hole.length; k++) holeWalk.push(hole[(hi + k) % hole.length]);
+  const combined = [];
+  for (let i = 0; i <= T.idx; i++) combined.push(outer[i]);
+  combined.push(T.v);
+  for (const hv of holeWalk) combined.push(hv);
+  combined.push(H);
+  combined.push(T.v);
+  for (let i = T.idx + 1; i < outer.length; i++) combined.push(outer[i]);
+  const out = [];
+  for (const pt of combined) {
+    const last = out[out.length - 1];
+    if (!last || !samePt(pt, last)) out.push(pt);
+  }
+  return out;
+}
+
+/** Ear-clipping tolerant of zero-width splice channels: strict containment, deterministic scan. */
+function earClipTolerant(ccw) {
+  const EPSX = 1e-12;
+  const inTriStrict = (p, a, b, c) => crossz2(a, b, p) > EPSX && crossz2(b, c, p) > EPSX && crossz2(c, a, p) > EPSX;
+  const remaining = ccw.map((_, i) => i);
+  const tris = [];
+  let guard = 0;
+  while (remaining.length > 3) {
+    if (++guard > ccw.length * ccw.length) throw new Error('ear clipping stalled — degenerate splice');
+    let clipped = false;
+    for (let k = 0; k < remaining.length; k++) {
+      const ip = remaining[(k - 1 + remaining.length) % remaining.length];
+      const ic = remaining[k];
+      const iq = remaining[(k + 1) % remaining.length];
+      const a = ccw[ip]; const b = ccw[ic]; const c = ccw[iq];
+      if (crossz2(a, b, c) <= EPSX) continue;
+      let ear = true;
+      for (const iv of remaining) {
+        if (iv === ip || iv === ic || iv === iq) continue;
+        if (inTriStrict(ccw[iv], a, b, c)) { ear = false; break; }
+      }
+      if (!ear) continue;
+      tris.push([ip, ic, iq]);
+      remaining.splice(k, 1);
+      clipped = true;
+      break;
+    }
+    if (!clipped) throw new Error('no ear found — degenerate splice refuses honestly');
+  }
+  tris.push([remaining[0], remaining[1], remaining[2]]);
+  return tris;
+}
+
+/**
+ * Winding-number containment — the robust exact classification for hole nesting tests.
+ * The answer is quantized (0 outside vs ±2π inside) so exact sign/magnitude arithmetic
+ * classifies exactly despite floating-point angle sums — no ray-casting degeneracy class.
+ * Points exactly on the boundary are degenerate input (holes touching holes) and refuse
+ * honestly rather than classify silently.
+ */
+function windingInside(v, loop) {
+  const EPSX = 1e-12;
+  let sum = 0;
+  for (let i = 0; i < loop.length; i++) {
+    const a = loop[i]; const b = loop[(i + 1) % loop.length];
+    const va = [a[0] - v[0], a[1] - v[1]];
+    const vb = [b[0] - v[0], b[1] - v[1]];
+    // boundary degeneracy: v collinear with and between a,b — refuse honestly
+    const cr = va[0] * vb[1] - va[1] * vb[0];
+    if (Math.abs(cr) < EPSX) {
+      const dt = va[0] * vb[0] + va[1] * vb[1];
+      if (dt < 0) throw new Error('hole containment query lies exactly on a boundary — touching holes are degenerate input and refuse honestly');
+    }
+    const dot = va[0] * vb[0] + va[1] * vb[1];
+    sum += Math.atan2(cr, dot);
+  }
+  return Math.abs(sum) > Math.PI; // quantized: ≈±2π inside, ≈0 outside — π is the exact midpoint
+}
+
+
 /**
  * Extrude a closed 2D polygon profile along z into a watertight, correctly-wound solid —
  * the CAD kernel's first honest brick. Exact arithmetic throughout:
@@ -192,7 +326,7 @@ function validateSimpleProfile(points, { coordNames = '[x, y]' } = {}) {
  * - watertight by construction — every edge shared by exactly two triangles.
  * Honest boundary: no holes (nested loops), no revolve, no draft angles — documented.
  */
-export function extrudeProfile(points, height) {
+export function extrudeProfile(points, height, { holes = [] } = {}) {
   if (!Array.isArray(points) || points.length < 3) throw new Error('profile needs at least 3 vertices');
   if (!(Number.isFinite(height) && height > 0)) throw new Error('extrude height must be positive');
   const EPSX = 1e-12;
@@ -272,6 +406,54 @@ export function extrudeProfile(points, height) {
   }
   capTris.push([remaining[0], remaining[1], remaining[2]]);
 
+  // hole-bearing profiles: validate containment exactly, canonicalize hole winding to CW,
+  // splice each hole into the outer loop by exact bridging, re-triangulate with the
+  // channel-tolerant clipper. holeless behavior stays byte-identical to the shipped path.
+  let capSource = ccw;
+  let holeLoopsCCW = [];
+  if (holes.length) {
+    if (!Array.isArray(holes)) throw new Error('holes must be an array of polygon loops');
+    const validated = holes.map((h) => validateSimpleProfile(h, { coordNames: '[x, y]' }));
+    holeLoopsCCW = validated.map((v) => v.ccw);
+    // exact containment: every hole vertex strictly inside the outer; no edge crossings anywhere
+    for (let hi = 0; hi < holeLoopsCCW.length; hi++) {
+      const hl = holeLoopsCCW[hi];
+      for (const v of hl) {
+        if (!windingInside(v, ccw)) throw new Error(`hole ${hi} vertex [${v}] outside the outer profile — holes must be contained honestly`);
+      }
+      for (let i = 0; i < hl.length; i++) {
+        const a = hl[i]; const b = hl[(i + 1) % hl.length];
+        for (let j = 0; j < ccw.length; j++) {
+          const c = ccw[j]; const d = ccw[(j + 1) % ccw.length];
+          if (segCrossStrict(a, b, c, d)) throw new Error(`hole ${hi} edge ${i} crosses the outer profile — refuse dishonest geometry`);
+        }
+        for (let hj = 0; hj < holeLoopsCCW.length; hj++) {
+          if (hj === hi) continue;
+          const other = holeLoopsCCW[hj];
+          for (let j = 0; j < other.length; j++) {
+            const c = other[j]; const d = other[(j + 1) % other.length];
+            if (segCrossStrict(a, b, c, d)) throw new Error(`holes ${hi} and ${hj} intersect — refuse dishonest geometry`);
+          }
+        }
+      }
+      // void-in-void exactness: a hole nested inside another hole is not a hole in material —
+      // no edge crossing exposes it, so validate containment explicitly
+      for (let hj = 0; hj < holeLoopsCCW.length; hj++) {
+        if (hj === hi) continue;
+        const v0 = hl[0];
+        if (windingInside(v0, holeLoopsCCW[hj])) throw new Error(`hole ${hi} nested inside hole ${hj} — void-in-void is not honest geometry`);
+      }
+    }
+    // splice sequentially — holes walked CW (reverse of their canonical CCW)
+    capSource = ccw.slice();
+    const cwHoles = holeLoopsCCW.map((h) => h.slice().reverse());
+    for (let hi = 0; hi < cwHoles.length; hi++) {
+      capSource = spliceHole(capSource, cwHoles[hi], cwHoles.filter((_, j) => j !== hi));
+    }
+    capTris.length = 0;
+    for (const t of earClipTolerant(capSource)) capTris.push(t);
+  }
+
   // geometry: centered at z origin like every primitive — z in [-h/2, h/2]
   const z0 = -height / 2; const z1 = height / 2;
   const triangles = [];
@@ -283,9 +465,21 @@ export function extrudeProfile(points, height) {
     triangles.push(tri(ba, bb, tb));
     triangles.push(tri(ba, tb, ta));
   }
+  // hole walls — the void surface faces inward: hole loops are CW in the splice, so the
+  // same wall construction with CW winding faces into the material — exact inversion
+  for (const hl of holeLoopsCCW) {
+    const cw = hl.slice().reverse();
+    for (let i = 0; i < cw.length; i++) {
+      const a = cw[i]; const b = cw[(i + 1) % cw.length];
+      const ba = [a[0], a[1], z0]; const bb = [b[0], b[1], z0];
+      const ta = [a[0], a[1], z1]; const tb = [b[0], b[1], z1];
+      triangles.push(tri(ba, bb, tb));
+      triangles.push(tri(ba, tb, ta));
+    }
+  }
   // caps: top faces +z with the CCW winding, bottom faces -z reversed
   for (const [i, j, k] of capTris) {
-    const t2 = (v, z) => [ccw[v][0], ccw[v][1], z];
+    const t2 = (v, z) => [capSource[v][0], capSource[v][1], z];
     triangles.push(tri(t2(i, z1), t2(j, z1), t2(k, z1)));       // top — up
     triangles.push(tri(t2(k, z0), t2(j, z0), t2(i, z0)));       // bottom — down
   }

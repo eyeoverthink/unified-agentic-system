@@ -38,14 +38,17 @@ confirm whether an address exists to unauthenticated probes.
 
 ## Honest boundary — read this before trusting the lane
 
-- **Plaintext by default; implicit TLS optional.** With no cert the listeners are
+- **Plaintext by default; TLS in two real modes.** With no cert the listeners are
   plaintext and say so. Pass a local-CA cert name at start (UI field or
-  `mail_servers_start` `tlsCertName`) and both listeners become implicit-TLS
-  (the SMTPS/IMAPS pattern — TLS handshake first, protocol inside the tunnel).
-  **STARTTLS negotiation is not implemented** — upgrading a plaintext connection
-  mid-session is a different, unbuilt mechanism. TLS trust requires the self-signed
-  CA: clients must pin `ca.pem`. Missing CA/cert at start is an honest refusal,
-  never a silent plaintext fallback.
+  `mail_servers_start` `tlsCertName`) and choose `tlsMode`: `implicit` (the default —
+  SMTPS/IMAPS pattern, TLS handshake first, protocol inside the tunnel) or `starttls`
+  (RFC 3207 for SMTP, RFC 2595/3501 for IMAP — the listener is plaintext, EHLO/CAPABILITY
+  advertise `STARTTLS`, and the command performs a real mid-session upgrade of the same
+  socket through `node:tls` server-side wrapping). The upgrade implements the RFC state
+  reset exactly: SMTP requires re-`EHLO` inside the tunnel, IMAP requires re-authentication,
+  `STARTTLS` is never re-advertised after upgrade, and a second upgrade is refused as
+  meaningless. TLS trust requires the self-signed CA: clients must pin `ca.pem`.
+  Missing CA/cert at start is an honest refusal, never a silent plaintext fallback.
 - **Loopback/LAN scope.** The servers bind where the operator starts them (loopback by
   default). There is **no internet mail reception**: real MX delivery needs DNS records,
   port 25 reachability, a static IP, and reverse DNS — that is owner infrastructure

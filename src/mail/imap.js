@@ -4,9 +4,12 @@
 // EXAMINE, FETCH (FLAGS, UID, RFC822.SIZE, ENVELOPE, BODY[], BODY[HEADER], INTERNALDATE),
 // STORE +-FLAGS (\\Seen \\Answered \\Flagged \\Deleted — replace/add/remove), SEARCH
 // ALL/UNSEEN/SEEN, NOOP, LOGOUT, UID FETCH/STORE variants.
-// Honestly NOT implemented: TLS/STARTTLS (plaintext loopback/LAN — the greeting says so),
-// IDLE, APPEND, COPY, EXPUNGE semantics beyond \\Deleted flagging, folders other than
-// INBOX, ACLs, namespaces, literals in SEARCH beyond simple atoms.
+// STARTTLS (RFC 2595/3501 — real mid-session upgrade through node:tls TLSSocket wrapping,
+// session state discarded on upgrade exactly as the RFC demands) is implemented when
+// upgrade material is configured.
+// Honestly NOT implemented: IDLE, APPEND, COPY, EXPUNGE semantics beyond \\Deleted
+// flagging, folders other than INBOX, ACLs, namespaces, literals in SEARCH beyond
+// simple atoms.
 import net from 'node:net';
 import tls from 'node:tls';
 
@@ -48,7 +51,7 @@ function envelopeFor(msg) {
 }
 
 export class ImapServer {
-  constructor({ mailStore, hostname = 'uas-mail.local', host = '127.0.0.1', port = 0, ledger = null, tlsOptions = null } = {}) {
+  constructor({ mailStore, hostname = 'uas-mail.local', host = '127.0.0.1', port = 0, ledger = null, tlsOptions = null, starttlsOptions = null } = {}) {
     if (!mailStore) throw new Error('ImapServer requires a mailStore');
     this.mailStore = mailStore;
     this.hostname = hostname;
@@ -56,13 +59,24 @@ export class ImapServer {
     this.port = port;
     this.ledger = ledger;
     this.tlsOptions = tlsOptions;
+    this.starttlsOptions = starttlsOptions;
     this.server = null;
     this.sessions = new Set();
+    this.#starttlsContext = null;
   }
+
+  #starttlsContext;
 
   async start() {
     if (this.server) throw new Error('IMAP server already running');
     this.tlsEnabled = Boolean(this.tlsOptions);
+    this.starttlsEnabled = Boolean(this.starttlsOptions) && !this.tlsEnabled;
+    if (this.starttlsEnabled) {
+      this.#starttlsContext = tls.createSecureContext({
+        key: this.starttlsOptions.key, cert: this.starttlsOptions.cert,
+        minVersion: this.starttlsOptions.minVersion || 'TLSv1.2',
+      });
+    }
     this.server = this.tlsOptions
       ? tls.createServer(this.tlsOptions, (socket) => this.#onConnection(socket))
       : net.createServer((socket) => this.#onConnection(socket));
@@ -85,28 +99,44 @@ export class ImapServer {
   }
 
   #onConnection(socket) {
-    socket.setEncoding('utf8');
-    socket.setTimeout(SESSION_TIMEOUT_MS, () => socket.destroy());
     this.sessions.add(socket);
     const session = {
       buffer: '',
       mailbox: null, // authenticated mailbox row
       selected: null, // 'INBOX'
       readOnly: false,
+      encrypted: Boolean(this.tlsEnabled),
+    };
+
+    // io is the mutable endpoint: plaintext socket until STARTTLS wraps it, encrypted after
+    let io = socket;
+    const wireSocket = (sock) => {
+      sock.setEncoding('utf8');
+      sock.setTimeout(SESSION_TIMEOUT_MS, () => sock.destroy());
+      sock.on('data', onData);
+      sock.on('error', () => this.sessions.delete(sock));
+      sock.on('close', () => this.sessions.delete(sock));
     };
 
     const send = (line) => {
-      try { socket.write(`${line}\r\n`); } catch { /* ignore */ }
+      try { io.write(`${line}\r\n`); } catch { /* ignore */ }
     };
     const sendLiteral = (line, literal, suffix = '') => {
       try {
-        socket.write(`${line}{${literal.length}}\r\n`);
-        socket.write(literal);
-        socket.write(`${suffix}\r\n`);
+        io.write(`${line}{${literal.length}}\r\n`);
+        io.write(literal);
+        io.write(`${suffix}\r\n`);
       } catch { /* ignore */ }
     };
 
-    send(`* OK ${this.hostname} uas-mail IMAP4rev1 ready — plaintext loopback/LAN only, no STARTTLS in v1`);
+    wireSocket(socket);
+
+    const modeNote = this.tlsEnabled
+      ? 'implicit TLS (IMAPS pattern)'
+      : this.starttlsEnabled
+        ? 'plaintext with STARTTLS upgrade available (RFC 2595)'
+        : 'plaintext loopback/LAN only, no TLS configured';
+    send(`* OK ${this.hostname} uas-mail IMAP4rev1 ready — ${modeNote}`);
 
     const selectedMessages = () => this.mailStore.allInFolder(session.mailbox.id, session.selected || 'INBOX');
 
@@ -189,15 +219,30 @@ export class ImapServer {
       const args = cmdEnd < 0 ? '' : restLine.slice(cmdEnd + 1);
 
       if (cmd === 'CAPABILITY') {
-        send('* CAPABILITY IMAP4rev1');
-        send(`${tag} OK CAPABILITY completed — an honest subset: no IDLE, no APPEND, no TLS`);
+        // STARTTLS advertised ONLY while usable: plaintext session, material configured.
+        // After the upgrade it is not re-advertised — RFC 2595 server practice.
+        const ext = !session.encrypted && this.starttlsEnabled ? ' STARTTLS' : '';
+        send(`* CAPABILITY IMAP4rev1${ext}`);
+        send(`${tag} OK CAPABILITY completed — an honest subset: no IDLE, no APPEND`);
+        return;
+      }
+      if (cmd === 'STARTTLS') {
+        if (session.encrypted) {
+          send(`${tag} NO TLS already active on this connection — a second upgrade is meaningless`);
+          return;
+        }
+        if (!this.starttlsEnabled) {
+          send(`${tag} BAD STARTTLS not available — no certificate material configured for upgrade on this listener`);
+          return;
+        }
+        upgradeToTls(tag);
         return;
       }
       if (cmd === 'NOOP') { send(`${tag} OK NOOP completed`); return; }
       if (cmd === 'LOGOUT') {
         send('* BYE logging out');
         send(`${tag} OK LOGOUT completed`);
-        socket.end();
+        io.end();
         return;
       }
       if (cmd === 'LOGIN') {
@@ -270,7 +315,7 @@ export class ImapServer {
         send(`${tag} OK SEARCH completed — ALL/SEEN/UNSEEN only in v1`);
         return;
       }
-      if (cmd === 'EXPUNGE' || cmd === 'APPEND' || cmd === 'COPY' || cmd === 'IDLE' || cmd === 'STARTTLS' || cmd === 'CLOSE') {
+      if (cmd === 'EXPUNGE' || cmd === 'APPEND' || cmd === 'COPY' || cmd === 'IDLE' || cmd === 'CLOSE') {
         send(`${tag} BAD ${cmd} not implemented — documented subset, not a full IMAP server`);
         return;
       }
@@ -305,7 +350,38 @@ export class ImapServer {
       send(`${tag} OK STORE completed`);
     };
 
-    socket.on('data', (chunk) => {
+    // RFC 2595/3501 upgrade: tagged OK in plaintext, then the SAME tcp socket is wrapped
+    // in a server-side TLSSocket. Session state is discarded exactly as the RFC demands —
+    // the client must re-authenticate inside the tunnel.
+    const upgradeToTls = (tag) => {
+      send(`${tag} OK Begin TLS negotiation now`);
+      socket.removeAllListeners('data');
+      socket.setTimeout(0);
+      const secure = new tls.TLSSocket(socket, {
+        isServer: true,
+        secureContext: this.#starttlsContext,
+      });
+      session.buffer = '';
+      session.mailbox = null;
+      session.selected = null;
+      session.readOnly = false;
+      session.encrypted = true;
+      io = secure;
+      this.sessions.add(secure);
+      secure.on('secure', () => {
+        this.ledger?.append('mail.imap.starttls', {
+          protocol: secure.getProtocol?.() || null,
+          cipher: secure.getCipher?.()?.name || null,
+        }, 'imap');
+      });
+      secure.on('error', () => {
+        this.sessions.delete(secure);
+        try { socket.destroy(); } catch { /* ignore */ }
+      });
+      wireSocket(secure);
+    };
+
+    function onData(chunk) {
       session.buffer += chunk;
       let idx;
       while ((idx = session.buffer.indexOf('\n')) >= 0) {
@@ -317,16 +393,14 @@ export class ImapServer {
           send(`* BAD internal error: ${String(e.message).slice(0, 100)}`);
         }
       }
-    });
-    socket.on('error', () => this.sessions.delete(socket));
-    socket.on('close', () => this.sessions.delete(socket));
+    }
   }
 
   capabilities() {
     return {
       implemented: ['CAPABILITY', 'LOGIN', 'LIST', 'SELECT', 'EXAMINE', 'FETCH (FLAGS/UID/RFC822.SIZE/ENVELOPE/BODY[]/BODY[HEADER]/INTERNALDATE)', 'STORE FLAGS', 'UID FETCH/STORE', 'SEARCH ALL/SEEN/UNSEEN', 'NOOP', 'LOGOUT'],
-      notImplemented: ['STARTTLS', 'IDLE', 'APPEND', 'COPY', 'EXPUNGE', 'folders beyond INBOX', 'ACLs'],
-      boundary: 'plaintext loopback/LAN IMAP subset — per-mailbox generated credentials, INBOX only, no TLS, no internet exposure',
+      notImplemented: ['IDLE', 'APPEND', 'COPY', 'EXPUNGE', 'folders beyond INBOX', 'ACLs'],
+      boundary: 'loopback/LAN IMAP subset — per-mailbox generated credentials, INBOX only, implicit TLS (IMAPS pattern) or STARTTLS upgrade with local-CA certs, no internet exposure',
     };
   }
 }

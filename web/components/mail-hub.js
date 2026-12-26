@@ -45,8 +45,9 @@ export function renderMailHub(container, { state, api, onRefresh }) {
     const el = container.querySelector('#mail-servers');
     if (!el || !ui.data) return;
     const r = ui.data.running || {};
-    const smtp = r.smtp ? `<span class="sky-pill ok" data-role="smtp-state">smtp on ${escapeHtml(r.smtp.host)}:${r.smtp.port}${r.smtp.tls ? ' — implicit TLS' : ' — plaintext'}</span>` : '<span class="sky-pill" data-role="smtp-state">smtp stopped</span>';
-    const imap = r.imap ? `<span class="sky-pill ok" data-role="imap-state">imap on ${escapeHtml(r.imap.host)}:${r.imap.port}</span>` : '<span class="sky-pill" data-role="imap-state">imap stopped</span>';
+    const note = (x) => (x?.tls ? ' — implicit TLS' : x?.starttls ? ' — STARTTLS upgrade' : ' — plaintext');
+    const smtp = r.smtp ? `<span class="sky-pill ok" data-role="smtp-state">smtp on ${escapeHtml(r.smtp.host)}:${r.smtp.port}${note(r.smtp)}</span>` : '<span class="sky-pill" data-role="smtp-state">smtp stopped</span>';
+    const imap = r.imap ? `<span class="sky-pill ok" data-role="imap-state">imap on ${escapeHtml(r.imap.host)}:${r.imap.port}${note(r.imap)}</span>` : '<span class="sky-pill" data-role="imap-state">imap stopped</span>';
     el.innerHTML = `${smtp} ${imap}`;
   }
 
@@ -129,6 +130,10 @@ export function renderMailHub(container, { state, api, onRefresh }) {
           <div class="sky-row" id="mail-servers"></div>
           <div class="sky-row">
             <input id="mail-tls-cert" placeholder="tls cert name (empty = plaintext)" style="width: 210px" />
+            <select id="mail-tls-mode" data-mail-busy>
+              <option value="implicit">implicit tls</option>
+              <option value="starttls">starttls upgrade</option>
+            </select>
             <button class="primary" data-action="start" data-mail-busy>start servers</button>
             <button class="ghost" data-action="stop" data-mail-busy>stop servers</button>
           </div>
@@ -149,7 +154,7 @@ export function renderMailHub(container, { state, api, onRefresh }) {
         <div class="panel wide">
           <h3>output</h3>
           <pre class="output" id="mail-output">${escapeHtml(ui.output)}</pre>
-          <p class="boundary" data-role="boundary">honest boundary: plaintext loopback/LAN SMTP+IMAP subsets — no TLS, no internet MX reception (needs DNS/port 25/static IP — owner infrastructure), no relaying of any kind: mail is accepted ONLY for hosted mailboxes, so open relay is impossible by construction, not configuration. protocol subsets are documented — no IDLE, no PIPELINING, INBOX only.</p>
+          <p class="boundary" data-role="boundary">honest boundary: loopback/LAN SMTP+IMAP subsets — TLS in two real modes with local-CA certs (implicit SMTPS/IMAPS or STARTTLS mid-session upgrade, RFC 3207/2595), no internet MX reception (needs DNS/port 25/static IP — owner infrastructure), no relaying of any kind: mail is accepted ONLY for hosted mailboxes, so open relay is impossible by construction, not configuration. protocol subsets are documented — no IDLE, no PIPELINING, INBOX only.</p>
         </div>
       </div>`;
 
@@ -162,7 +167,8 @@ export function renderMailHub(container, { state, api, onRefresh }) {
       setBusy(true);
       try {
         const tlsCertName = container.querySelector('#mail-tls-cert')?.value.trim() || null;
-        const res = await api('/api/mail/start', { method: 'POST', body: JSON.stringify(tlsCertName ? { tlsCertName } : {}) });
+        const tlsMode = container.querySelector('#mail-tls-mode')?.value || 'implicit';
+        const res = await api('/api/mail/start', { method: 'POST', body: JSON.stringify(tlsCertName ? { tlsCertName, tlsMode } : {}) });
         setOutput(`servers started — smtp ${res.smtp.host}:${res.smtp.port}, imap ${res.imap.host}:${res.imap.port}\npoint any client at these; mail is accepted ONLY for hosted mailboxes`);
         await refresh();
       } catch (e) { setOutput(`start refused: ${e.message}`); } finally { setBusy(false); }

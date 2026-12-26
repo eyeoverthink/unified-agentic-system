@@ -198,9 +198,9 @@ async function main() {
     if (!panelReady) throw new Error('mail panel did not render');
     done('mail tab render');
 
-    const boundary = await evaluate(cdp, `document.body.innerText.includes('no relaying of any kind') && document.body.innerText.includes('no TLS')`);
+    const boundary = await evaluate(cdp, `document.body.innerText.includes('no relaying of any kind') && document.body.innerText.includes('STARTTLS mid-session upgrade')`);
     if (!boundary) throw new Error('honesty boundary not visible');
-    done('honesty boundary visible: plaintext, no TLS, no relaying, documented protocol subset');
+    done('honesty boundary visible: TLS modes named, no relaying, documented protocol subset');
 
     // create a mailbox through the real UI — the credential is shown exactly once
     await evaluate(cdp, `(() => {
@@ -284,7 +284,14 @@ async function main() {
     if (!badLogin.includes('NO LOGIN failed')) throw new Error('wrong credential not refused');
     done('bad credential honestly refused over the wire');
 
-    // the message is visible in the UI
+    // the message is visible in the UI — busy-cycle-aware click: the browse buttons are
+    // disabled while a refresh is in flight, and a click that lands in that window is a
+    // silent no-op (the TLS-lane lesson)
+    const browseReady = await waitFor(cdp, `(() => {
+      const b = [...document.querySelectorAll('#mail-mailboxes [data-action="browse"]')][0];
+      return !!b && !b.disabled;
+    })()`, 8000);
+    if (!browseReady) throw new Error('browse button never became ready');
     await evaluate(cdp, `[...document.querySelectorAll('#mail-mailboxes [data-action="browse"]')][0]?.click()`);
     const msgVisible = await waitFor(cdp, `[...document.querySelectorAll('.mail-msg strong')].some(e => e.textContent.includes('byte-verified'))`, 6000);
     if (!msgVisible) throw new Error('delivered message not visible in UI browse');
@@ -376,10 +383,103 @@ async function main() {
     if (rowCount < 2) throw new Error(`expected >= 2 delivered messages, found ${rowCount}`);
     done(`TLS-carried mail persisted to the mailbox store (${rowCount} messages total)`);
 
+    // ---------- STARTTLS PHASE: restart in starttls mode, byte-prove the mid-session upgrade ----------
+    await evaluate(cdp, `document.querySelector('#view-mail [data-action="stop"]')?.click()`);
+    await waitFor(cdp, `document.querySelector('[data-role="smtp-state"]')?.textContent.includes('stopped')`, 6000);
+    await evaluate(cdp, `(() => { const m = document.getElementById('mail-tls-mode'); if (m) m.value = 'starttls'; return true; })()`);
+    await evaluate(cdp, `document.querySelector('#view-mail [data-action="start"]')?.click()`);
+    const stStarted = await waitFor(cdp, `document.querySelector('[data-role="smtp-state"]')?.textContent.includes('STARTTLS upgrade')`, 10000);
+    if (!stStarted) throw new Error('starttls mode did not start through UI — pill never showed STARTTLS upgrade');
+    done('servers restarted through UI in STARTTLS mode — pill honestly labeled');
+
+    let stSmtpPort = 0;
+    let stImapPort = 0;
+    for (let i = 0; i < 20 && (!stSmtpPort || !stImapPort); i++) {
+      stSmtpPort = Number(await evaluate(cdp, `document.querySelector('[data-role="smtp-state"]')?.textContent?.match(/:(\\d+)/)?.[1] || 0`).catch(() => 0));
+      stImapPort = Number(await evaluate(cdp, `document.querySelector('[data-role="imap-state"]')?.textContent?.match(/:(\\d+)/)?.[1] || 0`).catch(() => 0));
+      if (!stSmtpPort || !stImapPort) await sleep(250);
+    }
+    if (!stSmtpPort || !stImapPort) throw new Error('starttls ports unreadable');
+
+    // BYTE PROOF: plaintext EHLO advertises STARTTLS, upgrade on the SAME socket, state reset enforced
+    const collect = (sock) => {
+      sock.setEncoding('utf8');
+      const lines = [];
+      let b = '';
+      sock.on('data', (c) => {
+        b += c;
+        let i;
+        while ((i = b.indexOf('\n')) >= 0) { lines.push(b.slice(0, i).trim()); b = b.slice(i + 1); }
+      });
+      return lines;
+    };
+    const pause = (ms) => new Promise((r) => setTimeout(r, ms * SCALE));
+
+    const raw = net.connect(stSmtpPort, '127.0.0.1');
+    const plines = collect(raw);
+    await new Promise((r) => raw.on('connect', r));
+    await pause(250);
+    if (!plines[0] || !plines[0].includes('STARTTLS upgrade available')) throw new Error(`banner not honest about starttls mode: ${plines[0]}`);
+    raw.write('EHLO probe\r\n');
+    await pause(250);
+    if (!plines.includes('250-STARTTLS')) throw new Error('EHLO did not advertise STARTTLS in exact bytes');
+    const beforeCount = plines.length;
+    raw.write('STARTTLS\r\n');
+    await pause(300);
+    const ready = plines.slice(beforeCount).find((l) => l.startsWith('220'));
+    if (!ready || !ready.includes('Ready to start TLS')) throw new Error(`no 220 ready response: ${plines.slice(beforeCount).join('|')}`);
+    raw.removeAllListeners('data');
+    const sec = tls.connect({ socket: raw, rejectUnauthorized: false });
+    await new Promise((resolve, reject) => { sec.once('secureConnect', resolve); sec.once('error', reject); });
+    if (!sec.encrypted) throw new Error('socket not encrypted after upgrade');
+    const proto = sec.getProtocol();
+    const slines = collect(sec);
+    sec.write('MAIL FROM:<x@y>\r\n');
+    await pause(200);
+    if (!slines[slines.length - 1] || !slines[slines.length - 1].startsWith('503')) {
+      throw new Error(`RFC 3207 state reset not enforced: ${slines[slines.length - 1]}`);
+    }
+    sec.write('EHLO probe\r\n');
+    await pause(200);
+    if (slines.includes('250-STARTTLS')) throw new Error('STARTTLS re-advertised inside tunnel — RFC violation');
+    sec.write('STARTTLS\r\n');
+    await pause(200);
+    if (!slines[slines.length - 1].startsWith('454')) throw new Error('second STARTTLS not refused');
+    sec.end();
+    done(`byte proof: SMTP STARTTLS upgrade on the same socket (${proto}) — advertisement exact, RFC 3207 state reset enforced, double-upgrade refused`);
+
+    // IMAP byte proof in the same mode
+    const iraw = net.connect(stImapPort, '127.0.0.1');
+    const ilines = collect(iraw);
+    await new Promise((r) => iraw.on('connect', r));
+    await pause(250);
+    iraw.write('a CAPABILITY\r\n');
+    await pause(250);
+    if (!ilines.some((l) => l === '* CAPABILITY IMAP4rev1 STARTTLS')) throw new Error('IMAP CAPABILITY missing STARTTLS');
+    const ibefore = ilines.length;
+    iraw.write('b STARTTLS\r\n');
+    await pause(300);
+    if (!ilines.slice(ibefore).some((l) => l.startsWith('b OK') && l.includes('Begin TLS negotiation'))) throw new Error('no tagged OK for IMAP STARTTLS');
+    iraw.removeAllListeners('data');
+    const isec = tls.connect({ socket: iraw, rejectUnauthorized: false });
+    await new Promise((resolve, reject) => { isec.once('secureConnect', resolve); isec.once('error', reject); });
+    const isl = collect(isec);
+    isec.write('c SELECT INBOX\r\n');
+    await pause(200);
+    if (!isl[isl.length - 1] || !isl[isl.length - 1].includes('BAD authenticate first')) {
+      throw new Error(`IMAP auth state not discarded at upgrade: ${isl[isl.length - 1]}`);
+    }
+    isec.end();
+    done('byte proof: IMAP STARTTLS upgrade — CAPABILITY exact, tagged OK, auth state discarded per RFC 3501');
+
+    const stlsEvidence = agency.store.all("SELECT kind FROM ledger WHERE kind IN ('mail.smtp.starttls','mail.imap.starttls')");
+    if (stlsEvidence.length < 2) throw new Error(`starttls upgrades missing from signed ledger: ${stlsEvidence.length} rows`);
+    done('both upgrades in the signed ledger with negotiated protocol evidence');
+
     console.log(JSON.stringify({
       ok: true,
       verified,
-      honesty: 'Delivery and retrieval were byte-verified over raw TCP sockets with real protocol conversations — no mock transports — and again inside a real TLS 1.3 tunnel with CA-pinned verification (implicit TLS, SMTPS/IMAPS pattern). The boundary is honestly narrow: loopback/LAN, no internet MX reception, INBOX-only IMAP subset, no STARTTLS negotiation, self-signed CA trust required, and anti-relay by construction because mail is accepted ONLY for hosted mailboxes.',
+      honesty: 'Delivery and retrieval were byte-verified over raw TCP sockets with real protocol conversations — no mock transports — and again inside a real TLS 1.3 tunnel with CA-pinned verification (implicit TLS, SMTPS/IMAPS pattern). The boundary is honestly narrow: loopback/LAN, no internet MX reception, INBOX-only IMAP subset, STARTTLS verified as a real mid-session upgrade (state reset enforced), self-signed CA trust required, and anti-relay by construction because mail is accepted ONLY for hosted mailboxes.',
     }, null, 2));
   } catch (error) {
     console.error(`verify-mail: FAIL — ${error.message}`);

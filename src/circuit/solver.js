@@ -861,12 +861,6 @@ export function solveAcSweep(netlistText, frequencies) {
  *  is real and the caller chooses dt; the solver never hides it. */
 export function solveTransient(netlistText, { dt, steps } = {}) {
   if (!(dt > 0) || !Number.isFinite(dt)) throw new CircuitError(`transient needs a positive finite timestep in seconds, got ${dt}`);
-  {
-    const railedHere = parseNetlist(netlistText).components.find((c) => c.kind === 'A' && c.vp != null);
-    if (railedHere) {
-      throw new CircuitError(`${railedHere.name}: railed op-amps in transient are not yet modeled — region switching per timestep is exact piecewise physics but unimplemented in this lane, honestly refused rather than silently solved rail-free`);
-    }
-  }
   if (!Number.isInteger(steps) || steps < 1) throw new CircuitError('transient needs a positive integer step count');
   if (steps > 100000) throw new CircuitError('transient capped at 100000 steps — documented bound, not a limit of the math');
   if (dt * steps > 1e6) throw new CircuitError('transient total time capped at 1e6 seconds — documented bound');
@@ -893,6 +887,7 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
     const sig = m.mosPolarity === 'pmos' ? -1 : 1;
     return [m.name, { vgs: sig * 1.5 * m.vt0, vds: sig * m.vt0 }];
   }));
+  const opRegions = new Map(opamps.filter((c) => c.vp != null).map((c) => [c.name, 'lin']));
   const capV = new Map(caps.map((c) => [c.name, 0]));
   const indI = new Map(inductors.map((c) => [c.name, 0]));
   const dState = new Map(diodes.map((d) => [d.name, 0]));
@@ -918,12 +913,20 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
         if (ib >= 0) { A[ib][k] -= 1; A[k][ib] -= 1; }
         z[k] += c.value;
       } else if (c.kind === 'A') {
-        // ideal op-amp nullor — time-invariant exact constraint, stamps identically per step
+        // ideal op-amp nullor — time-invariant exact constraint; railed op-amps stamp
+        // per-region exactly as in the DC solver: linear keeps the virtual short,
+        // saturated pins v(out) = rail exactly
         const k = n + m + opamps.indexOf(c);
         const io = idx(c.out);
+        const region = opRegions.get(c.name) ?? 'lin';
         if (io >= 0) A[io][k] += 1;
-        if (ia >= 0) A[k][ia] += 1;
-        if (ib >= 0) A[k][ib] -= 1;
+        if (c.vp != null && region !== 'lin') {
+          if (io >= 0) A[k][io] += 1;
+          z[k] += region === 'high' ? c.vp : c.vn;
+        } else {
+          if (ia >= 0) A[k][ia] += 1;
+          if (ib >= 0) A[k][ib] -= 1;
+        }
       } else if (c.kind === 'C') {
         // backward-Euler companion: conductance C/dt; history constant current
         // source value -(C/dt)·V_prev flowing a→b → z[ia] += (C/dt)·V_prev, z[ib] -= it
@@ -1079,6 +1082,9 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
     let prev = null;
     let iterations = 0;
     const MAX_ITER = 1000;
+    for (let regionRound = 0; ; regionRound++) {
+      iterations = 0;
+      prev = null;
     for (; iterations < MAX_ITER; iterations++) {
       x = stampAndSolve();
       if (diodes.length === 0 && transistors.length === 0 && mosfets.length === 0) { iterations++; break; }
@@ -1128,6 +1134,31 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
     }
     if (iterations >= MAX_ITER) {
       throw new CircuitError(`transient step ${step} (t=${step * dt}s) did not converge in ${MAX_ITER} iterations — honest refusal rather than a wrong waveform presented as exact`);
+    }
+    // op-amp region consistency at this timestep — the same exact complementarity as the
+    // DC solver. regions persist across steps as the deterministic initial guess; a flip
+    // re-solves the step entirely. nonlinear junction state mutation across an aborted
+    // round is sound: the converged fixed point is independent of the NR path exactly.
+    const railedT = opamps.filter((c) => c.vp != null);
+    if (railedT.length === 0) break;
+    let flippedT = false;
+    for (const c of railedT) {
+      const region = opRegions.get(c.name);
+      const vout = isGround(c.out) ? 0 : x[nodeIndex.get(c.out)];
+      const vplus = isGround(c.a) ? 0 : x[nodeIndex.get(c.a)];
+      const vminus = isGround(c.b) ? 0 : x[nodeIndex.get(c.b)];
+      const vdiff = vplus - vminus;
+      if (region === 'lin') {
+        if (vout > c.vp) { opRegions.set(c.name, 'high'); flippedT = true; }
+        else if (vout < c.vn) { opRegions.set(c.name, 'low'); flippedT = true; }
+      } else if (region === 'high') {
+        if (vdiff < 0) { opRegions.set(c.name, 'lin'); flippedT = true; }
+      } else if (vdiff > 0) { opRegions.set(c.name, 'lin'); flippedT = true; }
+    }
+    if (!flippedT) break;
+    if (regionRound > 12) {
+      throw new CircuitError(`transient step ${step} (t=${step * dt}s): op-amp region search exceeded 12 rounds — degenerate feedback at this timestep, honestly refused`);
+    }
     }
     totalIterations += iterations;
     iterationsPerStep.push(iterations);

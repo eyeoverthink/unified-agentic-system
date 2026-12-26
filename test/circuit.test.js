@@ -736,7 +736,7 @@ test('RUB-CKT-13: small-signal AC exact — diode closed-form, BJT finite-differ
   }
 });
 
-test('RUB-CKT-14: op-amp rails exact — saturation piecewise-exact, region consistency enforced, small-signal per-region exact, transient refuses honestly', async () => {
+test('RUB-CKT-14: op-amp rails exact — saturation piecewise-exact, region consistency enforced, small-signal per-region exact, transient region switching exact', async () => {
   const { solveDc, solveSmallSignalAc, solveTransient } = await import('../src/circuit/solver.js');
 
   // 1. backward compatibility byte-exact: unrailed nullor unchanged forever
@@ -780,12 +780,14 @@ test('RUB-CKT-14: op-amp rails exact — saturation piecewise-exact, region cons
   assert.strictEqual(ssSat.nodeVoltages.out.magnitude, 0, 'saturated small-signal output exactly zero — a pinned output cannot respond to small inputs, exact piecewise physics');
   assert.strictEqual(ssSat.operatingPoint.opampStates.A1.region, 'low', 'operating point discloses the region honestly');
 
-  // 7. transient refuses railed op-amps honestly — never silently solves rail-free
-  assert.throws(
-    () => solveTransient('V1 in 0 2\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12', { dt: 0.001, steps: 5 }),
-    /railed op-amps in transient are not yet modeled/,
-    'transient refuses railed op-amps honestly',
-  );
+  // 7. transient region switching exact (milestone 44): the saturating amp pins at the rail
+  //    every step; the over-rail follower clips exactly; linear-region byte-exact
+  const trSat = solveTransient('V1 in 0 2\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12', { dt: 0.001, steps: 5 });
+  assert.strictEqual(trSat.series.out.at(-1), -12, 'transient saturation exact at the rail');
+  const trFol = solveTransient('V1 in 0 15\nA1 in out out 12 -12\nRl out 0 1k', { dt: 0.001, steps: 3 });
+  assert.strictEqual(trFol.series.out.at(-1), 12, 'over-rail follower clips exactly at the positive rail');
+  const trLin = solveTransient('V1 in 0 0.5\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12', { dt: 0.001, steps: 3 });
+  assert.strictEqual(trLin.series.out.at(-1), -5, 'linear-region transient byte-exact');
 
   // 8. parser honesty: rails come in pairs or not at all; vp must exceed vn
   assert.throws(() => solveDc('V1 in 0 1\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12'), /rails come in pairs/, 'single rail refuses honestly');

@@ -108,9 +108,9 @@ short; the saturated region pins the output exactly at the rail and the virtual 
 honestly breaks — region consistency enforced by exact fixed-point iteration over the
 finite region space, oscillation (positive-feedback degenerate input) refused honestly.
 Small-signal linearizes per-region exactly: saturated outputs have exactly zero
-small-signal response (a pinned output cannot move). Transient refuses railed op-amps
-honestly — region switching per timestep is unimplemented, never silently solved
-rail-free. Remaining documented idealization: no input bias currents, no finite gain,
+small-signal response (a pinned output cannot move). Transient switches regions per timestep exactly
+(milestone 44) — the same complementarity fixed-point, regions persisting across
+steps as the deterministic initial guess. Remaining documented idealization: no input bias currents, no finite gain,
 no output impedance — the nullor within each region.
 
 

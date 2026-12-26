@@ -11,8 +11,12 @@ KiCad-compatible netlist export. Milestones 30–37.
 > polarities — NPN and PNP (simplified Ebers-Moll transport, the polarity
 > sigma-generalization exact: mirror symmetry byte-exact) — plus ideal op-amps by the
 > exact nullor model (virtual short exact arithmetic — no rails/saturation, documented
-> idealization). No mosfets (they refuse loudly by name),
-> no PCB layout, no graphical schematic capture. Netlists are text-authored.
+> idealization), and mosfets of both polarities (Shichman-Hodges level-1 with
+> channel-length modulation in both regions — continuous at every boundary —
+> reverse operation by exact drain/source role swap, deterministic conducting-state
+> initialization documented, never a gmin hack that would perturb the answer).
+> CMOS logic is exact: inverter transfer symmetry at machine epsilon, logic levels
+> restore to the rails exactly. No PCB layout, no graphical schematic capture. Netlists are text-authored.
 > AC is linear-only — nonlinear elements belong to DC/transient and AC refuses them
 > by name rather than silently dropping them (a correctness bug caught in milestone 35).
 
@@ -25,7 +29,7 @@ R2 out 0 2k      # node 0 / GND is ground
 I1 0 x 2m        # current source: 2mA flowing from node 0 to node x
 ```
 
-- Elements: `R` resistor, `C` capacitor, `L` inductor, `V` independent voltage source, `I` independent current source, `D` diode (`D<name> <anode> <cathode> <Is> [n]`), `Q` NPN transistor (`Q<name> <collector> <base> <emitter> <Is> [betaF]`, betaF 1..1000), `P` PNP transistor (identical syntax — the polarity sigma-generalization: junction exponentials use sigma-signed forward voltages, current constants carry sigma, conductances and VCCS coupling sigma-invariant as sigma cancels exactly in the derivative; reported junction voltages in the device-forward convention — positive means forward-biased for both polarities), `A` ideal op-amp (`A<name> <in+> <in-> <out>` — nullor: infinite input impedance exactly, zero output impedance exactly, no supply rails or saturation — the documented idealization that makes closed-loop gain EXACTLY the feedback network ratio; open-loop is correctly singular and refuses honestly).
+- Elements: `R` resistor, `C` capacitor, `L` inductor, `V` independent voltage source, `I` independent current source, `D` diode (`D<name> <anode> <cathode> <Is> [n]`), `Q` NPN transistor (`Q<name> <collector> <base> <emitter> <Is> [betaF]`, betaF 1..1000), `P` PNP transistor (identical syntax — the polarity sigma-generalization: junction exponentials use sigma-signed forward voltages, current constants carry sigma, conductances and VCCS coupling sigma-invariant as sigma cancels exactly in the derivative; reported junction voltages in the device-forward convention — positive means forward-biased for both polarities), `M` mosfet (`M<name> <drain> <gate> <source> <k> <VT0> [lambda] [nmos|pmos]` — nmos default, lambda default 0.02 /V documented, both polarity regions and reverse operation exact), `A` ideal op-amp (`A<name> <in+> <in-> <out>` — nullor: infinite input impedance exactly, zero output impedance exactly, no supply rails or saturation — the documented idealization that makes closed-loop gain EXACTLY the feedback network ratio; open-loop is correctly singular and refuses honestly).
 - Diodes and transistors solve in DC and transient by Newton-Raphson with exact companion linearization — byte-deterministic, verified by substitution truth (KVL/KCL residuals at machine epsilon), never by assertion.
 - Reactive elements (C/L) belong to AC analysis — the DC solver refuses them honestly rather than silently substituting capacitor-open/inductor-short.
 - AC sources are zero-phase real-amplitude phasors (documented simplification); results carry re/im/magnitude/phaseDeg per node.

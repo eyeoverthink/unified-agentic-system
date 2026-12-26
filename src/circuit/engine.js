@@ -182,7 +182,7 @@ export class CircuitEngine {
       },
       solver: 'Modified Nodal Analysis — linear DC operating point (real arithmetic) and AC small-signal phasor analysis (complex arithmetic), Gaussian elimination, IEEE-double byte-deterministic',
       export: ['SPICE-like .cir netlist', 'solution JSON (sha256-ledgered)', 'KiCad-compatible .net'],
-      boundary: 'DC nonlinear solving covers Shockley diodes and BJTs of both polarities exactly (NPN/PNP Ebers-Moll transport, the polarity sigma-generalization exact — mirror symmetry byte-exact, Newton-Raphson, byte-deterministic); ideal op-amps solve exactly in all three analyses by the nullor model (virtual short exact arithmetic, closed-loop gain set by the feedback network at machine epsilon, input impedance infinite exactly — no supply rails/saturation, documented idealization); mosfets still refuse by name. transient analysis solves exactly by backward-Euler companion integration (first-order error documented, convergence ratio exactly 2.0 test-proven); no PCB layout, no graphical schematic capture. AC sources are zero-phase phasors — documented simplification. Netlist is text-authored; floating nodes and singular matrices refuse loudly.',
+      boundary: 'DC nonlinear solving covers Shockley diodes and BJTs of both polarities exactly (NPN/PNP Ebers-Moll transport, the polarity sigma-generalization exact — mirror symmetry byte-exact, Newton-Raphson, byte-deterministic); ideal op-amps solve exactly in all three analyses by the nullor model (virtual short exact arithmetic, closed-loop gain set by the feedback network at machine epsilon, input impedance infinite exactly — no supply rails/saturation, documented idealization); mosfets solve exactly too — Shichman-Hodges level-1 with channel-length modulation in both regions (continuous at the boundary), reverse operation by exact drain/source role swap, both polarities, deterministic conducting-state initialization documented (never a gmin hack that would perturb the answer); no other semiconductor devices. transient analysis solves exactly by backward-Euler companion integration (first-order error documented, convergence ratio exactly 2.0 test-proven); no PCB layout, no graphical schematic capture. AC sources are zero-phase phasors — documented simplification. Netlist is text-authored; floating nodes and singular matrices refuse loudly.',
     };
   }
 }
@@ -210,7 +210,7 @@ export function exportKicadNetlist(netlistText, title = 'circuit') {
       lines.push(`    (comp (ref ${c.name}) (value ideal-opamp-nullor))`);
       continue;
     }
-    const unit = { R: 'ohm', V: 'V', I: 'A', C: 'F', L: 'H', D: 'A-Is', Q: 'A-Is', P: 'A-Is' }[c.kind];
+    const unit = { R: 'ohm', V: 'V', I: 'A', C: 'F', L: 'H', D: 'A-Is', Q: 'A-Is', P: 'A-Is', M: 'A/V2-k' }[c.kind];
     lines.push(`    (comp (ref ${c.name}) (value ${c.value}${unit}))`);
   }
   lines.push('  )', '  (nets');

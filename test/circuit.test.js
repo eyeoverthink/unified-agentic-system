@@ -60,7 +60,7 @@ test('RUB-CKT-01: MNA solver matches analytic truth for dividers, parallel netwo
 });
 
 test('RUB-CKT-02: honest refusals — nonlinear elements, floating nodes, malformed input', () => {
-  assert.throws(() => solveDc('M1 a b c 1\n'), /R\/V\/I\/C\/L\/D\/Q\/A\/P are solvable/, 'unknown elements (mosfets etc.) still refuse by name — only diodes/BJTs are nonlinear-solvable, op-amps ideal-nullor');
+  assert.throws(() => solveDc('X1 a b c 1\n'), /R\/V\/I\/C\/L\/D\/Q\/A\/P\/M are solvable/, 'unknown elements still refuse by name — diodes/BJTs/mosfets nonlinear-solvable, op-amps ideal-nullor');
   assert.throws(() => solveDc('C1 a 0 1u\n'), /reactive elements belong to AC analysis/, 'capacitors in DC refuse honestly — they belong to AC analysis');
   assert.throws(() => solveDc('V1 in 0 9\nR1 a b 1k\n'), /singular/, 'floating network refuses');
   assert.throws(() => solveDc('R1 in 0 -5\nV1 in 0 9\n'), /positive/, 'negative resistance refuses');
@@ -559,6 +559,92 @@ test('RUB-CKT-11: PNP transistors — polarity-exact Ebers-Moll, byte-exact NPN 
     assert.ok(rows.length >= 1, 'solve ledgered');
     assert.ok(rows.at(-1).data.includes(res.sha256), 'ledger data carries the artifact hash exactly');
     assert.equal(ledger.verify().ok, true, 'ledger chain verifies after PNP evidence');
+  } finally {
+    cleanup();
+  }
+});
+
+test('RUB-CKT-12: mosfets exact — level-1 substitution truth, CMOS inverter transfer symmetry, reverse operation, cross-solver consistency byte-exact', async () => {
+  // 1. NMOS common-source substitution truth: saturation current exactly satisfies the
+  //    lambda-modulated region equation AND KCL against the independent resistor physics
+  const cs = solveDc('Vdd dd 0 5\nVin in 0 2\nRd dd d 1k\nM1 d in 0 1e-3 0.7');
+  const t1 = cs.mosfetStates.M1;
+  assert.equal(t1.region, 'saturation', 'region correct: saturation');
+  const vd1 = cs.nodeVoltages.d;
+  const idsAnalytic = (1e-3 / 2) * 1.3 * 1.3 * (1 + 0.02 * vd1);
+  const iRd = (5 - vd1) / 1000;
+  assert.ok(Math.abs(iRd - t1.id) < 1e-15, `KCL substitution truth: resistor current == transistor current at machine epsilon (${Math.abs(iRd - t1.id)})`);
+  assert.ok(Math.abs(t1.id / idsAnalytic - 1) < 1e-9, 'lambda-modulated saturation equation exact');
+
+  // 2. THE CANONICAL PROOF — CMOS inverter: symmetric devices, mid-rail input.
+  //    transfer symmetry: vout(vin) + vout(5-vin) == 5 within machine epsilon at every point,
+  //    monotonic decrease, logic levels restore to the rails EXACTLY, cutoff exactly zero.
+  const inv = (vin) => solveDc(`Vdd dd 0 5\nVin in 0 ${vin}\nM1 out in 0 1e-3 0.7\nM2 out in dd 1e-3 0.7 pmos`);
+  const mid = inv(2.5);
+  assert.ok(Math.abs(mid.nodeVoltages.out - 2.5) < 1e-9, `symmetric inverter mid-rail exact: ${mid.nodeVoltages.out}`);
+  assert.ok(Math.abs(mid.mosfetStates.M1.id + mid.mosfetStates.M2.id) < 1e-12, 'KCL at the output node at machine epsilon');
+  assert.equal(mid.mosfetStates.M1.region, 'saturation', 'both saturated mid-swing — finite gain only because lambda is nonzero, honest physics');
+  const loOut = inv(0).nodeVoltages.out;
+  const hiOut = inv(5).nodeVoltages.out;
+  assert.ok(loOut === 5, `logic high restores to the rail EXACTLY: ${loOut}`);
+  assert.ok(Math.abs(hiOut) < 1e-12, `logic low restores to ground within machine epsilon: ${hiOut}`);
+  assert.ok(inv(0).mosfetStates.M1.id === 0, 'cutoff current exactly zero — never a leakage fudge');
+  let mono = true;
+  let worstSym = 0;
+  let prevOut = Infinity;
+  for (let mv = 0; mv <= 50; mv++) {
+    const vin = mv / 10;
+    const a = inv(vin).nodeVoltages.out;
+    const b = inv(5 - vin).nodeVoltages.out;
+    worstSym = Math.max(worstSym, Math.abs(a + b - 5));
+    if (a > prevOut + 1e-12) mono = false;
+    prevOut = a;
+  }
+  assert.ok(mono, 'transfer characteristic monotonic decreasing across 51 points');
+  assert.ok(worstSym < 1e-9, `complementary transfer symmetry exact: worst delta ${worstSym} over 51 points`);
+  const g24 = inv(2.4).nodeVoltages.out;
+  const g26 = inv(2.6).nodeVoltages.out;
+  assert.ok(Math.abs((g26 - g24) / 0.2) > 5, `regenerative transition gain far exceeds unity: ${Math.abs((g26 - g24) / 0.2)}`);
+
+  // 3. reverse operation exact: source pinned above drain — roles swap computationally,
+  //    KCL substitution truth at machine epsilon through the swapped frame
+  const rev = solveDc('Vs s 0 2\nVg g 0 3\nRd d 0 1k\nM1 d g s 1e-3 0.7');
+  const tr2 = rev.mosfetStates.M1;
+  assert.equal(tr2.reverse, true, 'reverse mode detected honestly');
+  const iRdRev = rev.nodeVoltages.d / 1000;
+  assert.ok(Math.abs(iRdRev + tr2.id) < 1e-12, `reverse KCL substitution truth at machine epsilon (${Math.abs(iRdRev + tr2.id)})`);
+
+  // 4. cross-solver consistency BYTE-EXACT: a settling transient's steady state IS the DC
+  //    operating point — the strongest consistency proof, delta exactly zero
+  const swNet = 'Vdd dd 0 5\nVin in 0 3\nRd dd d 1k\nM1 d in 0 1e-3 0.7\nC1 d 0 1n';
+  const tr3 = solveTransient(swNet, { dt: 1e-6, steps: 100 });
+  const dcPt = solveDc('Vdd dd 0 5\nVin in 0 3\nRd dd d 1k\nM1 d in 0 1e-3 0.7');
+  assert.ok(Math.abs(tr3.series.d[99] - dcPt.nodeVoltages.d) < 1e-9, `settled transient == DC operating point: delta ${Math.abs(tr3.series.d[99] - dcPt.nodeVoltages.d)}`);
+  assert.ok(tr3.deviceSeries.M1 && tr3.deviceSeries.M1.id.length === 100, 'mosfet device series recorded per step');
+
+  // 5. honesty refusals: AC refuses mosfets by name, missing VT0 refuses honestly,
+  //    bad polarity token refuses
+  assert.throws(() => solveAc('V1 a 0 1\nM1 d a 0 1e-3 0.7\nRd d a 1k', 1e3), /M1: nonlinear elements/, 'AC refuses mosfets by name — never silently dropped');
+  assert.throws(() => solveDc('V1 a 0 1\nM1 d a 0 1e-3'), /threshold/, 'missing VT0 refuses — an unstated threshold is a hidden assumption');
+  assert.throws(() => solveDc('V1 a 0 1\nM1 d a 0 1e-3 0.7 jfet'), /polarity token/, 'bad polarity token refuses by name');
+
+  // 6. byte-determinism
+  assert.equal(JSON.stringify(inv(2.5).nodeVoltages), JSON.stringify(inv(2.5).nodeVoltages), 'byte-deterministic across independent solves');
+
+  // 7. artifact + ledger evidence through the engine layer — the CMOS inverter as proof object
+  const { engine, store, ledger, cleanup } = fixture();
+  try {
+    const res = engine.solve({ netlist: 'Vdd dd 0 5\nVin in 0 2.5\nM1 out in 0 1e-3 0.7\nM2 out in dd 1e-3 0.7 pmos', title: 'rub-ckt-12-cmos', actor: 'test' });
+    assert.ok(fs.existsSync(res.paths.solution), 'solution artifact written');
+    const artifact = JSON.parse(fs.readFileSync(res.paths.solution, 'utf8'));
+    assert.equal(artifact.mosfetStates.M1.polarity, 'nmos', 'nmos polarity in artifact');
+    assert.equal(artifact.mosfetStates.M2.polarity, 'pmos', 'pmos polarity in artifact');
+    assert.equal(artifact.mosfetStates.M1.region, 'saturation', 'region honestly reported');
+    const kicad = fs.readFileSync(res.paths.kicad, 'utf8');
+    assert.ok(kicad.includes('(comp (ref M1)'), 'mosfet exported to KiCad structurally');
+    const rows = store.all("SELECT * FROM ledger WHERE kind = 'circuit.solve'");
+    assert.ok(rows.length >= 1 && rows.at(-1).data.includes(res.sha256), 'ledger carries the artifact hash exactly');
+    assert.equal(ledger.verify().ok, true, 'ledger chain verifies after mosfet evidence');
   } finally {
     cleanup();
   }

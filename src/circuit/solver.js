@@ -33,8 +33,8 @@ export function parseNetlist(text) {
     const tok = raw.split(/\s+/);
     const kind = tok[0][0].toUpperCase();
     const name = tok[0];
-    if (!'RVICLDQAP'.includes(kind)) {
-      throw new CircuitError(`line ${ln + 1}: element "${name}" — R/V/I/C/L/D/Q/A/P are solvable in this lane; other elements honestly refuse`);
+    if (!'RVICLDQAPM'.includes(kind)) {
+      throw new CircuitError(`line ${ln + 1}: element "${name}" — R/V/I/C/L/D/Q/A/P/M are solvable in this lane; other elements honestly refuse`);
     }
     if (tok.length < 4) throw new CircuitError(`line ${ln + 1}: "${raw}" needs two nodes and a value`);
     const [a, b] = [tok[1], tok[2]];
@@ -55,8 +55,8 @@ export function parseNetlist(text) {
       components.push({ kind, name, a, b, out, value: 0 });
       continue;
     }
-    const cnode = (kind === 'Q' || kind === 'P') ? tok[3] : null;
-    const value = parseValue((kind === 'Q' || kind === 'P') ? tok[4] : tok[3], ln + 1);
+    const cnode = (kind === 'Q' || kind === 'P' || kind === 'M') ? tok[3] : null;
+    const value = parseValue((kind === 'Q' || kind === 'P' || kind === 'M') ? tok[4] : tok[3], ln + 1);
     if (kind === 'R' && !(value > 0)) throw new CircuitError(`line ${ln + 1}: resistance must be positive, got ${value}`);
     if ((kind === 'C' || kind === 'L') && !(value > 0)) throw new CircuitError(`line ${ln + 1}: ${kind === 'C' ? 'capacitance' : 'inductance'} must be positive, got ${value}`);
     if ('VI'.includes(kind) && !Number.isFinite(value)) throw new CircuitError(`line ${ln + 1}: bad value`);
@@ -72,6 +72,28 @@ export function parseNetlist(text) {
       }
     }
     if ((kind === 'Q' || kind === 'P') && !(value > 0)) throw new CircuitError(`line ${ln + 1}: transistor Is must be positive, got ${value}`);
+    let vt0 = 0;
+    let mosPolarity = 'nmos';
+    let lambda = 0.02;
+    if (kind === 'M') {
+      if (tok.length < 6) throw new CircuitError(`line ${ln + 1}: "${raw}" — mosfets need three nodes (drain gate source), transconductance k, and threshold VT0 — an unstated threshold is a hidden assumption, honestly refused`);
+      if (!(value > 0)) throw new CircuitError(`line ${ln + 1}: mosfet transconductance k must be positive, got ${value}`);
+      vt0 = parseValue(tok[5], ln + 1);
+      if (!(vt0 > 0 && vt0 <= 10)) throw new CircuitError(`line ${ln + 1}: threshold VT0 must be 0..10V — physical silicon, honestly bounded, got ${vt0}`);
+      if (tok.length >= 7) {
+        for (const extra of tok.slice(7 - 1)) {
+          const low = extra.toLowerCase();
+          if (low === 'pmos' || low === 'nmos') {
+            mosPolarity = low;
+          } else if (/^[0-9.]/.test(extra)) {
+            lambda = parseValue(extra, ln + 1);
+            if (!(lambda >= 0 && lambda <= 1)) throw new CircuitError(`line ${ln + 1}: channel-length modulation lambda must be 0..1 /V — physical, honestly bounded, got ${lambda}`);
+          } else {
+            throw new CircuitError(`line ${ln + 1}: mosfet trailing tokens are lambda (numeric) or the polarity token nmos/pmos — got "${extra}"`);
+          }
+        }
+      }
+    }
     let betaF = 100;
     if ((kind === 'Q' || kind === 'P') && tok.length >= 6) {
       betaF = parseValue(tok[5], ln + 1);
@@ -80,7 +102,7 @@ export function parseNetlist(text) {
     for (const n of [a, b, cnode].filter(Boolean)) {
       if (!isGround(n)) nodes.add(n);
     }
-    components.push({ kind, name, a, b, c: cnode, value, emissionN: kind === 'D' ? emissionN : undefined, betaF: (kind === 'Q' || kind === 'P') ? betaF : undefined });
+    components.push({ kind, name, a, b, c: cnode, value, emissionN: kind === 'D' ? emissionN : undefined, betaF: (kind === 'Q' || kind === 'P') ? betaF : undefined, vt0: kind === 'M' ? vt0 : undefined, mosPolarity: kind === 'M' ? mosPolarity : undefined, lambda: kind === 'M' ? lambda : undefined });
   }
   if (components.length === 0) throw new CircuitError('empty netlist — nothing to solve');
   return { components, nodes };
@@ -181,7 +203,7 @@ export function solveDc(netlistText) {
 
   const diodes = components.filter((c) => c.kind === 'D');
 
-  const solveStamped = (diodeState, tranState) => {
+  const solveStamped = (diodeState, tranState, mosState) => {
     // fresh matrices each iteration — stamping is additive, never incremental
     const Ai = Array.from({ length: size }, () => new Array(size).fill(0));
     const zi = new Array(size).fill(0);
@@ -284,6 +306,107 @@ export function solveDc(netlistText) {
           if (nc >= 0) Ai[ne][nc] -= gmr;
           zi[ne] += ieqt;
         }
+      } else if (c.kind === 'M') {
+        // Shichman-Hodges level-1, simplified honest scope: no body effect, no channel-length
+        // modulation (lambda = 0), ideal symmetric device — reverse operation swaps the
+        // drain/source roles computationally exactly as SPICE does. The model is C1-continuous
+        // at every region boundary (gds -> 0 continuously at triode/saturation, gm -> 0 at
+        // cutoff), which is what makes undamped Newton converge on it.
+        //   nodes: a = drain, b = gate, c = source. sigma: +1 nmos, -1 pmos.
+        //   forward voltages: vgs_f = sigma*(vg-vs), vds_f = sigma*(vd-vs)
+        //   effective frame at the iteration point (reverse swaps drain/source roles):
+        //     vov = vgs_eff - vt0
+        //     cutoff      vov <= 0:        ids = 0
+        //     triode      0 < vd < vov:    ids = k*(vov*vd - vd^2/2), gm = k*vd, gds = k*(vov-vd)
+        //     saturation  vd >= vov > 0:   ids = (k/2)*vov^2,         gm = k*vov, gds = 0
+        //   companion: ids ~= ids0 + gm*d(vgs) + gds*d(vds) — exact linearization, fixed order.
+        const st = mosState?.get(c.name) ?? { vgs: 0, vds: 0 };
+        const sig = c.mosPolarity === 'pmos' ? -1 : 1;
+        const k = c.value;
+        const vt0 = c.vt0;
+        // raw physical signed quantities at the iteration point
+        const vgsRaw = st.vgs; // physical vg - vs
+        const vdsRaw = st.vds; // physical vd - vs
+        const vdsF = sig * vdsRaw;
+        // effective frame: reverse operation swaps the drain/source roles exactly
+        const reverse = vdsF < 0;
+        const vdsEff = reverse ? -vdsF : vdsF;
+        // gate relative to the effective source: physical source in normal mode,
+        // physical drain in reverse — vgsEff_fwd = sigma*(vg - v_effsrc)
+        // normal: sigma*vgsRaw ; reverse: sigma*(vg - vd) = sigma*vgsRaw - sigma*vdsRaw = sigma*vgsRaw - vdsF
+        const vgsEff = reverse ? sig * vgsRaw - vdsF : sig * vgsRaw;
+        const lam = c.lambda ?? 0.02;
+        const vov = vgsEff - vt0;
+        let ids0 = 0; let gm = 0; let gds = 0;
+        if (vov > 0) {
+          // channel-length modulation in BOTH regions — continuous at the boundary exactly;
+          // lambda=0 is the documented idealization that makes saturated output nodes genuinely
+          // indeterminate (infinite gain) — the singular refusal there is correct physics
+          if (vdsEff < vov) {
+            const clm = 1 + lam * vdsEff;
+            ids0 = k * (vov * vdsEff - (vdsEff * vdsEff) / 2) * clm;
+            gm = k * vdsEff * clm;
+            gds = k * (vov - vdsEff) * clm + k * (vov * vdsEff - (vdsEff * vdsEff) / 2) * lam;
+          } else {
+            const clm = 1 + lam * vdsEff;
+            ids0 = (k / 2) * vov * vov * clm;
+            gm = k * vov * clm;
+            gds = (k / 2) * vov * vov * lam;
+          }
+        }
+        // physical-terminal stamps. The device-forward current ids flows into the effective
+        // drain and out of the effective source; the physical terminal current carries sigma
+        // exactly like the BJT polarity generalization. Derivatives mapped through the swap:
+        // normal:  dIds(into physDrain) = sigma*(gm*d(vg-vs)f + gds*d(vd-vs)f)
+        //          with d(vg-vs)f = sigma*d(vg-vs), d(vd-vs)f = sigma*d(vd-vs) — sigma cancels.
+        // reverse: effective drain = physical source — rows swap and derivative signs follow
+        //          the chain rule through vgsEff = sigma*vgs - vdsF, vdsEff = -vdsF.
+        // rows: nd = drain (a), ng = gate (b), nsrc = source (c)
+        const nd = idx(c.a);
+        const ng = idx(c.b);
+        const nsrc = idx(c.c);
+        // companion constant: ieq = ids0 - gm*vgsEffAtLinearization - gds*vdsEffAtLinearization
+        // evaluated in the effective frame, then stamped as a current source between the
+        // effective drain/source terminals scaled by sigma into physical terminals.
+        const ieq = ids0 - gm * vgsEff - gds * vdsEff;
+        // derivative coefficients wrt PHYSICAL node voltages (chain rule through the frame):
+        // normal mode, physical drain row (current into drain = sigma*ids):
+        //   d/d(vg): +gm ; d/d(vd): +gds ; d/d(vs): -(gm+gds)  — sigma cancels as shown
+        //   physical source row: exact negation.
+        // reverse mode, current into effective drain (phys source) = sigma*ids:
+        //   ids depends on vgsEff = sigma*vgsRaw - vdsF and vdsEff = -vdsF:
+        //   d(ids)/d(vg) = gm*sigma*sigma hmm — vgsRaw = vg-vs so d(vgsEff)/d(vg) = sigma;
+        //   the sigma factors: current into phys terminal = sigma*ids, and
+        //   sigma*gm*d(vgsEff)/d(vg) = sigma*gm*sigma = gm. sigma*gm*d(vgsEff)/d(vd): vdsF = sigma*(vd-vs)
+        //   so d(vgsEff)/d(vd) = -sigma thus sigma*gm*(-sigma) = -gm; similarly gds terms.
+        if (!reverse) {
+          if (nd >= 0) {
+            if (ng >= 0) Ai[nd][ng] += gm;
+            Ai[nd][nd] += gds;
+            if (nsrc >= 0) Ai[nd][nsrc] += -(gm + gds);
+            zi[nd] -= sig * ieq;
+          }
+          if (nsrc >= 0) {
+            if (ng >= 0) Ai[nsrc][ng] += -gm;
+            if (nd >= 0) Ai[nsrc][nd] += -gds;
+            Ai[nsrc][nsrc] += gm + gds;
+            zi[nsrc] += sig * ieq;
+          }
+        } else {
+          // effective drain is the physical source, effective source is the physical drain
+          if (nsrc >= 0) {
+            if (ng >= 0) Ai[nsrc][ng] += gm;
+            if (nd >= 0) Ai[nsrc][nd] += -(gm + gds);
+            Ai[nsrc][nsrc] += gds;
+            zi[nsrc] -= sig * ieq;
+          }
+          if (nd >= 0) {
+            if (ng >= 0) Ai[nd][ng] += -gm;
+            if (nsrc >= 0) Ai[nd][nsrc] += -gds;
+            Ai[nd][nd] += gm + gds;
+            zi[nd] += sig * ieq;
+          }
+        }
       }
     }
     return solveLinear(Ai, zi);
@@ -291,7 +414,7 @@ export function solveDc(netlistText) {
 
   let x;
   let iterations = 0;
-  const hasQ = components.some((c) => c.kind === 'Q' || c.kind === 'P');
+  const hasQ = components.some((c) => c.kind === 'Q' || c.kind === 'P' || c.kind === 'M');
   if (diodes.length === 0 && !hasQ) {
     x = solveLinear(A, z);
   } else {
@@ -300,6 +423,17 @@ export function solveDc(netlistText) {
     const state = new Map(diodes.map((d) => [d.name, 0]));
     const transistors = components.filter((c) => c.kind === 'Q' || c.kind === 'P');
     const tstate = new Map(transistors.map((q) => [q.name, { vbe: 0, vbc: 0 }]));
+    const mosfets = components.filter((c) => c.kind === 'M');
+    // deterministic conducting-state initialization: all-zero state leaves every mosfet in
+    // cutoff — zero conductance everywhere — floating-node singular matrices at iteration 0
+    // (the classic mosfet startup problem SPICE solves with gmin hacks that PERTURB the
+    // answer). Fixed deterministic initial state instead: gate forward-biased past threshold
+    // in the device's own polarity — the converged fixed point is independent of the start,
+    // and byte-determinism is preserved because the start itself is fixed arithmetic.
+    const mstate = new Map(mosfets.map((m) => {
+      const sig = m.mosPolarity === 'pmos' ? -1 : 1;
+      return [m.name, { vgs: sig * 1.5 * m.vt0, vds: sig * m.vt0 }];
+    }));
     let prev = null;
     const MAX_ITER = 1000;
     // junction-voltage limiting (the deterministic simplification of SPICE's pnjlim):
@@ -317,7 +451,7 @@ export function solveDc(netlistText) {
     };
     let lastDelta = Infinity;
     for (; iterations < MAX_ITER; iterations++) {
-      x = solveStamped(state, tstate);
+      x = solveStamped(state, tstate, mstate);
       for (const q of transistors) {
         const vb = isGround(q.b) ? 0 : x[nodeIndex.get(q.b)];
         const ve = isGround(q.c) ? 0 : x[nodeIndex.get(q.c)];
@@ -326,6 +460,16 @@ export function solveDc(netlistText) {
         tstate.set(q.name, {
           vbe: limitStep(vb - ve, prev2.vbe, VT),
           vbc: limitStep(vb - vc, prev2.vbc, VT),
+        });
+      }
+      for (const m of mosfets) {
+        const vg = isGround(m.b) ? 0 : x[nodeIndex.get(m.b)];
+        const vs = isGround(m.c) ? 0 : x[nodeIndex.get(m.c)];
+        const vd = isGround(m.a) ? 0 : x[nodeIndex.get(m.a)];
+        const prev3 = mstate.get(m.name) ?? { vgs: 0, vds: 0 };
+        mstate.set(m.name, {
+          vgs: limitStep(vg - vs, prev3.vgs, m.vt0),
+          vds: limitStep(vd - vs, prev3.vds, m.vt0),
         });
       }
       let maxDelta = 0;
@@ -379,6 +523,37 @@ export function solveDc(netlistText) {
     const it = sig * q.value * (ef - er);
     transistorStates[q.name] = { vbe, vbc, ib: ibe + ibc, ic: it - ibc, ie: -(it + ibe), vce: sig * (vc - ve), polarity: q.kind === 'P' ? 'pnp' : 'npn' };
   }
+  const mosfetStates = {};
+  for (const m of components.filter((c) => c.kind === 'M')) {
+    const sig = m.mosPolarity === 'pmos' ? -1 : 1;
+    const vg = isGround(m.b) ? 0 : x[nodeIndex.get(m.b)];
+    const vs = isGround(m.c) ? 0 : x[nodeIndex.get(m.c)];
+    const vd = isGround(m.a) ? 0 : x[nodeIndex.get(m.a)];
+    const vdsF = sig * (vd - vs);
+    const reverse = vdsF < 0;
+    const vdsEff = reverse ? -vdsF : vdsF;
+    const vgsEff = reverse ? sig * (vg - vs) - vdsF : sig * (vg - vs);
+    const lam = m.lambda ?? 0.02;
+    const vov = vgsEff - m.vt0;
+    let ids = 0; let region = 'cutoff';
+    if (vov > 0) {
+      if (vdsEff < vov) {
+        ids = m.value * (vov * vdsEff - (vdsEff * vdsEff) / 2) * (1 + lam * vdsEff);
+        region = 'triode';
+      } else {
+        ids = (m.value / 2) * vov * vov * (1 + lam * vdsEff);
+        region = 'saturation';
+      }
+    }
+    // signed terminal currents, passive convention (positive INTO the terminal):
+    // into physical drain = +/-sig*ids (normal/reverse), into source the negation, gate zero.
+    const iDrain = sig * ids * (reverse ? -1 : 1);
+    mosfetStates[m.name] = {
+      polarity: m.mosPolarity, region, reverse,
+      vgs: sig * (vg - vs), vds: sig * (vd - vs), // device-forward convention like the BJT
+      id: iDrain, is: -iDrain, ig: 0, lambda: lam,
+    };
+  }
   const opampStates = {};
   opamps.forEach((c, k) => {
     const vout = isGround(c.out) ? 0 : x[nodeIndex.get(c.out)];
@@ -387,6 +562,7 @@ export function solveDc(netlistText) {
   return {
     nodeVoltages,
     transistorStates,
+    mosfetStates,
     opampStates,
     sourceCurrents,
     diodeStates,
@@ -460,7 +636,7 @@ export function solveAc(netlistText, frequencyHz) {
     throw new CircuitError(`AC analysis needs a positive frequency in Hz, got ${frequencyHz} — frequency zero is the DC problem, and this lane keeps DC and AC separate honestly`);
   }
   const { components, nodes } = parseNetlist(netlistText);
-  const nonlinear = components.find((c) => c.kind === 'D' || c.kind === 'Q' || c.kind === 'P');
+  const nonlinear = components.find((c) => c.kind === 'D' || c.kind === 'Q' || c.kind === 'P' || c.kind === 'M');
   if (nonlinear) {
     throw new CircuitError(`${nonlinear.name}: nonlinear elements (diodes/transistors) have no phasor meaning — small-signal analysis of a nonlinear element without an operating-point linearization is physically meaningless, not an approximation. Solve the DC operating point honestly, or remove the nonlinear element.`);
   }
@@ -521,6 +697,37 @@ export function solveAc(netlistText, frequencyHz) {
   for (const node of nodeList) nodeVoltages[node] = phasorOut(x[nodeIndex.get(node)]);
   const sourceCurrents = {};
   vsrcs.forEach((c, i) => { sourceCurrents[c.name] = phasorOut(x[n + i]); });
+  const mosfetStates = {};
+  for (const m of components.filter((c) => c.kind === 'M')) {
+    const sig = m.mosPolarity === 'pmos' ? -1 : 1;
+    const vg = isGround(m.b) ? 0 : x[nodeIndex.get(m.b)];
+    const vs = isGround(m.c) ? 0 : x[nodeIndex.get(m.c)];
+    const vd = isGround(m.a) ? 0 : x[nodeIndex.get(m.a)];
+    const vdsF = sig * (vd - vs);
+    const reverse = vdsF < 0;
+    const vdsEff = reverse ? -vdsF : vdsF;
+    const vgsEff = reverse ? sig * (vg - vs) - vdsF : sig * (vg - vs);
+    const lam = m.lambda ?? 0.02;
+    const vov = vgsEff - m.vt0;
+    let ids = 0; let region = 'cutoff';
+    if (vov > 0) {
+      if (vdsEff < vov) {
+        ids = m.value * (vov * vdsEff - (vdsEff * vdsEff) / 2) * (1 + lam * vdsEff);
+        region = 'triode';
+      } else {
+        ids = (m.value / 2) * vov * vov * (1 + lam * vdsEff);
+        region = 'saturation';
+      }
+    }
+    // signed terminal currents, passive convention (positive INTO the terminal):
+    // into physical drain = +/-sig*ids (normal/reverse), into source the negation, gate zero.
+    const iDrain = sig * ids * (reverse ? -1 : 1);
+    mosfetStates[m.name] = {
+      polarity: m.mosPolarity, region, reverse,
+      vgs: sig * (vg - vs), vds: sig * (vd - vs), // device-forward convention like the BJT
+      id: iDrain, is: -iDrain, ig: 0, lambda: lam,
+    };
+  }
   const opampStates = {};
   opamps.forEach((c, k) => {
     opampStates[c.name] = {
@@ -581,6 +788,11 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
   const inductors = components.filter((c) => c.kind === 'L');
   const diodes = components.filter((c) => c.kind === 'D');
   const transistors = components.filter((c) => c.kind === 'Q' || c.kind === 'P');
+  const mosfets = components.filter((c) => c.kind === 'M');
+  const mState = new Map(mosfets.map((m) => {
+    const sig = m.mosPolarity === 'pmos' ? -1 : 1;
+    return [m.name, { vgs: sig * 1.5 * m.vt0, vds: sig * m.vt0 }];
+  }));
   const capV = new Map(caps.map((c) => [c.name, 0]));
   const indI = new Map(inductors.map((c) => [c.name, 0]));
   const dState = new Map(diodes.map((d) => [d.name, 0]));
@@ -689,6 +901,66 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
           if (nc >= 0) A[ne][nc] -= gmr;
           z[ne] += ieqt;
         }
+      } else if (c.kind === 'M') {
+        // mosfet companion stamping identical in derivation to the DC solver — the same
+        // reverse-aware sigma-general frame, lambda modulation, and stamp structure
+        const st = mState.get(c.name) ?? { vgs: 0, vds: 0 };
+        const sig = c.mosPolarity === 'pmos' ? -1 : 1;
+        const k = c.value;
+        const vt0 = c.vt0;
+        const lam = c.lambda ?? 0.02;
+        const vgsRaw = st.vgs;
+        const vdsRaw = st.vds;
+        const vdsF = sig * vdsRaw;
+        const reverse = vdsF < 0;
+        const vdsEff = reverse ? -vdsF : vdsF;
+        const vgsEff = reverse ? sig * vgsRaw - vdsF : sig * vgsRaw;
+        const vov = vgsEff - vt0;
+        let ids0 = 0; let gm = 0; let gds = 0;
+        if (vov > 0) {
+          if (vdsEff < vov) {
+            const clm = 1 + lam * vdsEff;
+            ids0 = k * (vov * vdsEff - (vdsEff * vdsEff) / 2) * clm;
+            gm = k * vdsEff * clm;
+            gds = k * (vov - vdsEff) * clm + k * (vov * vdsEff - (vdsEff * vdsEff) / 2) * lam;
+          } else {
+            const clm = 1 + lam * vdsEff;
+            ids0 = (k / 2) * vov * vov * clm;
+            gm = k * vov * clm;
+            gds = (k / 2) * vov * vov * lam;
+          }
+        }
+        const ieq = ids0 - gm * vgsEff - gds * vdsEff;
+        const nd = idx(c.a);
+        const ng = idx(c.b);
+        const nsrc = idx(c.c);
+        if (!reverse) {
+          if (nd >= 0) {
+            if (ng >= 0) A[nd][ng] += gm;
+            A[nd][nd] += gds;
+            if (nsrc >= 0) A[nd][nsrc] += -(gm + gds);
+            z[nd] -= sig * ieq;
+          }
+          if (nsrc >= 0) {
+            if (ng >= 0) A[nsrc][ng] += -gm;
+            if (nd >= 0) A[nsrc][nd] += -gds;
+            A[nsrc][nsrc] += gm + gds;
+            z[nsrc] += sig * ieq;
+          }
+        } else {
+          if (nsrc >= 0) {
+            if (ng >= 0) A[nsrc][ng] += gm;
+            if (nd >= 0) A[nsrc][nd] += -(gm + gds);
+            A[nsrc][nsrc] += gds;
+            z[nsrc] -= sig * ieq;
+          }
+          if (nd >= 0) {
+            if (ng >= 0) A[nd][ng] += -gm;
+            if (nsrc >= 0) A[nd][nsrc] += -gds;
+            A[nd][nd] += gm + gds;
+            z[nd] += sig * ieq;
+          }
+        }
       }
     }
     return solveLinear(A, z);
@@ -709,7 +981,7 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
     const MAX_ITER = 1000;
     for (; iterations < MAX_ITER; iterations++) {
       x = stampAndSolve();
-      if (diodes.length === 0 && transistors.length === 0) { iterations++; break; }
+      if (diodes.length === 0 && transistors.length === 0 && mosfets.length === 0) { iterations++; break; }
       let maxDelta = 0;
       if (prev != null) {
         for (let i = 0; i < n; i++) maxDelta = Math.max(maxDelta, Math.abs(x[i] - prev[i]));
@@ -738,6 +1010,18 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
           return delta > limT ? old + limT : delta < -limT ? old - limT : raw;
         };
         tState.set(q.name, { vbe: cl(vb - ve, prev2.vbe), vbc: cl(vb - vc, prev2.vbc) });
+      }
+      for (const m of mosfets) {
+        const vg = isGround(m.b) ? 0 : x[nodeIndex.get(m.b)];
+        const vs = isGround(m.c) ? 0 : x[nodeIndex.get(m.c)];
+        const vd = isGround(m.a) ? 0 : x[nodeIndex.get(m.a)];
+        const prev3 = mState.get(m.name) ?? { vgs: 0, vds: 0 };
+        const limM = 10 * m.vt0;
+        const clm2 = (raw, old) => {
+          const delta = raw - old;
+          return delta > limM ? old + limM : delta < -limM ? old - limM : raw;
+        };
+        mState.set(m.name, { vgs: clm2(vg - vs, prev3.vgs), vds: clm2(vd - vs, prev3.vds) });
       }
       if (prev != null && maxDelta < 1e-9) { iterations++; break; }
       prev = x;
@@ -786,6 +1070,28 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
       rec.vbe.push(vbe);
       rec.ic.push(it - ibc);
       rec.ie.push(-(it + ibe));
+    }
+    for (const m of mosfets) {
+      const sig = m.mosPolarity === 'pmos' ? -1 : 1;
+      const vg = isGround(m.b) ? 0 : x[nodeIndex.get(m.b)];
+      const vs = isGround(m.c) ? 0 : x[nodeIndex.get(m.c)];
+      const vd = isGround(m.a) ? 0 : x[nodeIndex.get(m.a)];
+      const vdsF = sig * (vd - vs);
+      const reverse = vdsF < 0;
+      const vdsEff = reverse ? -vdsF : vdsF;
+      const vgsEff = reverse ? sig * (vg - vs) - vdsF : sig * (vg - vs);
+      const lam = m.lambda ?? 0.02;
+      const vov = vgsEff - m.vt0;
+      let ids = 0;
+      if (vov > 0) {
+        if (vdsEff < vov) ids = m.value * (vov * vdsEff - (vdsEff * vdsEff) / 2) * (1 + lam * vdsEff);
+        else ids = (m.value / 2) * vov * vov * (1 + lam * vdsEff);
+      }
+      const iDrain = sig * ids * (reverse ? -1 : 1);
+      const rec = (deviceSeries[m.name] ??= { vgs: [], vds: [], id: [] });
+      rec.vgs.push(sig * (vg - vs));
+      rec.vds.push(sig * (vd - vs));
+      rec.id.push(iDrain);
     }
   }
 

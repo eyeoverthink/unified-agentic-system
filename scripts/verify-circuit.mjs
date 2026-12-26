@@ -429,6 +429,42 @@ async function main() {
     if (npnM.nodeVoltages.c + pnpM.nodeVoltages.c !== 0) throw new Error('device mirror broken at collector node');
     done('polarity mirror symmetry byte-exact: complementary drive negates exactly zero, standalone NPN/PNP topologies negate node-for-node — the sigma-generalization is exactly sign-symmetric');
 
+    // ---------- CMOS phase: the inverter through the UI — digital logic exact, transfer symmetry at machine epsilon ----------
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'Vdd dd 0 5\\nVin in 0 2.5\\nM1 out in 0 1e-3 0.7\\nM2 out in dd 1e-3 0.7 pmos';
+      document.getElementById('ckt-title').value = 'verify cmos inverter';
+      return true;
+    })()`);
+    const cmStale = await evaluate(cdp, `document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent || 'none'`);
+    await clickWhenReady(cdp, `#ckt-solve`);
+    const cmSolved = await waitFor(cdp, `(() => { const el = document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]'); return el && el.textContent !== '${cmStale}'; })()`, 8000);
+    if (!cmSolved) throw new Error('CMOS inverter did not solve through UI — mosfet lane broken');
+    done('CMOS inverter solved through UI — nmos and pmos in one nonlinear topology');
+
+    // substitution truth server-side: mid-rail symmetry, logic restore exact, transfer symmetry sweep
+    const invNet = (vin) => `Vdd dd 0 5\nVin in 0 ${vin}\nM1 out in 0 1e-3 0.7\nM2 out in dd 1e-3 0.7 pmos`;
+    const cmMid = agency.circuit.analyze({ netlist: invNet(2.5) }).solution;
+    if (Math.abs(cmMid.nodeVoltages.out - 2.5) > 1e-9) throw new Error(`mid-rail symmetry broken: ${cmMid.nodeVoltages.out}`);
+    if (Math.abs(cmMid.mosfetStates.M1.id + cmMid.mosfetStates.M2.id) > 1e-12) throw new Error('KCL at the inverter output node broken');
+    const domCmV = await evaluate(cdp, `parseFloat(document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent)`);
+    if (domCmV !== cmMid.nodeVoltages.out) throw new Error(`DOM ${domCmV} != server ${cmMid.nodeVoltages.out}`);
+    done(`CMOS mid-rail exact: vout ${cmMid.nodeVoltages.out} within machine epsilon of exactly 2.5, KCL at the output node exact, DOM == server bit-for-bit`);
+
+    const cmLo = agency.circuit.analyze({ netlist: invNet(0) }).solution;
+    const cmHi = agency.circuit.analyze({ netlist: invNet(5) }).solution;
+    if (!(cmLo.nodeVoltages.out === 5)) throw new Error(`logic high does not restore to the rail exactly: ${cmLo.nodeVoltages.out}`);
+    if (Math.abs(cmHi.nodeVoltages.out) > 1e-12) throw new Error(`logic low does not restore to ground: ${cmHi.nodeVoltages.out}`);
+    if (!(cmLo.mosfetStates.M1.id === 0)) throw new Error('cutoff current not exactly zero — a leakage fudge would be dishonest');
+    let worstSym = 0;
+    for (let mv = 0; mv <= 20; mv++) {
+      const vin = mv / 4;
+      const a = agency.circuit.analyze({ netlist: invNet(vin) }).solution.nodeVoltages.out;
+      const b = agency.circuit.analyze({ netlist: invNet(5 - vin) }).solution.nodeVoltages.out;
+      worstSym = Math.max(worstSym, Math.abs(a + b - 5));
+    }
+    if (worstSym > 1e-9) throw new Error(`transfer symmetry broken: worst delta ${worstSym}`);
+    done(`logic levels restore exactly (high exactly 5, low within 1e-12 of 0, cutoff exactly zero), transfer symmetry worst delta ${worstSym} over 21 points — digital logic exact`);
+
     // signed ledger evidence
     const ledgerRows = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve' ORDER BY rowid DESC LIMIT 1`);
     if (ledgerRows.length === 0) throw new Error('no signed ledger evidence for circuit solve');

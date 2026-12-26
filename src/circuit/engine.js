@@ -182,7 +182,7 @@ export class CircuitEngine {
       },
       solver: 'Modified Nodal Analysis — linear DC operating point (real arithmetic) and AC small-signal phasor analysis (complex arithmetic), Gaussian elimination, IEEE-double byte-deterministic',
       export: ['SPICE-like .cir netlist', 'solution JSON (sha256-ledgered)', 'KiCad-compatible .net'],
-      boundary: 'DC nonlinear solving covers Shockley diodes and NPN BJTs exactly (Ebers-Moll transport, Newton-Raphson, byte-deterministic); op-amps/PNP still refuse by name. transient analysis solves exactly by backward-Euler companion integration (first-order error documented, convergence ratio exactly 2.0 test-proven); no PCB layout, no graphical schematic capture. AC sources are zero-phase phasors — documented simplification. Netlist is text-authored; floating nodes and singular matrices refuse loudly.',
+      boundary: 'DC nonlinear solving covers Shockley diodes and NPN BJTs exactly (Ebers-Moll transport, Newton-Raphson, byte-deterministic); ideal op-amps solve exactly in all three analyses by the nullor model (virtual short exact arithmetic, closed-loop gain set by the feedback network at machine epsilon, input impedance infinite exactly — no supply rails/saturation, documented idealization); PNP/mosfets still refuse by name. transient analysis solves exactly by backward-Euler companion integration (first-order error documented, convergence ratio exactly 2.0 test-proven); no PCB layout, no graphical schematic capture. AC sources are zero-phase phasors — documented simplification. Netlist is text-authored; floating nodes and singular matrices refuse loudly.',
     };
   }
 }
@@ -192,7 +192,7 @@ export class CircuitEngine {
 export function exportKicadNetlist(netlistText, title = 'circuit') {
   const { components } = parseNetlist(netlistText);
   const netNames = new Set();
-  for (const c of components) for (const n of [c.a, c.b]) netNames.add(n);
+  for (const c of components) for (const n of [c.a, c.b, c.c, c.out].filter(Boolean)) netNames.add(n);
   const ordered = [...netNames].sort((a, b) => {
     const ga = a === '0' || /^gnd$/i.test(a);
     const gb = b === '0' || /^gnd$/i.test(b);
@@ -206,7 +206,11 @@ export function exportKicadNetlist(netlistText, title = 'circuit') {
     `  (components`,
   ];
   for (const c of components) {
-    const unit = { R: 'ohm', V: 'V', I: 'A', C: 'F', L: 'H' }[c.kind];
+    if (c.kind === 'A') {
+      lines.push(`    (comp (ref ${c.name}) (value ideal-opamp-nullor))`);
+      continue;
+    }
+    const unit = { R: 'ohm', V: 'V', I: 'A', C: 'F', L: 'H', D: 'A-Is', Q: 'A-Is' }[c.kind];
     lines.push(`    (comp (ref ${c.name}) (value ${c.value}${unit}))`);
   }
   lines.push('  )', '  (nets');
@@ -215,6 +219,8 @@ export function exportKicadNetlist(netlistText, title = 'circuit') {
     for (const c of components) {
       if (c.a === n) lines.push(`      (node (ref ${c.name}) (pin 1))`);
       if (c.b === n) lines.push(`      (node (ref ${c.name}) (pin 2))`);
+      if (c.c === n) lines.push(`      (node (ref ${c.name}) (pin 3))`);
+      if (c.out === n) lines.push(`      (node (ref ${c.name}) (pin 3))`);
     }
     lines.push('    )');
   }

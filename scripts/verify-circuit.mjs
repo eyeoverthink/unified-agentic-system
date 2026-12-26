@@ -314,6 +314,60 @@ async function main() {
     if (!dtRefused) throw new Error('nonpositive dt did not refuse honestly through UI');
     done('honest refusal visible: nonpositive timestep refused before compute');
 
+    // ---------- op-amp phase: inverting amplifier through the UI, gain exact at machine epsilon ----------
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'V1 sig 0 1\\nR1 sig inv 1k\\nR2 inv out 2k\\nA1 0 inv out';
+      document.getElementById('ckt-title').value = 'verify opamp inverter';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, `#ckt-solve`);
+    const ampSolved = await waitFor(cdp, `document.querySelector('[data-role="ckt-node"][data-node="out"]')`, 8000);
+    if (!ampSolved) throw new Error('op-amp inverting amplifier did not solve through UI');
+    done('ideal op-amp inverting amplifier solved through UI');
+
+    // exactness cross-check: DOM == server bit-for-bit, both exactly -Rf/Rin = -2 at machine epsilon
+    const domAmpV = await evaluate(cdp, `parseFloat(document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent)`);
+    const serverAmp = agency.circuit.analyze({ netlist: 'V1 sig 0 1\nR1 sig inv 1k\nR2 inv out 2k\nA1 0 inv out' }).solution;
+    if (serverAmp.nodeVoltages.out !== -2) throw new Error(`inverting gain drifted from exact -Rf/Rin: ${serverAmp.nodeVoltages.out}`);
+    if (domAmpV !== serverAmp.nodeVoltages.out) throw new Error(`DOM voltage ${domAmpV} != server ${serverAmp.nodeVoltages.out} — display is not the solver's own bytes`);
+    if (!(serverAmp.nodeVoltages.inv === 0)) throw new Error(`virtual short broken: inverting input at ${serverAmp.nodeVoltages.inv} — must be exactly zero`);
+    done(`op-amp exact both sides: gain bit-exact -2 (never a finite-gain approximation), virtual short exactly zero, DOM == server bit-for-bit`);
+
+    // input impedance truth server-side: the follower draws exactly zero current from its source
+    const follower = agency.circuit.analyze({ netlist: 'V1 sig 0 3.7\nA1 sig out out' }).solution;
+    if (follower.nodeVoltages.out !== 3.7) throw new Error(`follower output not bit-exact to input: ${follower.nodeVoltages.out}`);
+    if (follower.sourceCurrents.V1 !== 0) throw new Error(`infinite input impedance broken: source current ${follower.sourceCurrents.V1} — must be exactly zero`);
+    done('follower bit-exact, infinite input impedance exact arithmetic (source current exactly zero)');
+
+    // open-loop honesty server-side: output undefined without feedback — singular refusal, correct physics
+    let openLoopRefused = false;
+    try { agency.circuit.analyze({ netlist: 'V1 sig 0 1\nA1 sig 0 openout' }); } catch (err) { openLoopRefused = /singular/.test(err.message); }
+    if (!openLoopRefused) throw new Error('open-loop op-amp did not refuse singular honestly');
+    done('honest refusal: open-loop output undefined — singular refusal is correct physics, not a limitation');
+
+    // active filter through the AC engine: first-order low-pass cutoff exact vs analytic 1/sqrt(2)
+    const ftest = 1 / (2 * Math.PI * 1e3 * 1e-6);
+    const filt = agency.circuit.analyzeAc({ netlist: 'V1 sig 0 1\nR1 sig inv 1k\nRf inv out 1k\nCf inv out 1u\nA1 0 inv out', frequencies: [ftest] }).points[0];
+    const analyticMag = 1 / Math.sqrt(2);
+    if (Math.abs(filt.nodeVoltages.out.magnitude - analyticMag) > EPS) throw new Error(`active filter cutoff drifted: ${filt.nodeVoltages.out.magnitude} vs analytic ${analyticMag}`);
+    done(`active filter exact: first-order low-pass cutoff magnitude ${filt.nodeVoltages.out.magnitude} — analytic 1/sqrt(2) within IEEE eps`);
+
+    // transient integrator through the engine: exact-by-structure ramp at machine epsilon
+    const integWave = agency.circuit.analyzeTransient({ netlist: 'V1 sig 0 1\nR1 sig inv 1k\nC1 inv out 1u\nA1 0 inv out', dt: 1e-4, steps: 50 }).waveform;
+    const rampExact = -1 * (50 * 1e-4) / (1e3 * 1e-6);
+    if (Math.abs(integWave.series.out.at(-1) - rampExact) > EPS) throw new Error(`integrator ramp drifted: ${integWave.series.out.at(-1)} vs exact ${rampExact}`);
+    const worstVs = Math.max(...integWave.series.inv.map(Math.abs));
+    if (worstVs > 1e-12) throw new Error(`virtual short broken in transient: worst ${worstVs}`);
+    done(`integrator exact-by-structure: ramp ${integWave.series.out.at(-1)} == analytic ${rampExact} at machine epsilon, virtual short held every step — pinned against first-order convergence, the two proofs pinning the integration physics`);
+
+    // op-amp artifact on disk with structural KiCad export — three-pin op-amp in the netlist
+    const ampFiles = fs.readdirSync(artifactDir).filter((f) => f.includes('verify-opamp-inverter'));
+    if (!ampFiles.some((f) => f.endsWith('.kicad.net'))) throw new Error(`op-amp artifact bundle incomplete: ${ampFiles.join(',')}`);
+    const ampKicad = fs.readFileSync(path.join(artifactDir, ampFiles.find((f) => f.endsWith('.kicad.net'))), 'utf8');
+    if (!ampKicad.includes('(comp (ref A1) (value ideal-opamp-nullor))')) throw new Error('kicad export missing ideal-opamp component honesty');
+    if (!ampKicad.includes('(node (ref A1) (pin 3))')) throw new Error('kicad export missing op-amp output pin — three-pin structure broken');
+    done('op-amp artifact real on disk: KiCad export structural with honest nullor naming and three-pin structure');
+
     // signed ledger evidence
     const ledgerRows = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve' ORDER BY rowid DESC LIMIT 1`);
     if (ledgerRows.length === 0) throw new Error('no signed ledger evidence for circuit solve');

@@ -8,7 +8,9 @@ KiCad-compatible netlist export. Milestones 30–37.
 > DC operating point (real arithmetic, nonlinear-capable), AC small-signal phasor
 > analysis (complex arithmetic), and transient time-domain analysis (backward-Euler
 > companion integration). Elements: R/L/C/V/I plus Shockley diodes and NPN BJTs
-> (simplified Ebers-Moll transport). No PNP/op-amps (they refuse loudly by name),
+> (simplified Ebers-Moll transport), plus ideal op-amps by the exact nullor model
+> (virtual short exact arithmetic — no rails/saturation, documented idealization).
+> No PNP/mosfets (they refuse loudly by name),
 > no PCB layout, no graphical schematic capture. Netlists are text-authored.
 > AC is linear-only — nonlinear elements belong to DC/transient and AC refuses them
 > by name rather than silently dropping them (a correctness bug caught in milestone 35).
@@ -22,7 +24,7 @@ R2 out 0 2k      # node 0 / GND is ground
 I1 0 x 2m        # current source: 2mA flowing from node 0 to node x
 ```
 
-- Elements: `R` resistor, `C` capacitor, `L` inductor, `V` independent voltage source, `I` independent current source, `D` diode (`D<name> <anode> <cathode> <Is> [n]`), `Q` NPN transistor (`Q<name> <collector> <base> <emitter> <Is> [betaF]`, betaF 1..1000).
+- Elements: `R` resistor, `C` capacitor, `L` inductor, `V` independent voltage source, `I` independent current source, `D` diode (`D<name> <anode> <cathode> <Is> [n]`), `Q` NPN transistor (`Q<name> <collector> <base> <emitter> <Is> [betaF]`, betaF 1..1000), `A` ideal op-amp (`A<name> <in+> <in-> <out>` — nullor: infinite input impedance exactly, zero output impedance exactly, no supply rails or saturation — the documented idealization that makes closed-loop gain EXACTLY the feedback network ratio; open-loop is correctly singular and refuses honestly).
 - Diodes and transistors solve in DC and transient by Newton-Raphson with exact companion linearization — byte-deterministic, verified by substitution truth (KVL/KCL residuals at machine epsilon), never by assertion.
 - Reactive elements (C/L) belong to AC analysis — the DC solver refuses them honestly rather than silently substituting capacitor-open/inductor-short.
 - AC sources are zero-phase real-amplitude phasors (documented simplification); results carry re/im/magnitude/phaseDeg per node.
@@ -76,3 +78,19 @@ honesty recorded in the artifact itself.
 ## Verification
 
 `npm run verify:circuit` — 21 browser proof points. Lane in the full matrix.
+
+## Ideal op-amps (milestone 38)
+
+`A<name> <in+> <in-> <out>` stamps the exact nullor: output-current unknown plus the
+constraint row v(in+) − v(in−) = 0 in the MNA matrix, in all three analyses. The virtual
+short is exact arithmetic — never a finite-gain approximation — so closed-loop gain is
+EXACTLY the feedback network ratio at machine epsilon: inverting −Rf/Rin bit-exact,
+non-inverting 1+Rf/R1, follower output bit-identical to input with exactly zero input
+current (infinite input impedance exact). Summing-amplifier superposition exact;
+first-order active-filter cutoff exact vs analytic 1/√2; the transient integrator is
+exact-by-structure (backward Euler integrates a constant-derivative ramp exactly —
+pinned against the RC first-order convergence proof, the two together pinning the
+integration physics). Open-loop is correctly singular: output undefined without
+feedback, refused honestly. Documented idealization: no supply rails, no saturation,
+no input bias — physical non-idealities are honestly out of scope and the boundary
+says so.

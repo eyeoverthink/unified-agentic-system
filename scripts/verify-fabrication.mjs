@@ -252,7 +252,7 @@ async function main() {
     console.log(JSON.stringify({
       ok: true,
       verified,
-      honesty: 'The generated part is a real binary STL written to disk and registered as a creation; volume is exact by the signed-volume method; the wireframe is verified from actual canvas bitmap readback, not assumed. The slicer is planar and honest — perimeters + alternating scanline infill with exact layer arithmetic, byte-deterministic output proven by sha256 across independent slices, extrusion by exact volume conservation; no supports/retraction/brim/adaptive layers, no CAD kernel; circuit design is the circuit lane — nonlinear DC + AC phasor + backward-Euler transient, no PNP/op-amps/PCB layout — the UI says so.',
+      honesty: 'The generated part is a real binary STL written to disk and registered as a creation; volume is exact by the signed-volume method; the wireframe is verified from actual canvas bitmap readback, not assumed. The slicer is planar and honest — perimeters + alternating scanline infill with exact layer arithmetic, byte-deterministic output proven by sha256 across independent slices, extrusion by exact volume conservation; no supports/retraction/brim/adaptive layers, no CAD kernel; circuit design is the circuit lane — nonlinear DC + AC phasor + backward-Euler transient + ideal op-amps by exact nullor, no PNP/mosfets/PCB layout — the UI says so.',
     }, null, 2));
   } catch (error) {
     console.error(`verify-fabrication: FAIL — ${error.message}`);

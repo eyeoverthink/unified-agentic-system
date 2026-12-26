@@ -30,11 +30,28 @@ export function parseNetlist(text) {
     const tok = raw.split(/\s+/);
     const kind = tok[0][0].toUpperCase();
     const name = tok[0];
-    if (!'RVICLDQ'.includes(kind)) {
-      throw new CircuitError(`line ${ln + 1}: element "${name}" — R/V/I/C/L/D/Q are solvable in this lane; other elements honestly refuse`);
+    if (!'RVICLDQA'.includes(kind)) {
+      throw new CircuitError(`line ${ln + 1}: element "${name}" — R/V/I/C/L/D/Q/A are solvable in this lane; other elements honestly refuse`);
     }
     if (tok.length < 4) throw new CircuitError(`line ${ln + 1}: "${raw}" needs two nodes and a value`);
     const [a, b] = [tok[1], tok[2]];
+    if (kind === 'A') {
+      // ideal op-amp (nullor): A<name> <in+> <in-> <out> — three nodes, no value.
+      // infinite input impedance exactly, zero output impedance exactly, no supply rails,
+      // no saturation — documented idealization that makes closed-loop gain EXACT (set by
+      // the feedback network at machine epsilon, never approximate). open-loop is correctly
+      // singular: the output is undefined without feedback, and the solver refuses honestly.
+      const out = tok[3];
+      if (a === b) throw new CircuitError(`line ${ln + 1}: op-amp ${name} has in+ and in− tied together — degenerate input, refuses honestly`);
+      if (out === a || out === b) {
+        // output tied to an input is LEGAL — the voltage follower ties out to in−
+      }
+      for (const nn of [a, b, out]) {
+        if (!isGround(nn)) nodes.add(nn);
+      }
+      components.push({ kind, name, a, b, out, value: 0 });
+      continue;
+    }
     const cnode = kind === 'Q' ? tok[3] : null;
     const value = parseValue(kind === 'Q' ? tok[4] : tok[3], ln + 1);
     if (kind === 'R' && !(value > 0)) throw new CircuitError(`line ${ln + 1}: resistance must be positive, got ${value}`);
@@ -119,9 +136,11 @@ export function solveDc(netlistText) {
   const nodeList = [...nodes].sort(); // fixed order — determinism
   const nodeIndex = new Map(nodeList.map((n, i) => [n, i]));
   const vsrcs = components.filter((c) => c.kind === 'V');
+  const opamps = components.filter((c) => c.kind === 'A');
   const n = nodeList.length;
   const m = vsrcs.length;
-  const size = n + m;
+  const p = opamps.length;
+  const size = n + m + p;
   if (n === 0) throw new CircuitError('no non-ground nodes — nothing to solve');
 
   const A = Array.from({ length: size }, () => new Array(size).fill(0));
@@ -145,6 +164,15 @@ export function solveDc(netlistText) {
       if (ia >= 0) { A[ia][k] += 1; A[k][ia] += 1; }
       if (ib >= 0) { A[ib][k] -= 1; A[k][ib] -= 1; }
       z[k] += c.value;
+    } else if (c.kind === 'A') {
+      // ideal op-amp nullor: output current unknown at column n+m+k (passive sign at the
+      // output terminal, same convention as voltage sources); constraint row v(in+)−v(in−)=0
+      // exactly — the virtual short is exact arithmetic, not a large finite gain approximation.
+      const k = n + m + opamps.indexOf(c);
+      const io = idx(c.out);
+      if (io >= 0) A[io][k] += 1;
+      if (ia >= 0) A[k][ia] += 1;
+      if (ib >= 0) A[k][ib] -= 1;
     }
   }
 
@@ -170,6 +198,12 @@ export function solveDc(netlistText) {
         if (ia >= 0) { Ai[ia][k] += 1; Ai[k][ia] += 1; }
         if (ib >= 0) { Ai[ib][k] -= 1; Ai[k][ib] -= 1; }
         zi[k] += c.value;
+      } else if (c.kind === 'A') {
+        const k = n + m + opamps.indexOf(c);
+        const io = idx(c.out);
+        if (io >= 0) Ai[io][k] += 1;
+        if (ia >= 0) Ai[k][ia] += 1;
+        if (ib >= 0) Ai[k][ib] -= 1;
       } else if (c.kind === 'D') {
         // Shockley companion model at the iteration's operating point:
         // exact tangent conductance Gd plus equivalent current source Ieq = I(Vd) - Gd*Vd.
@@ -320,9 +354,15 @@ export function solveDc(netlistText) {
     const it = q.value * (ef - er);
     transistorStates[q.name] = { vbe, vbc, ib: ibe + ibc, ic: it - ibc, ie: -(it + ibe), vce: vc - ve };
   }
+  const opampStates = {};
+  opamps.forEach((c, k) => {
+    const vout = isGround(c.out) ? 0 : x[nodeIndex.get(c.out)];
+    opampStates[c.name] = { vout, iout: x[n + m + k], note: 'passive sign at the output terminal — positive iout means current flows into the op-amp (sinking), negative means it delivers current to the node' };
+  });
   return {
     nodeVoltages,
     transistorStates,
+    opampStates,
     sourceCurrents,
     diodeStates,
     nonlinearIterations: (diodes.length || hasQ) ? iterations : 0,
@@ -397,15 +437,17 @@ export function solveAc(netlistText, frequencyHz) {
   const { components, nodes } = parseNetlist(netlistText);
   const nonlinear = components.find((c) => c.kind === 'D' || c.kind === 'Q');
   if (nonlinear) {
-    throw new CircuitError(`${nonlinear.name}: diodes are nonlinear — phasor analysis of a nonlinear element is physically meaningless, not an approximation. Solve the DC operating point honestly, or remove the diode.`);
+    throw new CircuitError(`${nonlinear.name}: nonlinear elements (diodes/transistors) have no phasor meaning — small-signal analysis of a nonlinear element without an operating-point linearization is physically meaningless, not an approximation. Solve the DC operating point honestly, or remove the nonlinear element.`);
   }
   const omega = 2 * Math.PI * frequencyHz;
   const nodeList = [...nodes].sort();
   const nodeIndex = new Map(nodeList.map((n, i) => [n, i]));
   const vsrcs = components.filter((c) => c.kind === 'V');
+  const opamps = components.filter((c) => c.kind === 'A');
   const n = nodeList.length;
   const m = vsrcs.length;
-  const size = n + m;
+  const p = opamps.length;
+  const size = n + m + p;
   if (n === 0) throw new CircuitError('no non-ground nodes — nothing to solve');
 
   const zero = () => [0, 0];
@@ -439,6 +481,13 @@ export function solveAc(netlistText, frequencyHz) {
       if (ia >= 0) { A[ia][k] = cadd(A[ia][k], [1, 0]); A[k][ia] = cadd(A[k][ia], [1, 0]); }
       if (ib >= 0) { A[ib][k] = csub(A[ib][k], [1, 0]); A[k][ib] = csub(A[k][ib], [1, 0]); }
       z[k] = cadd(z[k], [c.value, 0]);
+    } else if (c.kind === 'A') {
+      // ideal op-amp nullor — frequency-independent exact constraint v(in+)−v(in−)=0
+      const k = n + m + opamps.indexOf(c);
+      const io = idx(c.out);
+      if (io >= 0) A[io][k] = cadd(A[io][k], [1, 0]);
+      if (ia >= 0) A[k][ia] = cadd(A[k][ia], [1, 0]);
+      if (ib >= 0) A[k][ib] = csub(A[k][ib], [1, 0]);
     }
   }
 
@@ -447,10 +496,18 @@ export function solveAc(netlistText, frequencyHz) {
   for (const node of nodeList) nodeVoltages[node] = phasorOut(x[nodeIndex.get(node)]);
   const sourceCurrents = {};
   vsrcs.forEach((c, i) => { sourceCurrents[c.name] = phasorOut(x[n + i]); });
+  const opampStates = {};
+  opamps.forEach((c, k) => {
+    opampStates[c.name] = {
+      vout: isGround(c.out) ? { re: 0, im: 0, magnitude: 0, phaseDeg: 0 } : phasorOut(x[nodeIndex.get(c.out)]),
+      iout: phasorOut(x[n + m + k]),
+    };
+  });
   return {
     frequencyHz,
     omega,
     nodeVoltages,
+    opampStates,
     sourceCurrents,
     nodeCount: n,
     voltageSourceCount: m,
@@ -486,9 +543,11 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
   const nodeList = [...nodes].sort();
   const nodeIndex = new Map(nodeList.map((n, i) => [n, i]));
   const vsrcs = components.filter((c) => c.kind === 'V');
+  const opamps = components.filter((c) => c.kind === 'A');
   const n = nodeList.length;
   const m = vsrcs.length;
-  const size = n + m;
+  const p = opamps.length;
+  const size = n + m + p;
   if (n === 0) throw new CircuitError('no non-ground nodes — nothing to solve');
   const idx = (node) => (isGround(node) ? -1 : nodeIndex.get(node));
 
@@ -521,6 +580,13 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
         if (ia >= 0) { A[ia][k] += 1; A[k][ia] += 1; }
         if (ib >= 0) { A[ib][k] -= 1; A[k][ib] -= 1; }
         z[k] += c.value;
+      } else if (c.kind === 'A') {
+        // ideal op-amp nullor — time-invariant exact constraint, stamps identically per step
+        const k = n + m + opamps.indexOf(c);
+        const io = idx(c.out);
+        if (io >= 0) A[io][k] += 1;
+        if (ia >= 0) A[k][ia] += 1;
+        if (ib >= 0) A[k][ib] -= 1;
       } else if (c.kind === 'C') {
         // backward-Euler companion: conductance C/dt; history constant current
         // source value -(C/dt)·V_prev flowing a→b → z[ia] += (C/dt)·V_prev, z[ib] -= it

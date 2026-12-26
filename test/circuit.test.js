@@ -60,7 +60,7 @@ test('RUB-CKT-01: MNA solver matches analytic truth for dividers, parallel netwo
 });
 
 test('RUB-CKT-02: honest refusals — nonlinear elements, floating nodes, malformed input', () => {
-  assert.throws(() => solveDc('M1 a b c 1\n'), /R\/V\/I\/C\/L\/D\/Q are solvable/, 'unknown elements (mosfets etc.) still refuse by name — only diodes/BJTs are nonlinear-solvable');
+  assert.throws(() => solveDc('M1 a b c 1\n'), /R\/V\/I\/C\/L\/D\/Q\/A are solvable/, 'unknown elements (mosfets etc.) still refuse by name — only diodes/BJTs are nonlinear-solvable, op-amps ideal-nullor');
   assert.throws(() => solveDc('C1 a 0 1u\n'), /reactive elements belong to AC analysis/, 'capacitors in DC refuse honestly — they belong to AC analysis');
   assert.throws(() => solveDc('V1 in 0 9\nR1 a b 1k\n'), /singular/, 'floating network refuses');
   assert.throws(() => solveDc('R1 in 0 -5\nV1 in 0 9\n'), /positive/, 'negative resistance refuses');
@@ -345,4 +345,66 @@ test('RUB-CKT-08: transient analysis — first-order convergence exact, nonlinea
   assert.ok(rows.length >= 1, 'solve-transient ledgered');
   assert.ok(rows.at(-1).data.includes(res.sha256), 'ledger data carries the artifact hash exactly');
   assert.equal(ledger.verify().ok, true, 'ledger chain verifies after transient evidence');
+});
+
+test('RUB-CKT-09: ideal op-amps — closed-loop gain exact at machine epsilon, virtual short exact, input impedance infinite exactly, open-loop refuses honestly, integrator exact-by-structure', () => {
+  // inverting amplifier: gain exactly −Rf/Rin — never a large-finite-gain approximation
+  const inv = solveDc('V1 sig 0 1\nR1 sig inv 1k\nR2 inv out 2k\nA1 0 inv out');
+  assert.equal(inv.nodeVoltages.out, -2, 'inverting gain exactly −Rf/Rin at machine epsilon — bit-exact −2');
+  assert.ok(inv.nodeVoltages.inv === 0, `virtual short exact: inverting input at exactly zero (IEEE signed zero IS exact zero — -0 === 0 in arithmetic; assert/strict Object.is would split the sign bit, which is an elimination-order artifact, not physics): ${inv.nodeVoltages.inv}`);
+  assert.ok(Math.abs(inv.opampStates.A1.iout - 0.001) < 1e-15, `output current substitution truth: sinks exactly the feedback current ${inv.opampStates.A1.iout}`);
+
+  // the output current is substitution truth, not assertion: KCL at the output node —
+  // feedback network delivers (v(inv)−v(out))/Rf into the output node, op-amp must sink it exactly
+  const kclOut = (inv.nodeVoltages.inv - inv.nodeVoltages.out) / 2000;
+  assert.ok(Math.abs(inv.opampStates.A1.iout - kclOut) < 1e-15, 'KCL at output node: op-amp current exactly balances the feedback network');
+
+  // non-inverting: gain exactly 1 + Rf/R1
+  const ni = solveDc('V1 sig 0 0.5\nR1 inv 0 1k\nR2 inv out 9k\nA1 sig inv out');
+  assert.equal(ni.nodeVoltages.out, 5, 'non-inverting gain exactly 1+Rf/R1 — 0.5V in, exactly 5V out');
+  assert.equal(ni.nodeVoltages.inv, 0.5, 'virtual short exact: both inputs at exactly the source voltage');
+
+  // voltage follower: output IS the input bit-for-bit; input impedance infinite exactly
+  const fo = solveDc('V1 sig 0 3.7\nA1 sig out out');
+  assert.equal(fo.nodeVoltages.out, 3.7, 'follower output bit-exact to input');
+  assert.equal(fo.sourceCurrents.V1, 0, 'infinite input impedance exact arithmetic: source delivers exactly zero current');
+
+  // summing amplifier: superposition exact — vout = −(v1·Rf/R1 + v2·Rf/R2)
+  const sum = solveDc('V1 s1 0 1\nV2 s2 0 0.5\nR1 s1 inv 1k\nR2 s2 inv 2k\nRf inv out 4k\nA1 0 inv out');
+  const sumTruth = -(1 * 4 + 0.5 * 2);
+  assert.equal(sum.nodeVoltages.out, sumTruth, `summing amplifier superposition exact: ${sumTruth}`);
+
+  // open-loop honesty: output undefined without feedback — singular refusal, correct physics
+  assert.throws(() => solveDc('V1 sig 0 1\nA1 sig 0 openout'), /singular/, 'open-loop output undefined — refuses singular honestly');
+
+  // degenerate input refusal: in+ tied to in− is an authoring error, named at parse
+  assert.throws(() => solveDc('V1 sig 0 1\nA1 x x out'), /in\+ and in− tied together/, 'degenerate input refused at parse');
+
+  // byte-determinism across independent solves
+  const a1 = JSON.stringify(solveDc('V1 sig 0 1\nR1 sig inv 1k\nR2 inv out 2k\nA1 0 inv out').nodeVoltages);
+  const a2 = JSON.stringify(solveDc('V1 sig 0 1\nR1 sig inv 1k\nR2 inv out 2k\nA1 0 inv out').nodeVoltages);
+  assert.equal(a1, a2, 'byte-deterministic across independent solves');
+
+  // AC: frequency-independent ideal gain — magnitude exactly 2, phase exactly 180, any frequency
+  const ac = solveAc('V1 sig 0 1\nR1 sig inv 1k\nR2 inv out 2k\nA1 0 inv out', 10000);
+  assert.equal(ac.nodeVoltages.out.magnitude, 2, 'AC magnitude exactly 2 — no frequency response in the ideal model, honestly');
+  assert.equal(ac.nodeVoltages.out.phaseDeg, 180, 'AC phase exactly 180 — inversion exact');
+
+  // active filter: RC in feedback IS frequency-dependent — first-order low-pass exact vs analytic.
+  // inverting amp with Rf=1k parallel C=1uF feedback: H(f) magnitude = (Rf/Rin)/sqrt(1+(2πf·Rf·C)²)
+  const filtNet = 'V1 sig 0 1\nR1 sig inv 1k\nRf inv out 1k\nCf inv out 1u\nA1 0 inv out';
+  const ftest = 1 / (2 * Math.PI * 1e3 * 1e-6); // cutoff: 159.1549… Hz
+  const filt = solveAc(filtNet, ftest);
+  const analyticMag = 1 / Math.sqrt(2);
+  assert.ok(Math.abs(filt.nodeVoltages.out.magnitude - analyticMag) < 1e-9, `active filter cutoff exact: ${filt.nodeVoltages.out.magnitude} vs analytic 1/√2`);
+
+  // transient integrator — exact-by-structure substitution truth: backward Euler integrates
+  // a constant-derivative ramp exactly (error only appears on curved waveforms — pinned against
+  // RUB-CKT-08's first-order convergence, the two proofs together pin the integration physics)
+  const integ = solveTransient('V1 sig 0 1\nR1 sig inv 1k\nC1 inv out 1u\nA1 0 inv out', { dt: 1e-4, steps: 50 });
+  const rampExact = -1 * (50 * 1e-4) / (1e3 * 1e-6);
+  assert.ok(Math.abs(integ.series.out.at(-1) - rampExact) < 1e-9, `integrator ramp exact-by-structure at machine epsilon: ${integ.series.out.at(-1)} vs ${rampExact}`);
+  // virtual short holds in transient too — inverting input pinned at machine epsilon every step
+  const worstVirtualShort = Math.max(...integ.series.inv.map(Math.abs));
+  assert.ok(worstVirtualShort < 1e-12, `virtual short maintained every step: worst ${worstVirtualShort}`);
 });

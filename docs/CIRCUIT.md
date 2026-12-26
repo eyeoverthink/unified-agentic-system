@@ -22,7 +22,9 @@ KiCad-compatible netlist export. Milestones 30–37.
 > the gain equals the large-signal finite-difference truth at machine epsilon.
 > Excitation convention: sources are DC bias unless they carry "ac <amplitude>".
 > Capacitors in the operating-point path are open at DC exactly (dV/dt = 0 — exact
-> steady-state physics, disclosed in the artifact); inductors there refuse honestly. Netlists are text-authored.
+> steady-state physics, disclosed in the artifact); inductors are exact zero-volt
+> MNA branches at DC (V = L·dI/dt = 0 — the branch current IS the exact inductor
+> current, never a milliohm hack), substitution disclosed by name. Netlists are text-authored.
 > AC is linear-only — nonlinear elements belong to DC/transient and AC refuses them
 > by name rather than silently dropping them (a correctness bug caught in milestone 35).
 

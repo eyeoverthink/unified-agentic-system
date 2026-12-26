@@ -174,15 +174,22 @@ export function solveDc(netlistText, opts = {}) {
   // refusal — a user handing caps to the DC solver gets educated, not silently served.
   let components = parsedComponents;
   let capsOpened = null;
+  let inductorsShorted = null;
   if (opts.capsOpen) {
     const caps = parsedComponents.filter((c) => c.kind === 'C');
-    const inductors = parsedComponents.find((c) => c.kind === 'L');
-    if (inductors) {
-      throw new CircuitError(`${inductors.name}: inductors in the small-signal operating-point path are not yet modeled — inductor-short-at-DC is exact physics but unimplemented in this lane, honestly refused rather than approximated`);
-    }
-    if (caps.length > 0) {
-      components = parsedComponents.filter((c) => c.kind !== 'C');
-      capsOpened = caps.map((c) => c.name);
+    const inductors = parsedComponents.filter((c) => c.kind === 'L');
+    // inductor-short-at-DC is EXACT steady-state physics: V = L*dI/dt = 0 means exactly
+    // zero volts across the inductor — a voltage constraint, not a small resistance.
+    // the exact MNA representation: a zero-volt voltage source between the same nodes —
+    // the branch constraint v(a)-v(b) = 0 is exact arithmetic, and the branch current
+    // unknown IS the exact DC inductor current. never a milliohm hack that perturbs
+    // the answer — the substitution is exact, and it is disclosed.
+    if (caps.length > 0 || inductors.length > 0) {
+      components = parsedComponents
+        .filter((c) => c.kind !== 'C' && c.kind !== 'L')
+        .concat(inductors.map((l) => ({ kind: 'V', name: l.name, a: l.a, b: l.b, value: 0, dcShortFor: 'L' })));
+      if (caps.length > 0) capsOpened = caps.map((c) => c.name);
+      if (inductors.length > 0) inductorsShorted = inductors.map((c) => c.name);
     }
   } else {
     const reactive = components.find((c) => c.kind === 'C' || c.kind === 'L');
@@ -658,6 +665,7 @@ export function solveDc(netlistText, opts = {}) {
     mosfetStates,
     opampStates,
     capsOpenedAtDc: capsOpened,
+    inductorsShortedAtDc: inductorsShorted,
     sourceCurrents,
     diodeStates,
     nonlinearIterations: (diodes.length || hasQ) ? iterations : 0,
@@ -1446,6 +1454,9 @@ export function solveSmallSignalAc(netlistText, frequencyHz, preSolvedDc = null)
       transistorStates: dc.transistorStates,
       mosfetStates: dc.mosfetStates,
       opampStates: dc.opampStates,
+      sourceCurrents: dc.sourceCurrents,
+      capsOpenedAtDc: dc.capsOpenedAtDc,
+      inductorsShortedAtDc: dc.inductorsShortedAtDc,
     },
     excitations: Object.fromEntries(acMap),
     honesty: 'small-signal phasors are exact linearized arithmetic at the DC operating point — valid while the excursion keeps the linearization honest, which this solver cannot know; large-signal truth belongs to the transient solver',

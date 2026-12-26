@@ -808,3 +808,34 @@ test('RUB-CKT-14: op-amp rails exact — saturation piecewise-exact, region cons
     cleanup();
   }
 });
+
+test('RUB-CKT-15: inductor-exact operating points — short-at-DC exact MNA branch, disclosure honest, phasor physics unchanged', async () => {
+  const { solveSmallSignalAc, solveDc } = await import('../src/circuit/solver.js');
+
+  // 1. inductor short at DC exact: series RL — vout exactly 0 byte-for-byte, branch current
+  //    exactly V/R — the zero-volt MNA branch IS the exact physics, never a milliohm hack
+  const ss = solveSmallSignalAc('V1 in 0 5 ac 1m\nR1 in out 1k\nL1 out 0 10u', 1000);
+  assert.strictEqual(ss.operatingPoint.nodeVoltages.out, 0, 'shorted inductor node exactly ground at DC');
+  assert.ok(Math.abs(ss.operatingPoint.sourceCurrents.L1 - 0.005) < 1e-15, 'inductor DC branch current exactly V/R');
+
+  // 2. disclosure rides the artifact honestly — nothing hidden
+  assert.deepStrictEqual(ss.operatingPoint.inductorsShortedAtDc, ['L1'], 'inductor substitution disclosed by name');
+
+  // 3. small-signal phasor physics exact and unchanged: the inductor is reactive in the
+  //    frequency network — RL divider magnitude exact vs independent analytic truth
+  const wL = 2 * Math.PI * 1000 * 10e-6;
+  const expected = wL / Math.hypot(1000, wL);
+  const got = ss.nodeVoltages.out.magnitude / 0.001;
+  assert.ok(Math.abs(got / expected - 1) < 1e-9, `phasor gain exactly the RL divider truth: ratio ${got / expected}`);
+
+  // 4. cap+inductor combined operating point: exact steady-state substitution both kinds,
+  //    divider truth exact (cap opens the shunt path, inductor shorts the series path)
+  const both = solveSmallSignalAc('V1 in 0 5 ac 1m\nR1 in out 1k\nL1 out x 10u\nC1 x 0 100u\nR2 x 0 2k', 1000);
+  assert.ok(Math.abs(both.operatingPoint.nodeVoltages.x - 10 / 3) < 1e-12, 'combined reactive op point exactly the resistive divider truth');
+  assert.deepStrictEqual(both.operatingPoint.capsOpenedAtDc, ['C1']);
+  assert.deepStrictEqual(both.operatingPoint.inductorsShortedAtDc, ['L1']);
+
+  // 5. bare solveDc keeps the milestone-32 honesty boundary — reactive elements in the bare
+  //    path still educate rather than silently substitute
+  assert.throws(() => solveDc('V1 in 0 5\nR1 in out 1k\nL1 out 0 10u'), /reactive elements belong to AC analysis/, 'bare DC keeps the honest reactive refusal');
+});

@@ -489,6 +489,25 @@ async function main() {
     if (domSsV !== ssServer.nodeVoltages.c.magnitude) throw new Error(`DOM ${domSsV} != server ${ssServer.nodeVoltages.c.magnitude}`);
     done(`small-signal exact: phasor gain ${ssGain} == finite-difference truth ${fdGain} at machine epsilon, phase exactly -180, DOM == server bit-for-bit`);
 
+    // ---------- rails phase: saturating amplifier through the UI — piecewise-exact ----------
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'V1 in 0 2\\nR1 in n 1k\\nR2 n out 10k\\nA1 0 n out 12 -12';
+      document.getElementById('ckt-title').value = 'verify rails satamp';
+      return true;
+    })()`);
+    const railStale = await evaluate(cdp, `document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent || 'none'`);
+    await clickWhenReady(cdp, `#ckt-solve`);
+    const railRow = await waitFor(cdp, `(() => { const el = document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]'); return el && el.textContent !== '${railStale}'; })()`, 8000);
+    if (!railRow) throw new Error('railed solve did not render through UI');
+    const railServer = agency.circuit.analyze({ netlist: 'V1 in 0 2\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12' });
+    const domRailV = await evaluate(cdp, `parseFloat(document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent)`);
+    if (railServer.solution.nodeVoltages.out !== -12) throw new Error(`server saturation inexact: ${railServer.solution.nodeVoltages.out}`);
+    if (domRailV !== -12) throw new Error(`DOM saturation ${domRailV} != exactly -12`);
+    // the virtual-short break is physical: vn must equal the independent divider truth
+    const vnTruth = (2 / 1000 - 12 / 10000) / (1 / 1000 + 1 / 10000);
+    if (Math.abs(railServer.solution.nodeVoltages.n - vnTruth) > 1e-12) throw new Error(`vn ${railServer.solution.nodeVoltages.n} != divider truth ${vnTruth}`);
+    done('railed op-amp saturation exact through UI: output pinned at exactly -12 bit-for-bit DOM == server, virtual short honestly broken at the divider truth, region enforced');
+
     // signed ledger evidence
     const ledgerRows = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve' ORDER BY rowid DESC LIMIT 1`);
     if (ledgerRows.length === 0) throw new Error('no signed ledger evidence for circuit solve');

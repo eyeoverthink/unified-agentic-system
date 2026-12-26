@@ -10,7 +10,7 @@ KiCad-compatible netlist export. Milestones 30–37.
 > companion integration). Elements: R/L/C/V/I plus Shockley diodes and BJTs of both
 > polarities — NPN and PNP (simplified Ebers-Moll transport, the polarity
 > sigma-generalization exact: mirror symmetry byte-exact) — plus ideal op-amps by the
-> exact nullor model (virtual short exact arithmetic — no rails/saturation, documented
+> exact nullor model (virtual short exact arithmetic — optional rails saturate piecewise-exactly — linear region virtual-short exact, saturated region pinned exactly, documented
 > idealization), and mosfets of both polarities (Shichman-Hodges level-1 with
 > channel-length modulation in both regions — continuous at every boundary —
 > reverse operation by exact drain/source role swap, deterministic conducting-state
@@ -102,9 +102,16 @@ first-order active-filter cutoff exact vs analytic 1/√2; the transient integra
 exact-by-structure (backward Euler integrates a constant-derivative ramp exactly —
 pinned against the RC first-order convergence proof, the two together pinning the
 integration physics). Open-loop is correctly singular: output undefined without
-feedback, refused honestly. Documented idealization: no supply rails, no saturation,
-no input bias — physical non-idealities are honestly out of scope and the boundary
-says so.
+feedback, refused honestly. Optional supply rails (`A name in+ in− out vp vn`,
+milestone 43) saturate piecewise-exactly: the linear region keeps the exact virtual
+short; the saturated region pins the output exactly at the rail and the virtual short
+honestly breaks — region consistency enforced by exact fixed-point iteration over the
+finite region space, oscillation (positive-feedback degenerate input) refused honestly.
+Small-signal linearizes per-region exactly: saturated outputs have exactly zero
+small-signal response (a pinned output cannot move). Transient refuses railed op-amps
+honestly — region switching per timestep is unimplemented, never silently solved
+rail-free. Remaining documented idealization: no input bias currents, no finite gain,
+no output impedance — the nullor within each region.
 
 
 ## Newton convergence robustness (milestone 39)

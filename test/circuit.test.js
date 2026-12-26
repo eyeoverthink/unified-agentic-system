@@ -735,3 +735,74 @@ test('RUB-CKT-13: small-signal AC exact — diode closed-form, BJT finite-differ
     cleanup();
   }
 });
+
+test('RUB-CKT-14: op-amp rails exact — saturation piecewise-exact, region consistency enforced, small-signal per-region exact, transient refuses honestly', async () => {
+  const { solveDc, solveSmallSignalAc, solveTransient } = await import('../src/circuit/solver.js');
+
+  // 1. backward compatibility byte-exact: unrailed nullor unchanged forever
+  const unrailed = solveDc('V1 in 0 1\nR1 in n 1k\nR2 n out 10k\nA1 0 n out');
+  assert.strictEqual(unrailed.nodeVoltages.out, -10, 'unrailed inverting amp byte-exact backward compat');
+  assert.strictEqual(unrailed.opampStates.A1.region, 'unrailed-nullor');
+
+  // 2. railed linear region: exact same physics while inside the rails
+  const lin = solveDc('V1 in 0 0.5\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12');
+  assert.strictEqual(lin.nodeVoltages.out, -5, 'railed linear-region output exactly -5');
+  assert.ok(Math.abs(lin.nodeVoltages.n) < 1e-15, 'virtual short exact in linear region');
+  assert.strictEqual(lin.opampStates.A1.region, 'lin');
+
+  // 3. saturation exact: output pinned at the rail bit-for-bit; the virtual short honestly
+  //    breaks — vn measured against the INDEPENDENT divider truth at machine epsilon
+  const sat = solveDc('V1 in 0 2\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12');
+  assert.strictEqual(sat.nodeVoltages.out, -12, 'saturated output exactly the negative rail');
+  assert.strictEqual(sat.opampStates.A1.region, 'low');
+  const vnTruth = (2 / 1000 - 12 / 10000) / (1 / 1000 + 1 / 10000);
+  assert.ok(Math.abs(sat.nodeVoltages.n - vnTruth) < 1e-12, `vn exactly the divider truth ${vnTruth}, got ${sat.nodeVoltages.n} — virtual short honestly broken in saturation`);
+  assert.ok(Math.abs(sat.nodeVoltages.n) > 0.1, 'vn materially nonzero — the break is physical, not epsilon');
+
+  // 4. opposite polarity exact: mirror symmetry of the rails
+  const neg = solveDc('V1 in 0 -2\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12');
+  assert.strictEqual(neg.nodeVoltages.out, 12, 'negative input saturates exactly at the positive rail');
+  assert.strictEqual(neg.opampStates.A1.region, 'high');
+
+  // 5. asymmetric rails honored exactly
+  const asym = solveDc('V1 in 0 2\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 9 -3');
+  assert.strictEqual(asym.nodeVoltages.out, -3, 'asymmetric negative rail exact');
+  const asymPos = solveDc('V1 in 0 -2\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 9 -3');
+  assert.strictEqual(asymPos.nodeVoltages.out, 9, 'asymmetric positive rail exact');
+
+  // 6. small-signal per-region exact — the correctness bug caught mid-milestone, test-enforced
+  //    forever: linear region small-signal gain exactly the feedback gain; saturated exactly zero
+  const ssLin = solveSmallSignalAc('V1 in 0 0.5 ac 1m\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12', 1000);
+  assert.ok(Math.abs(ssLin.nodeVoltages.out.magnitude / 0.001 - 10) < 1e-9, 'railed linear small-signal gain exactly 10');
+  const ssUnrailed = solveSmallSignalAc('V1 in 0 1 ac 1m\nR1 in n 1k\nR2 n out 10k\nA1 0 n out', 1000);
+  assert.ok(Math.abs(ssUnrailed.nodeVoltages.out.magnitude / 0.001 - 10) < 1e-9, 'unrailed small-signal gain exactly 10 — the milestone-42 stamp bug regression-proofed');
+  const ssSat = solveSmallSignalAc('V1 in 0 2 ac 1m\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12', 1000);
+  assert.strictEqual(ssSat.nodeVoltages.out.magnitude, 0, 'saturated small-signal output exactly zero — a pinned output cannot respond to small inputs, exact piecewise physics');
+  assert.strictEqual(ssSat.operatingPoint.opampStates.A1.region, 'low', 'operating point discloses the region honestly');
+
+  // 7. transient refuses railed op-amps honestly — never silently solves rail-free
+  assert.throws(
+    () => solveTransient('V1 in 0 2\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12', { dt: 0.001, steps: 5 }),
+    /railed op-amps in transient are not yet modeled/,
+    'transient refuses railed op-amps honestly',
+  );
+
+  // 8. parser honesty: rails come in pairs or not at all; vp must exceed vn
+  assert.throws(() => solveDc('V1 in 0 1\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12'), /rails come in pairs/, 'single rail refuses honestly');
+  assert.throws(() => solveDc('V1 in 0 1\nR1 in n 1k\nR2 n out 10k\nA1 0 n out -12 12'), /vp > vn/, 'inverted rails refuse honestly');
+
+  // 9. engine layer: railed saturation solves end-to-end and ledger-signs
+  const { engine, store, cleanup } = fixture();
+  try {
+    const res = engine.solve({
+      netlist: 'V1 in 0 2\nR1 in n 1k\nR2 n out 10k\nA1 0 n out 12 -12',
+      title: 'test railed saturation',
+      actor: 'test',
+    });
+    assert.strictEqual(res.solution.nodeVoltages.out, -12, 'engine path saturation exact');
+    const rows = store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve' ORDER BY rowid DESC LIMIT 1`);
+    assert.strictEqual(rows.length, 1, 'ledger row present');
+  } finally {
+    cleanup();
+  }
+});

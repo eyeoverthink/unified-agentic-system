@@ -52,7 +52,20 @@ export function parseNetlist(text) {
       for (const nn of [a, b, out]) {
         if (!isGround(nn)) nodes.add(nn);
       }
-      components.push({ kind, name, a, b, out, value: 0 });
+      // optional supply rails: A<name> in+ in- out [vp vn] — piecewise-exact saturation.
+      // without rails the nullor idealization stands byte-for-byte (backward compatible);
+      // with rails the op-amp is piecewise-linear: LINEAR region keeps the exact virtual
+      // short, SATURATED region pins vout exactly at the rail and the virtual short honestly
+      // breaks — region consistency enforced by fixed-point iteration, never approximated.
+      let vp = null; let vn = null;
+      if (tok.length >= 6) {
+        vp = parseValue(tok[4], ln + 1);
+        vn = parseValue(tok[5], ln + 1);
+        if (!(vp > vn)) throw new CircuitError(`line ${ln + 1}: op-amp ${name} rails must satisfy vp > vn, got ${vp}/${vn}`);
+      } else if (tok.length === 5) {
+        throw new CircuitError(`line ${ln + 1}: op-amp ${name} rails come in pairs — vp vn both or neither, honestly refused`);
+      }
+      components.push({ kind, name, a, b, out, value: 0, vp, vn });
       continue;
     }
     const cnode = (kind === 'Q' || kind === 'P' || kind === 'M') ? tok[3] : null;
@@ -190,6 +203,12 @@ export function solveDc(netlistText, opts = {}) {
   const A = Array.from({ length: size }, () => new Array(size).fill(0));
   const z = new Array(size).fill(0);
   const idx = (node) => (isGround(node) ? -1 : nodeIndex.get(node));
+  // op-amp piecewise region state — only railed op-amps participate; unrailed keep the
+  // exact nullor byte-for-byte. Initial region deterministic: all-linear. The stamp is
+  // exact in both modes: LINEAR keeps the virtual-short constraint exactly; SATURATED
+  // replaces the constraint row with v(out) = rail exactly (the output-current unknown
+  // stays — the op-amp still sources whatever current the network draws at the rail).
+  const opRegions = new Map(opamps.filter((c) => c.vp != null).map((c) => [c.name, 'lin']));
 
   for (const c of components) {
     const ia = idx(c.a);
@@ -214,9 +233,15 @@ export function solveDc(netlistText, opts = {}) {
       // exactly — the virtual short is exact arithmetic, not a large finite gain approximation.
       const k = n + m + opamps.indexOf(c);
       const io = idx(c.out);
+      const region = opRegions.get(c.name) ?? 'lin';
       if (io >= 0) A[io][k] += 1;
-      if (ia >= 0) A[k][ia] += 1;
-      if (ib >= 0) A[k][ib] -= 1;
+      if (c.vp != null && region !== 'lin') {
+        if (io >= 0) A[k][io] += 1;
+        z[k] += region === 'high' ? c.vp : c.vn;
+      } else {
+        if (ia >= 0) A[k][ia] += 1;
+        if (ib >= 0) A[k][ib] -= 1;
+      }
     }
   }
 
@@ -245,9 +270,15 @@ export function solveDc(netlistText, opts = {}) {
       } else if (c.kind === 'A') {
         const k = n + m + opamps.indexOf(c);
         const io = idx(c.out);
+        const region = opRegions.get(c.name) ?? 'lin';
         if (io >= 0) Ai[io][k] += 1;
-        if (ia >= 0) Ai[k][ia] += 1;
-        if (ib >= 0) Ai[k][ib] -= 1;
+        if (c.vp != null && region !== 'lin') {
+          if (io >= 0) Ai[k][io] += 1;
+          zi[k] += region === 'high' ? c.vp : c.vn;
+        } else {
+          if (ia >= 0) Ai[k][ia] += 1;
+          if (ib >= 0) Ai[k][ib] -= 1;
+        }
       } else if (c.kind === 'D') {
         // Shockley companion model at the iteration's operating point:
         // exact tangent conductance Gd plus equivalent current source Ieq = I(Vd) - Gd*Vd.
@@ -433,9 +464,16 @@ export function solveDc(netlistText, opts = {}) {
 
   let x;
   let iterations = 0;
+  const railed = opamps.filter((c) => c.vp != null);
+  const regionSigs = new Set(railed.length ? [railed.map(() => 'lin').join(',')] : []); // the all-linear start is already a visited state — a flip returning to it would re-solve the identical first system forever
   const hasQ = components.some((c) => c.kind === 'Q' || c.kind === 'P' || c.kind === 'M');
+  for (let regionRound = 0; ; regionRound++) {
+    iterations = 0; // per-round iteration count — a region flip re-solves from scratch
   if (diodes.length === 0 && !hasQ) {
-    x = solveLinear(A, z);
+    // pure-linear path — still through solveStamped: op-amp region state affects the
+    // stamp, so every region round needs freshly stamped matrices, never the stale
+    // pre-loop ones (that was the saturating-amp bug caught by the smoke test)
+    x = solveStamped(new Map(), new Map(), new Map());
   } else {
     // Newton-Raphson: fixed operation order per iteration, fixed initial state —
     // byte-deterministic on the same IEEE-double platform, exactly like the linear solve.
@@ -514,6 +552,37 @@ export function solveDc(netlistText, opts = {}) {
     }
   }
 
+    if (railed.length === 0) break;
+    // complementarity consistency — the exact piecewise-ideal semantics: LINEAR requires
+    // vn <= vout <= vp (inclusive — the exact boundary is measure-zero, treated as linear);
+    // SAT-HIGH requires vd = v(in+) - v(in-) >= 0 (the input polarity driving the output up);
+    // SAT-LOW requires vd <= 0. An offender flips one region step toward consistency and the
+    // whole circuit re-solves — exact fixed-point over a finite region space, byte-deterministic.
+    let flipped = false;
+    for (const c of railed) {
+      const region = opRegions.get(c.name);
+      const vout = isGround(c.out) ? 0 : x[nodeIndex.get(c.out)];
+      const vp = isGround(c.a) ? 0 : x[nodeIndex.get(c.a)];
+      const vm = isGround(c.b) ? 0 : x[nodeIndex.get(c.b)];
+      const vd = vp - vm;
+      if (region === 'lin') {
+        if (vout > c.vp) { opRegions.set(c.name, 'high'); flipped = true; }
+        else if (vout < c.vn) { opRegions.set(c.name, 'low'); flipped = true; }
+      } else if (region === 'high') {
+        if (vd < 0) { opRegions.set(c.name, 'lin'); flipped = true; }
+      } else if (vd > 0) { opRegions.set(c.name, 'lin'); flipped = true; }
+    }
+    if (!flipped) break;
+    const sig = railed.map((c) => opRegions.get(c.name)).join(',');
+    if (regionSigs.has(sig)) {
+      throw new CircuitError(`op-amp region assignment oscillates (${sig} revisited) — positive-feedback degenerate input: the piecewise model has no unique consistent state here, honestly refused rather than arbitrarily resolved`);
+    }
+    regionSigs.add(sig);
+    if (regionRound > 24) {
+      throw new CircuitError('op-amp region search exceeded 24 rounds — degenerate feedback topology, honestly refused');
+    }
+  }
+
   const nodeVoltages = {};
   for (const node of nodeList) nodeVoltages[node] = x[nodeIndex.get(node)];
   const sourceCurrents = {};
@@ -576,7 +645,12 @@ export function solveDc(netlistText, opts = {}) {
   const opampStates = {};
   opamps.forEach((c, k) => {
     const vout = isGround(c.out) ? 0 : x[nodeIndex.get(c.out)];
-    opampStates[c.name] = { vout, iout: x[n + m + k], note: 'passive sign at the output terminal — positive iout means current flows into the op-amp (sinking), negative means it delivers current to the node' };
+    opampStates[c.name] = {
+      vout,
+      iout: x[n + m + k],
+      region: c.vp != null ? opRegions.get(c.name) : 'unrailed-nullor',
+      note: 'passive sign at the output terminal — positive iout means current flows into the op-amp (sinking), negative means it delivers current to the node',
+    };
   });
   return {
     nodeVoltages,
@@ -787,6 +861,12 @@ export function solveAcSweep(netlistText, frequencies) {
  *  is real and the caller chooses dt; the solver never hides it. */
 export function solveTransient(netlistText, { dt, steps } = {}) {
   if (!(dt > 0) || !Number.isFinite(dt)) throw new CircuitError(`transient needs a positive finite timestep in seconds, got ${dt}`);
+  {
+    const railedHere = parseNetlist(netlistText).components.find((c) => c.kind === 'A' && c.vp != null);
+    if (railedHere) {
+      throw new CircuitError(`${railedHere.name}: railed op-amps in transient are not yet modeled — region switching per timestep is exact piecewise physics but unimplemented in this lane, honestly refused rather than silently solved rail-free`);
+    }
+  }
   if (!Number.isInteger(steps) || steps < 1) throw new CircuitError('transient needs a positive integer step count');
   if (steps > 100000) throw new CircuitError('transient capped at 100000 steps — documented bound, not a limit of the math');
   if (dt * steps > 1e6) throw new CircuitError('transient total time capped at 1e6 seconds — documented bound');
@@ -1305,9 +1385,18 @@ export function solveSmallSignalAc(netlistText, frequencyHz, preSolvedDc = null)
     } else if (c.kind === 'A') {
       const row = n + m + opamps.indexOf(c);
       const io = idx(c.out);
-      if (io >= 0) { A[io][row] = [A[io][row][0] + 1, A[io][row][1]]; A[row][io] = [A[row][io][0] + 1, A[row][io][1]]; }
-      if (ia >= 0) A[row][ia] = [A[row][ia][0] - 1, A[row][ia][1]];
-      if (ib >= 0) A[row][ib] = [A[row][ib][0] + 1, A[row][ib][1]];
+      const region = c.vp != null ? (dc.opampStates?.[c.name]?.region ?? 'lin') : 'lin';
+      if (io >= 0) A[io][row] = [A[io][row][0] + 1, A[io][row][1]];
+      if (c.vp != null && region !== 'lin') {
+        // saturated at the operating point: the output is pinned at the rail — exact
+        // small-signal consequence: v(out) = 0 for ANY small input (an ideal voltage
+        // source is an AC short). small-signal gain exactly zero, no approximation.
+        if (io >= 0) A[row][io] = [A[row][io][0] + 1, A[row][io][1]];
+      } else {
+        // linear region: the exact virtual short, same constraint as the plain AC solver
+        if (ia >= 0) A[row][ia] = [A[row][ia][0] + 1, A[row][ia][1]];
+        if (ib >= 0) A[row][ib] = [A[row][ib][0] - 1, A[row][ib][1]];
+      }
     }
   }
 
@@ -1325,6 +1414,7 @@ export function solveSmallSignalAc(netlistText, frequencyHz, preSolvedDc = null)
       diodeStates: dc.diodeStates,
       transistorStates: dc.transistorStates,
       mosfetStates: dc.mosfetStates,
+      opampStates: dc.opampStates,
     },
     excitations: Object.fromEntries(acMap),
     honesty: 'small-signal phasors are exact linearized arithmetic at the DC operating point — valid while the excursion keeps the linearization honest, which this solver cannot know; large-signal truth belongs to the transient solver',

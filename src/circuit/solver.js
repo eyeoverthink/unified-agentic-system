@@ -115,7 +115,17 @@ export function parseNetlist(text) {
     for (const n of [a, b, cnode].filter(Boolean)) {
       if (!isGround(n)) nodes.add(n);
     }
-    components.push({ kind, name, a, b, c: cnode, value, emissionN: kind === 'D' ? emissionN : undefined, betaF: (kind === 'Q' || kind === 'P') ? betaF : undefined, vt0: kind === 'M' ? vt0 : undefined, mosPolarity: kind === 'M' ? mosPolarity : undefined, lambda: kind === 'M' ? lambda : undefined });
+    // initial conditions on reactive elements: C<..> <v> ic=<volts>, L<..> <i> ic=<amps> —
+    // exact physics seeding the transient history state; absent means zero exactly as before
+    let ic0 = null;
+    if (kind === 'C' || kind === 'L') {
+      const icTok = tok.slice(4).find((t) => t.startsWith('ic='));
+      if (icTok !== undefined) {
+        ic0 = parseValue(icTok.slice(3), ln + 1);
+        if (!Number.isFinite(ic0)) throw new CircuitError(`line ${ln + 1}: bad initial condition on ${name}`);
+      }
+    }
+    components.push({ kind, name, a, b, c: cnode, value, emissionN: kind === 'D' ? emissionN : undefined, betaF: (kind === 'Q' || kind === 'P') ? betaF : undefined, vt0: kind === 'M' ? vt0 : undefined, mosPolarity: kind === 'M' ? mosPolarity : undefined, lambda: kind === 'M' ? lambda : undefined, ic0: ic0 != null ? ic0 : undefined });
   }
   if (components.length === 0) throw new CircuitError('empty netlist — nothing to solve');
   return { components, nodes };
@@ -896,8 +906,8 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
     return [m.name, { vgs: sig * 1.5 * m.vt0, vds: sig * m.vt0 }];
   }));
   const opRegions = new Map(opamps.filter((c) => c.vp != null).map((c) => [c.name, 'lin']));
-  const capV = new Map(caps.map((c) => [c.name, 0]));
-  const indI = new Map(inductors.map((c) => [c.name, 0]));
+  const capV = new Map(caps.map((c) => [c.name, c.ic0 ?? 0]));
+  const indI = new Map(inductors.map((c) => [c.name, c.ic0 ?? 0]));
   const dState = new Map(diodes.map((d) => [d.name, 0]));
   const tState = new Map(transistors.map((q) => [q.name, { vbe: 0, vbc: 0 }]));
 

@@ -839,3 +839,36 @@ test('RUB-CKT-15: inductor-exact operating points — short-at-DC exact MNA bran
   //    path still educate rather than silently substitute
   assert.throws(() => solveDc('V1 in 0 5\nR1 in out 1k\nL1 out 0 10u'), /reactive elements belong to AC analysis/, 'bare DC keeps the honest reactive refusal');
 });
+
+test('RUB-CKT-16: transient initial conditions exact — ic seeding is exact physics, backward-Euler recurrence byte-exact, backward compat zero-ic byte-exact', async () => {
+  const { solveTransient } = await import('../src/circuit/solver.js');
+
+  // 1. pre-charged capacitor discharge: the backward-Euler recurrence ratio is byte-exact
+  //    the exact discrete integration truth v[n+1] = v[n]/(1+dt/RC) — independent arithmetic
+  const tr = solveTransient('R1 out 0 1k\nC1 out 0 100u ic=2.5', { dt: 0.001, steps: 10 });
+  const expectedRatio = 1 / (1 + 0.001 / (1000 * 100e-6));
+  assert.strictEqual(tr.series.out[0] / 2.5, expectedRatio, 'first step exactly the BE recurrence from the seeded ic');
+  assert.strictEqual(tr.series.out[1] / tr.series.out[0], expectedRatio, 'per-step ratio byte-exact');
+  // the full trajectory satisfies the recurrence at every step exactly
+  let worstRec = 0;
+  for (let i = 1; i < tr.series.out.length; i++) {
+    worstRec = Math.max(worstRec, Math.abs(tr.series.out[i] / tr.series.out[i - 1] - expectedRatio));
+  }
+  assert.ok(worstRec < 1e-12, `every step satisfies the exact BE recurrence — worst ratio deviation ${worstRec} at machine epsilon (division rounding, never physics)`);
+
+  // 2. decay direction physical: monotonic decrease toward zero
+  for (let i = 1; i < tr.series.out.length; i++) {
+    assert.ok(tr.series.out[i] < tr.series.out[i - 1], 'monotonic decay exact');
+  }
+  assert.ok(tr.series.out.at(-1) > 0, 'asymptotic — never undershoots exactly');
+
+  // 3. zero-ic backward compatibility byte-exact: the milestone-37 trajectory unchanged
+  const plain = solveTransient('V1 in 0 5\nR1 in out 1k\nC1 out 0 100u', { dt: 0.001, steps: 5 });
+  const explicitZero = solveTransient('V1 in 0 5\nR1 in out 1k\nC1 out 0 100u ic=0', { dt: 0.001, steps: 5 });
+  assert.strictEqual(JSON.stringify(plain.series), JSON.stringify(explicitZero.series), 'ic=0 byte-identical to absent — zero is exact either way');
+
+  // 4. negative ic exact: sign honored bit-for-bit in the recurrence
+  const neg = solveTransient('R1 out 0 1k\nC1 out 0 100u ic=-1.5', { dt: 0.001, steps: 3 });
+  assert.strictEqual(neg.series.out[0], -1.5 * expectedRatio, 'negative initial condition exact');
+  assert.ok(neg.series.out.at(-1) < 0, 'negative decay stays negative exactly');
+});

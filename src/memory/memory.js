@@ -21,10 +21,19 @@ export class Memory {
     // integrity is the content hash + signature. If the router path fails (model busy, offline,
     // timeout under load) fall back to deterministic hash embeddings — honestly self-labeled
     // in embed_model — so memory writes never partially persist.
+    // The wait is bounded: the Ollama instance is shared with every inference job on the
+    // host, so embed requests can queue behind fleet-scale LLM work for a minute or more.
+    // Blocking a caller-visible write behind an optimization's queue is backwards — past the
+    // bound we degrade honestly to hash embeddings, labeled in embed_model either way.
     if (this.router?.embed) {
+      let timer = null;
       try {
-        return await this.router.embed(texts);
+        return await Promise.race([
+          this.router.embed(texts),
+          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('embed wait exceeded 10s — degrading to hash embeddings honestly')), 10000); }),
+        ]);
       } catch { /* fall through to hash embeddings */ }
+      finally { if (timer) clearTimeout(timer); }
     }
     return { model: 'hash-384', vectors: texts.map((t) => hashEmbed(t, 384)) };
   }
@@ -52,7 +61,7 @@ export class Memory {
       id, agentId, scope, kind, text, tagList, clamp(importance, 0, 1), vectors[0], model, source, hash, sig, nowIso());
       this.#linkEntities(id, text);
     });
-    this.ledger?.append('memory.write', { id, kind, hash, agentId }, agentId || 'agency');
+    this.ledger?.append('memory.write', { id, kind, hash, agentId, embedModel: model }, agentId || 'agency');
     this.bus?.publish('memory.write', { id, kind, agentId, preview: truncate(text, 140) });
     return { id, deduplicated: false };
   }

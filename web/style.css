@@ -673,3 +673,26 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11px;
 .wv-img-row { color: #9aa0b0; font-size: 11px; padding: 1px 0; }
 .wv-dim { color: #565b6b; font-size: 12px; }
 .wv-output { background: #0c0e13; border: 1px solid #20242f; border-radius: 4px; color: #9aa0b0; font-size: 11px; padding: 8px; max-height: 120px; overflow: auto; white-space: pre-wrap; margin: 0; }
+
+/* Recording surface */
+.rc-root { display: flex; flex-direction: column; gap: 8px; padding: 10px; height: 100%; box-sizing: border-box; }
+.rc-controls { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+.rc-controls label { display: flex; flex-direction: column; gap: 3px; color: #9aa0b0; font-size: 11px; }
+.rc-controls input, .rc-controls select { padding: 5px 7px; background: #14161c; color: #e8e9ed; border: 1px solid #2a2e3a; border-radius: 4px; font-family: inherit; }
+.rc-controls input[type="number"] { width: 76px; }
+.rc-controls button { padding: 6px 12px; background: #1e2230; color: #e8e9ed; border: 1px solid #2a2e3a; border-radius: 4px; cursor: pointer; }
+.rc-controls button:disabled { opacity: 0.4; cursor: default; }
+.rc-note { color: #9aa0b0; font-size: 11px; }
+.rc-honesty { color: #b98a3e; font-size: 11px; }
+.rc-loops { display: flex; flex-direction: column; gap: 8px; overflow: auto; flex: 1; }
+.rc-loop { background: #101218; border: 1px solid #232736; border-radius: 6px; padding: 10px; }
+.rc-loop-head { display: flex; justify-content: space-between; align-items: center; }
+.rc-status { font-size: 10px; padding: 2px 8px; border-radius: 10px; background: #1c2030; color: #9aa0b0; }
+.rc-status-recording { background: #3d1f1f; color: #e8a0a0; }
+.rc-status-assembled { background: #1f3d28; color: #a0e8b8; }
+.rc-meta { color: #9aa0b0; font-size: 11px; margin: 4px 0; }
+.rc-err { color: #e8a0a0; }
+.rc-loop button { margin-top: 6px; padding: 5px 10px; background: #1e2230; color: #e8e9ed; border: 1px solid #2a2e3a; border-radius: 4px; cursor: pointer; }
+.rc-video { width: 320px; max-width: 100%; margin-top: 8px; border-radius: 4px; background: #000; }
+.rc-dim { color: #565b6b; font-size: 12px; }
+.rc-output { background: #0c0e13; border: 1px solid #20242f; border-radius: 4px; color: #9aa0b0; font-size: 11px; padding: 8px; max-height: 110px; overflow: auto; white-space: pre-wrap; margin: 0; }

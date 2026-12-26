@@ -16,6 +16,7 @@ const LANES = [
   { id: 'weights', script: 'scripts/verify-weights.mjs', lane: 'Weights inventory + training dataset lifecycle' },
   { id: 'feeds', script: 'scripts/verify-feeds.mjs', lane: 'Feeds RSS/Atom/YouTube parsing + polling' },
   { id: 'webview', script: 'scripts/verify-webview.mjs', lane: 'Webview reading browser: deterministic extraction + exact history + scrape/download' },
+  { id: 'recording', script: 'scripts/verify-recording.mjs', lane: 'Recording: capture loop through real UI on real desktop session (observation-only, no input)' },
   { id: 'creations', script: 'scripts/verify-creations.mjs', lane: 'Creations registry + snapshots + verified export' },
   { id: 'companion', script: 'scripts/verify-companion.mjs', lane: 'Phone/tablet companion pairing + scoped surface' },
   { id: 'ouroboros', script: 'scripts/verify-ouroboros.mjs', lane: 'Ouroboros measured-change loop' },

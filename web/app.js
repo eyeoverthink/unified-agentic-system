@@ -12,6 +12,7 @@ import { renderMediaHub } from './components/media-hub.js';
 import { renderWeightsTraining } from './components/weights-training.js';
 import { renderFeedsHub } from './components/feeds-hub.js';
 import { renderWebviewHub } from './components/webview-hub.js';
+import { renderRecordingHub } from './components/recording-hub.js';
 import { renderCreationsHub } from './components/creations-hub.js';
 import { renderCompanionHub } from './components/companion-hub.js';
 import { renderOuroborosHub } from './components/ouroboros-hub.js';
@@ -248,6 +249,7 @@ function renderActiveTab() {
     deploy: () => renderDeployHub(document.getElementById('view-deploy'), { state, api, onRefresh: refreshAll }),
     studio: () => renderStudioHub(document.getElementById('view-studio'), { state, api, onRefresh: refreshAll }),
     editing: () => renderEditingHub(document.getElementById('view-editing'), { state, api, onRefresh: refreshAll }),
+    recording: () => renderRecordingHub(document.getElementById('view-recording'), { state, api, onRefresh: refreshAll }),
     hosting: () => renderHostingHub(document.getElementById('view-hosting'), { state, api, onRefresh: refreshAll }),
     fabrication: () => renderFabricationHub(document.getElementById('view-fabrication'), { state, api, onRefresh: refreshAll }),
     mail: () => renderMailHub(document.getElementById('view-mail'), { state, api, onRefresh: refreshAll }),

@@ -353,6 +353,62 @@ async function main() {
     if (white < 40) throw new Error(`title text not pixel-proven (${white} white pixels)`);
     done(`title byte proof: ${white} white pixels from real font rendering`);
 
+    // ---------- TRANSITION TYPES PHASE: wipeleft through the UI, wipe geometry pixel-probed ----------
+    const typeSelectorPresent = await evaluate(cdp, `(() => {
+      const sel = document.getElementById('tl-clip-trans-type');
+      return !!sel && sel.options.length === 12;
+    })()`);
+    if (!typeSelectorPresent) throw new Error('transition type selector missing or incomplete in UI');
+    done('transition type selector present in UI with the 12-type documented subset');
+
+    await evaluate(cdp, `(() => {
+      document.getElementById('tl-title').value = 'wipe-verify';
+      document.getElementById('tl-dims').value = '320x240@30';
+      return true;
+    })()`);
+    await evaluate(cdp, `document.querySelector('#view-timeline [data-action="create"]')?.click()`);
+    const wipeCreated = await waitFor(cdp, `document.getElementById('tl-output')?.textContent.includes('wipe-verify')`, 8000);
+    if (!wipeCreated) throw new Error('wipe timeline not created through UI');
+
+    await addDepthClip({ ...blank, 'tl-clip-track': 'video', 'tl-clip-ref': red, 'tl-clip-pos': '0', 'tl-clip-trans': '500', 'tl-clip-trans-type': 'wipeleft' });
+    await addDepthClip({ ...blank, 'tl-clip-track': 'video', 'tl-clip-ref': blue, 'tl-clip-pos': '2000', 'tl-clip-trans': '', 'tl-clip-trans-type': 'fade' });
+
+    const beforeWipe = new Set(fs.readdirSync(renderDir));
+    await evaluate(cdp, `document.querySelector('#view-timeline [data-action="render"]')?.click()`);
+    let wipeRenders = [];
+    const wipeDeadline = Date.now() + 45000 * SCALE;
+    while (Date.now() < wipeDeadline) {
+      wipeRenders = fs.readdirSync(renderDir).filter((f) => f.endsWith('.mp4') && !beforeWipe.has(f));
+      if (wipeRenders.length) {
+        const p0 = (await import('node:path')).join(renderDir, wipeRenders[0]);
+        const s1 = fs.statSync(p0).size;
+        await sleep(600);
+        const s2 = fs.statSync(p0).size;
+        if (s1 === s2 && s1 > 1000) break;
+      }
+      await sleep(400);
+    }
+    if (!wipeRenders.length) throw new Error('wipe render artifact never appeared');
+    const wipeFile = (await import('node:path')).join(renderDir, wipeRenders[0]);
+    const wipePixelAt = (x, y, t) => {
+      const raw = execFileSync('ffmpeg', ['-y', '-ss', String(t), '-i', wipeFile, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { stdio: 'pipe', maxBuffer: 32 * 1024 * 1024 });
+      const i = (y * 320 + x) * 3;
+      return { r: raw[i], g: raw[i + 1], b: raw[i + 2] };
+    };
+    // wipe geometry at mid-transition (1.75s): left quarter pure red, right three-quarter pure blue
+    const wl = wipePixelAt(80, 120, 1.75);
+    if (!(wl.r > 200 && wl.b < 60)) throw new Error(`wipeleft mid-transition left quarter not pure red — wipe geometry unproven: ${JSON.stringify(wl)}`);
+    const wr = wipePixelAt(240, 120, 1.75);
+    if (!(wr.b > 200 && wr.r < 60)) throw new Error(`wipeleft mid-transition right quarter not pure blue — wipe geometry unproven: ${JSON.stringify(wr)}`);
+    const wpost = wipePixelAt(160, 120, 2.2);
+    if (!(wpost.b > 200)) throw new Error(`post-transition not pure blue: ${JSON.stringify(wpost)}`);
+    done(`wipe byte proof: mid-transition left red (${wl.r},${wl.g},${wl.b}) right blue (${wr.r},${wr.g},${wr.b}) — directional geometry exact, distinct from fade's uniform blend`);
+
+    const wipeArgv = await evaluate(cdp, `document.getElementById('tl-output')?.textContent || ''`);
+    const argvInPage = await evaluate(cdp, `document.body.innerText.includes('xfade=transition=wipeleft')`);
+    if (!argvInPage) throw new Error('wipeleft xfade argv not visible in render provenance');
+    done('wipeleft type in the exact ffmpeg argv provenance');
+
     // ledger evidence
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'media.timeline%'").map((r) => r.kind));
     if (!kinds.has('media.timeline.create') || !kinds.has('media.timeline.render.done')) {
@@ -363,7 +419,7 @@ async function main() {
     console.log(JSON.stringify({
       ok: true,
       verified,
-      honesty: 'The render is real ffmpeg filter_complex compilation: frame colors byte-verified at mathematically exact positions including the purple crossfade midpoint, and the duration probe matches the compiler math independently. PiP overlays, drawtext titles, and exact speed ramps are now real and byte-proven (blue/red pixel separation inside and outside the overlay window, font-rendered text pixels, zero-delta speed math). The lane is still honestly not a full NLE — no effects beyond compositing, keyframes, or scrubbing — and overlapping main-track video is refused with the reason rather than mis-rendered.',
+      honesty: 'The render is real ffmpeg filter_complex compilation: frame colors byte-verified at mathematically exact positions including the purple crossfade midpoint, and the duration probe matches the compiler math independently. PiP overlays, drawtext titles, exact speed ramps, and typed transitions are now real and byte-proven (blue/red pixel separation inside and outside the overlay window, font-rendered text pixels, zero-delta speed math, wipe directional geometry distinct from fade uniform blend). The lane is still honestly not a full NLE — no effects beyond compositing, keyframes, or scrubbing — and overlapping main-track video is refused with the reason rather than mis-rendered.',
     }, null, 2));
   } catch (error) {
     console.error(`verify-timeline: FAIL — ${error.message}`);

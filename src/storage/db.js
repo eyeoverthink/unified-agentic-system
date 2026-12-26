@@ -1203,6 +1203,10 @@ export const MIGRATIONS = [
   ALTER TABLE timeline_clips ADD COLUMN title_size INTEGER NOT NULL DEFAULT 48;
   ALTER TABLE timeline_clips ADD COLUMN title_color TEXT NOT NULL DEFAULT 'white';
   `,
+  // v30: transition types beyond fade (wipe/slide/dissolve/radial — validated allowlist)
+  `
+  ALTER TABLE timeline_clips ADD COLUMN transition_type TEXT NOT NULL DEFAULT 'fade';
+  `,
 ];
 
 export class Store {

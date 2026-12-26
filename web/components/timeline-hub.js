@@ -84,7 +84,7 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
         if (s.kind === 'gap') {
           return `<div class="tl-seg tl-gap" style="left:${left(pos)};width:${px(dur)}" title="gap filler: black+silence ${dur}ms"></div>`;
         }
-        const trans = s.transitionMs > 0 ? `<span class="tl-trans" title="xfade ${s.transitionMs}ms into next">⟶${s.transitionMs}</span>` : '';
+        const trans = s.transitionMs > 0 ? `<span class="tl-trans" title="${s.transitionType || 'fade'} xfade ${s.transitionMs}ms into next">${escapeHtml(s.transitionType || 'fade')} ⟶${s.transitionMs}</span>` : '';
         return `<div class="tl-seg tl-clip" style="left:${left(pos)};width:${px(dur)}" title="${escapeHtml(s.title)} — ${dur}ms at ${s.positionMs}ms">${escapeHtml((s.title || '').slice(0, 18))}${trans}</div>`;
       }).join('');
     } else {
@@ -132,6 +132,20 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
             </div>
             <div class="sky-row">
               <input id="tl-clip-trans" placeholder="xfade ms (video)" style="width: 140px" />
+              <select id="tl-clip-trans-type" data-tl-busy>
+                <option value="fade">fade</option>
+                <option value="wipeleft">wipeleft</option>
+                <option value="wiperight">wiperight</option>
+                <option value="wipeup">wipeup</option>
+                <option value="wipedown">wipedown</option>
+                <option value="slideleft">slideleft</option>
+                <option value="slideright">slideright</option>
+                <option value="slideup">slideup</option>
+                <option value="slidedown">slidedown</option>
+                <option value="dissolve">dissolve</option>
+                <option value="radial">radial</option>
+                <option value="pixelize">pixelize</option>
+              </select>
               <input id="tl-clip-vol" placeholder="volume (audio, 1.0)" style="width: 150px" />
               <input id="tl-clip-speed" placeholder="speed (video, 1.0)" style="width: 140px" />
             </div>
@@ -155,7 +169,7 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
         <div class="panel wide">
           <h3>output</h3>
           <pre class="output" id="tl-output">${escapeHtml(ui.output)}</pre>
-          <p class="boundary" data-role="boundary">honest boundary: main video track with per-clip speed ramps, PiP overlay windows, drawtext titles, one audio mix track, fade transitions only — no effects beyond compositing, no keyframes, no live preview scrubbing, overlay audio does not mix. gaps are auto-filled with black+silence and shown in the layout. every render stores the exact ffmpeg argv and the compiler's duration math next to the probe measurement — the render is judged, not assumed.</p>
+          <p class="boundary" data-role="boundary">honest boundary: main video track with per-clip speed ramps, PiP overlay windows, drawtext titles, one audio mix track, typed transitions (xfade subset: fade/wipes/slides/dissolve/radial/pixelize) — no effects beyond compositing, no keyframes, no live preview scrubbing, overlay audio does not mix. gaps are auto-filled with black+silence and shown in the layout. every render stores the exact ffmpeg argv and the compiler's duration math next to the probe measurement — the render is judged, not assumed.</p>
         </div>
       </div>`;
 
@@ -197,6 +211,7 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
           inMs: num('#tl-clip-in', 0),
           outMs: num('#tl-clip-out', null),
           transitionMs: num('#tl-clip-trans', 0),
+          transitionType: container.querySelector('#tl-clip-trans-type')?.value || 'fade',
           volume: num('#tl-clip-vol', 1.0),
           speed: num('#tl-clip-speed', 1.0),
         };

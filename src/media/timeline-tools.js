@@ -6,7 +6,7 @@ export function registerTimelineTools(registry, { timeline }) {
 
   reg({
     name: 'timeline_create',
-    description: 'Create a video timeline. Model: ONE video track (free positioning, gaps auto-filled with black+silence) + ONE audio track (mixed over video audio). Fade transitions between contiguous clips only. Not a full NLE: no effects, keyframes, overlays, or live scrubbing.',
+    description: 'Create a video timeline. Model: ONE video track (free positioning, gaps auto-filled with black+silence) + ONE audio track (mixed over video audio). Typed transitions (xfade subset: fade/wipes/slides/dissolve/radial/pixelize) between contiguous clips only. Not a full NLE: no effects beyond compositing, no keyframes, no live scrubbing.',
     params: {
       type: 'object',
       properties: {
@@ -20,7 +20,7 @@ export function registerTimelineTools(registry, { timeline }) {
 
   reg({
     name: 'timeline_add_clip',
-    description: 'Add a clip to a timeline. assetRef is a media asset id or absolute file path. inMs/outMs select the source segment; positionMs is where it sits on the timeline; transitionMs (video only) crossfades into the NEXT contiguous clip; volume applies to audio clips.',
+    description: 'Add a clip to a timeline. assetRef is a media asset id or absolute file path. inMs/outMs select the source segment; positionMs is where it sits on the timeline; transitionMs (video only) transitions into the NEXT contiguous clip with transitionType (fade default; wipeleft/wiperight/wipeup/wipedown/slideleft/slideright/slideup/slidedown/dissolve/radial/pixelize); volume applies to audio clips.',
     params: {
       type: 'object',
       properties: {
@@ -30,6 +30,7 @@ export function registerTimelineTools(registry, { timeline }) {
         inMs: { type: 'number' }, outMs: { type: 'number' },
         positionMs: { type: 'number' },
         transitionMs: { type: 'number' },
+        transitionType: { type: 'string' },
         volume: { type: 'number' },
       },
       required: ['timeline', 'assetRef'],

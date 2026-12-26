@@ -149,6 +149,26 @@ npm run verify:desktop-input -- --i-understand
 npm run verify:desktop-input -- --i-understand --neural
 ```
 
+## Pixel-exact template recognition
+
+Since milestone 64 the desktop lane recognizes content with no accessibility surface — icons,
+images, custom-drawn applications — by exact pixel matching:
+
+- `POST /api/desktop/sessions/:id/crop-capture` crops a screen region into a reusable exact
+  PNG template (integer-index copy, codec round-trip byte-exact verification-enforced);
+- `POST /api/desktop/sessions/:id/find-template` scans a fresh capture for byte-equal
+  occurrences and reports positions in absolute screen coordinates, deterministic scan order.
+
+Exactness: the PNG codec is dependency-free (8-bit RGB/RGBA non-interlaced, all five filter
+types, every chunk CRC verified — corrupt input refuses honestly), and a match IS byte
+equality of every template pixel at exactly one integer position. The decisive proof is
+byte-sensitivity: one flipped bit reduces matches to exactly zero — equality, never similarity.
+
+Honest boundary: recognition is equality, not similarity. Scaling, rotation, antialiasing
+variation, and theme changes are NOT recognition here — the template must match the rendering
+exactly. That is the correct primitive for "did this exact icon appear exactly here" questions;
+recognition-under-variation belongs to model-based vision with its honest uncertainty.
+
 ## Measured desktop planner reality
 
 Controlled owned-window smoke results on this machine:
@@ -211,7 +231,7 @@ npm run rubric
 - Browser autonomous planning is only reliable for narrow simple cases and may depend on deterministic recovery.
 - Desktop autonomous planning is experimental. Semantic UI Automation improves targeting, but model quality remains unproven.
 - Raw `gemma3:latest` desktop vision behavior can target a semantic control yet still fail to recognize completion; do not treat vision output as trustworthy without independent evidence.
-- No semantic payment/password recognition exists for arbitrary image-only desktop interfaces.
+- No semantic payment/password recognition exists for arbitrary image-only desktop interfaces; pixel-exact templates recognize pixel-identical content (since milestone 64) but do not understand variation.
 - No macOS or Linux desktop driver exists.
 - No persistent interactive PTY, debugger, LSP, Monaco editor, mobile mirror, media-generation graph, or continuous deployment loop is part of this milestone.
 - Approval prompts in the Skydive UI still use browser `confirm()` rather than a polished in-app approval center.

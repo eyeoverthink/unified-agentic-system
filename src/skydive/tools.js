@@ -278,6 +278,37 @@ export function registerSkydiveTools(registry, { skydive, desktop }) {
   });
 
   registry.register({
+    name: 'desktop_find_template',
+    category: 'desktop',
+    description: 'Pixel-exact template recognition inside the consented desktop session: find every byte-equal occurrence of a PNG template in a fresh capture. Exactness: byte equality per pixel, positions in absolute screen coordinates, deterministic scan order — no scoring, no tolerance; rendering variation is honestly not recognition. Observation only, never input.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        templateBase64: { type: 'string', description: 'PNG-encoded exact template (from desktop_crop_capture or any 8-bit RGB/RGBA PNG)' },
+        clip: { type: 'object', description: 'optional capture region {x,y,width,height}' },
+      },
+      required: ['sessionId', 'templateBase64'],
+    },
+    run: ({ sessionId, templateBase64, clip }) => desktop.findTemplate(sessionId, { templateBase64, clip: clip || null, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_crop_capture',
+    category: 'desktop',
+    description: 'Prepare an exact reusable template by cropping a screen region: integer-index copy, codec round-trip byte-exact verification-enforced. Observation only.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' },
+      },
+      required: ['sessionId', 'x', 'y', 'width', 'height'],
+    },
+    run: ({ sessionId, x, y, width, height }) => desktop.cropCapture(sessionId, { x, y, width, height, actor: 'agent' }),
+  });
+
+  registry.register({
     name: 'desktop_inspect',
     category: 'desktop',
     risk: 'read',

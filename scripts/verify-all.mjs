@@ -10,6 +10,7 @@ const LANES = [
   { id: 'vaughn-ide', script: 'scripts/verify-vaughn-ide.mjs', lane: 'IDE core: multi-root editor, terminal, MCP, sidecars' },
   { id: 'skydive', script: 'scripts/verify-skydive.mjs', lane: 'Skydive visible browser operator + consent grants' },
   { id: 'desktop-input', script: 'scripts/verify-desktop-input.mjs', lane: 'Windows desktop capture/input + UI Automation', args: ['--i-understand'], note: 'injects real OS input inside owned test windows — invoking verify:all is the operator acknowledgment; do not touch mouse/keyboard while this lane runs (~15s)' },
+  { id: 'template', script: 'scripts/verify-template.mjs', lane: 'Pixel-exact template recognition: real capture decode + byte-equality matching (observation-only)' },
   { id: 'absorb', script: 'scripts/verify-absorb.mjs', lane: 'Absorb web capture/knowledge lane' },
   { id: 'agents-teaching', script: 'scripts/verify-agents-teaching.mjs', lane: 'Agent spawning + user-centric teaching' },
   { id: 'media', script: 'scripts/verify-media.mjs', lane: 'Media hub + ComfyUI bridge (fake server harness)' },

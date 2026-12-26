@@ -5,6 +5,8 @@ import path from 'node:path';
 import { newId, nowIso, sha256, truncate } from '../core/util.js';
 import { buildStoredZip } from '../pocket/engine.js';
 import { parseOperatorAction } from './visual-operator.js';
+import { decodePng, encodePng, cropPixels } from './png.js';
+import { findTemplateExact } from './template.js';
 
 const MAX_DESKTOP_ACTIONS = 1200;
 const MAX_DESKTOP_FRAMES = 120;
@@ -55,6 +57,9 @@ public static class UasDesktopNative {
   private const uint KEYEVENTF_KEYUP = 0x0002;
   private const uint KEYEVENTF_UNICODE = 0x0004;
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(System.IntPtr hwnd, System.IntPtr hdcBlt, uint nFlags);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr hWnd, out UasRect lpRect);
+  public struct UasRect { public int Left; public int Top; public int Right; public int Bottom; }
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
   [DllImport("user32.dll", SetLastError=true)] private static extern uint SendInput(uint nInputs, UasInput[] pInputs, int cbSize);
@@ -189,6 +194,42 @@ function Capture-ScreenArea([int]$x, [int]$y, [int]$width, [int]$height) {
 function Capture-VirtualScreen {
   $v = [System.Windows.Forms.SystemInformation]::VirtualScreen
   return Capture-ScreenArea $v.X $v.Y $v.Width $v.Height
+}
+
+# Per-window capture through PrintWindow - the window renders into the bitmap regardless of
+# z-order, so occlusion by other windows cannot corrupt the pixels. PW_RENDERFULLCONTENT (2)
+# asks for the full content including composition visuals. Honest boundary: hardware-accelerated
+# or DirectComposition content can render incomplete - the caller verifies content against
+# independent ground truth rather than trusting coverage blindly.
+function Capture-WindowArea([long]$handleValue) {
+  $hwnd = [System.IntPtr]::new($handleValue)
+  $rect = New-Object UasDesktopNative+UasRect
+  if (-not [UasDesktopNative]::GetWindowRect($hwnd, [ref]$rect)) { throw "GetWindowRect failed for handle $handleValue" }
+  $width = [Math]::Max(1, $rect.Right - $rect.Left)
+  $height = [Math]::Max(1, $rect.Bottom - $rect.Top)
+  if ($width -gt 7680 -or $height -gt 4320) { throw ("window dimensions " + $width + "x" + $height + " exceed capture bounds") }
+  $bitmap = New-Object System.Drawing.Bitmap $width, $height
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $stream = New-Object System.IO.MemoryStream
+  try {
+    $hdc = $graphics.GetHdc()
+    try {
+      $printed = [UasDesktopNative]::PrintWindow($hwnd, $hdc, 2)
+    } finally {
+      $graphics.ReleaseHdc($hdc)
+    }
+    if (-not $printed) { throw "PrintWindow failed for handle $handleValue - window may be invalid" }
+    $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+    return [ordered]@{
+      x = $rect.Left; y = $rect.Top; width = $width; height = $height;
+      mimeType = 'image/png';
+      windowHandle = $handleValue;
+      occlusionImmune = $true;
+      dataBase64 = [Convert]::ToBase64String($stream.ToArray())
+    }
+  } finally {
+    $stream.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
+  }
 }
 
 function Escape-SendKeysText([string]$text) {
@@ -334,6 +375,9 @@ function Invoke-DesktopRequest($req) {
     'capture' {
       if ($req.width -and $req.height) { return Capture-ScreenArea ([int]$req.x) ([int]$req.y) ([int]$req.width) ([int]$req.height) }
       return Capture-VirtualScreen
+    }
+    'capture-window' {
+      return Capture-WindowArea ([long]$req.handle)
     }
     'move' {
       [UasDesktopNative]::SendMouseMove([int]$req.x, [int]$req.y)
@@ -673,7 +717,7 @@ export class DesktopBridge {
     return this.publicSession(session);
   }
 
-  async capture(sessionId, { actor = 'operator', clip = null } = {}) {
+  async capture(sessionId, { actor = 'operator', clip = null, windowHandle = null } = {}) {
     const session = this.#live(sessionId);
     const effectiveClip = clip || session.inputBounds || null;
     const normalizedClip = effectiveClip ? normalizeInputBounds(effectiveClip) : null;
@@ -684,7 +728,13 @@ export class DesktopBridge {
       captureParams.width = normalizedClip.width;
       captureParams.height = normalizedClip.height;
     }
-    const capture = await session.driver.request('capture', captureParams, 12000);
+    let capture;
+    if (windowHandle) {
+      // occlusion-immune per-window capture — pixels render regardless of z-order
+      capture = await session.driver.request('capture-window', { handle: windowHandle }, 12000);
+    } else {
+      capture = await session.driver.request('capture', captureParams, 12000);
+    }
     const buffer = Buffer.from(capture.dataBase64, 'base64');
     const seq = session.nextFrameSeq++;
     const fileName = `desktop-${String(seq).padStart(4, '0')}.png`;
@@ -710,6 +760,67 @@ export class DesktopBridge {
     }
     this.#record(session, 'capture', { sha256: frame.sha256, bytes: frame.bytes, width: frame.width, height: frame.height }, { actor });
     return { sessionId, ...capture, sha256: frame.sha256, bytes: frame.bytes, frame };
+  }
+
+  /**
+   * Pixel-exact template recognition — the goal's "to the pixel" brick. Observation only:
+   * a fresh capture is decoded exactly and scanned for byte-equal occurrences of the
+   * template. Positions come back in ABSOLUTE screen coordinates (capture origin added by
+   * exact integer arithmetic) in deterministic row-major scan order. No scoring, no
+   * tolerance — rendering variation is honestly not recognition.
+   */
+  async findTemplate(sessionId, { templateBase64, actor = 'operator', clip = null, maxMatches = 64, windowHandle = null } = {}) {
+    const session = this.#live(sessionId);
+    if (typeof templateBase64 !== 'string' || !templateBase64) throw new Error('findTemplate requires templateBase64 — a PNG encoded exact template');
+    const template = decodePng(Buffer.from(templateBase64, 'base64'));
+    const capture = await this.capture(sessionId, { actor, clip, windowHandle });
+    const frame = decodePng(Buffer.from(capture.dataBase64, 'base64'));
+    const matches = findTemplateExact(frame, template);
+    const originX = capture.x || 0;
+    const originY = capture.y || 0;
+    const absolute = matches.slice(0, maxMatches).map((m) => ({ x: m.x + originX, y: m.y + originY }));
+    this.#record(session, 'find-template', {
+      templateSha256: sha256(Buffer.from(templateBase64, 'base64')), templateWidth: template.width, templateHeight: template.height,
+      matches: absolute.length, totalMatches: matches.length, captureSha256: capture.sha256,
+    }, { actor });
+    return {
+      sessionId,
+      matches: absolute,
+      totalMatches: matches.length,
+      truncated: matches.length > absolute.length,
+      template: { width: template.width, height: template.height },
+      capture: { sha256: capture.sha256, x: originX, y: originY, width: frame.width, height: frame.height },
+      exactness: 'pixel byte-equality — no scoring, no tolerance; rendering variation is honestly not recognition',
+    };
+  }
+
+  /**
+   * Exact template preparation — crop a screen region into a reusable exact PNG template.
+   * Integer-index copy, no interpolation anywhere; the output round-trips byte-exactly
+   * through the codec (verification-enforced).
+   */
+  async cropCapture(sessionId, { x, y, width, height, actor = 'operator', clip = null, windowHandle = null } = {}) {
+    const session = this.#live(sessionId);
+    for (const [k, v] of Object.entries({ x, y, width, height })) {
+      if (!Number.isInteger(v)) throw new Error(`cropCapture ${k} must be an exact integer, got ${v}`);
+    }
+    const capture = await this.capture(sessionId, { actor, clip, windowHandle });
+    const frame = decodePng(Buffer.from(capture.dataBase64, 'base64'));
+    // absolute screen coordinates -> frame-local exact integer arithmetic
+    const originX = capture.x || 0;
+    const originY = capture.y || 0;
+    const cropped = cropPixels(frame, { x: x - originX, y: y - originY, width, height });
+    const png = encodePng(cropped);
+    const roundtrip = decodePng(png);
+    if (!roundtrip.pixels.equals(cropped.pixels)) throw new Error('codec roundtrip broken — refusing to emit an inexact template');
+    this.#record(session, 'crop-capture', { x, y, width, height, templateSha256: sha256(png), captureSha256: capture.sha256 }, { actor });
+    return {
+      sessionId,
+      templateBase64: png.toString('base64'),
+      templateSha256: sha256(png),
+      width, height,
+      capture: { sha256: capture.sha256, x: originX, y: originY },
+    };
   }
 
   async inspect(sessionId, { actor = 'operator', clip = null } = {}) {

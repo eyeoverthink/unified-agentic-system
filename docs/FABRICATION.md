@@ -29,13 +29,22 @@ Measured from the actual geometry, exact where the math is exact:
 
 ## Parametric generation
 
-Primitives — box, cylinder, cone, sphere — with real triangulation (correct outward winding,
-watertight cap fans), composed by translation into one binary STL. Output is written to disk,
-analyzed against the actual artifact, and registered as a fabrication creation — so export,
-snapshot, and integrity verification come from the existing creations lane. Curved primitives
-are polygonal approximations: cylinder/sphere volumes converge to analytic within
-discretization error, and the tests enforce that convergence honestly (within 2% at
-64/48 segments) instead of claiming exactness.
+Primitives — box, cylinder, cone, sphere, **extrude**, **revolve** — with real triangulation
+(correct outward winding, watertight cap fans), composed by translation into one binary STL.
+Output is written to disk, analyzed against the actual artifact, and registered as a fabrication
+creation — so export, snapshot, and integrity verification come from the existing creations lane.
+
+**The CAD kernel seed is exact** (milestones 48–50, 56): `extrude` takes a simple 2D profile
+(concave correct by exact ear-clipping, self-intersections refusing honestly) plus optional
+holes (ray-cast bridging splices holes into the outer contour, winding-number containment exact —
+the degenerate ray-casting class eliminated by quantization, void-in-void refusing). `revolve`
+sweeps a profile about the z-axis into faceted solids whose volumes match independent
+inscribed-N-gon closed forms at machine epsilon; **partial angles end-cap watertight** — each
+cap IS the exact profile region embedded in its seam plane through bitwise-identical ring
+arithmetic, verified against the polygonal-half-disk closed form (half-cylinder exact), the
+wedge identity (half(N) = full(2N)/2 at machine epsilon), and annular profiles. Overlapping
+sweeps (>2pi) and non-positive angles refuse honestly. Curved primitives are polygonal
+approximations with exact closed-form verification per facet count, never vague convergence.
 
 ## G-code statistics (.gcode)
 

@@ -136,7 +136,7 @@ export function translate(triangles, [dx, dy, dz]) {
   return triangles.map((t) => ({ a: off(t.a), b: off(t.b), c: off(t.c), n: t.n }));
 }
 
-const PRIMITIVES = { box, cylinder, cone, sphere, extrude: (params) => extrudeProfile(params.points, params.height, { holes: params.holes }), revolve: (params) => revolveProfile(params.points, { segments: params.segments }) };
+const PRIMITIVES = { box, cylinder, cone, sphere, extrude: (params) => extrudeProfile(params.points, params.height, { holes: params.holes }), revolve: (params) => revolveProfile(params.points, { segments: params.segments, angle: params.angle }) };
 
 /** Build a part from a spec: array of { primitive, params, at }. */
 /** Shared exact validation for closed simple polygon profiles — used by extrude and revolve.
@@ -501,15 +501,21 @@ export function extrudeProfile(points, height, { holes = [] } = {}) {
  * volume = height x (segments/2) x R^2 x sin(2pi/segments) — test-enforced.
  * Honest boundary: full 360-degree revolution only — no partial angles, no helices.
  */
-export function revolveProfile(points, { segments = 32 } = {}) {
+export function revolveProfile(points, { segments = 32, angle = Math.PI * 2 } = {}) {
   segments = Math.max(3, Math.min(512, Math.floor(segments)));
+  if (!Number.isFinite(angle) || angle <= 0) throw new Error('revolution angle must be positive — zero/negative sweeps are not solids');
+  if (angle > Math.PI * 2) throw new Error('revolution angle must be <= 2pi — overlapping sweeps double-cover space and refuse honestly');
+  const full = angle === Math.PI * 2;
   const { ccw } = validateSimpleProfile(points, { coordNames: '[r, z]' });
   for (const [r] of ccw) {
     if (r < -1e-12) throw new Error('profile radius must be >= 0 — negative radii double-cover space and refuse honestly');
   }
   const n = ccw.length;
+  // arithmetic note: for the full revolution angle is exactly Math.PI * 2, and since scaling by 2
+  // is exact in IEEE arithmetic, (ai/segments)*angle is bitwise identical to the original
+  // ((ai/segments)*Math.PI)*2 — full-revolution byte-determinism preserved exactly.
   const ring = (r, z, ai) => {
-    const a = (ai / segments) * Math.PI * 2;
+    const a = (ai / segments) * angle;
     return [r * Math.cos(a), r * Math.sin(a), z];
   };
   const triangles = [];
@@ -535,6 +541,26 @@ export function revolveProfile(points, { segments = 32 } = {}) {
     }
   }
   if (!triangles.length) throw new Error('profile lies entirely on the axis — nothing to revolve');
+  if (!full) {
+    // partial sweep — the two seam planes are open and must be capped exactly: each cap IS the
+    // profile region embedded in its seam plane, triangulated by the same exact ear-clipping as
+    // extrusion caps. vertices embed through ring() at indices 0 and segments — bitwise identical
+    // to the sweep's seam rings, so watertight edge-pairing is exact by construction.
+    // winding: the two caps face opposite directions — the cap at angle 0 uses the ear order
+    // reversed, the cap at the sweep end uses the ear order directly; the closed-form volume
+    // proof in RUB-FAB-10 pins this orientation choice as correct, never assumed.
+    const capIdx = earClipTolerant(ccw);
+    for (const [ip, ic, iq] of capIdx) {
+      const a0 = ring(ccw[ip][0], ccw[ip][1], 0);
+      const b0 = ring(ccw[ic][0], ccw[ic][1], 0);
+      const c0 = ring(ccw[iq][0], ccw[iq][1], 0);
+      triangles.push(tri(a0, c0, b0)); // reversed at the angle-0 seam
+      const a1 = ring(ccw[ip][0], ccw[ip][1], segments);
+      const b1 = ring(ccw[ic][0], ccw[ic][1], segments);
+      const c1 = ring(ccw[iq][0], ccw[iq][1], segments);
+      triangles.push(tri(a1, b1, c1)); // direct at the sweep-end seam
+    }
+  }
   // orientation self-verification — exact signed volume of the consistent construction
   let v6 = 0;
   for (const t of triangles) {

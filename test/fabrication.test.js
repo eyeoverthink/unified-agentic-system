@@ -519,3 +519,71 @@ test('RUB-FAB-09: hole-bearing profile extrusion exact — washer volume/waterti
   const mid = plan.layers[1];
   assert.strictEqual(mid.loops.length, 2, 'washer cross-section has exactly two loops — outer contour and hole contour');
 });
+
+test('RUB-FAB-10: partial-angle revolution exact — closed-form faceted volume at machine epsilon, half/full wedge identity, watertight caps, refusals honest', async () => {
+  const { revolveProfile, buildPart } = await import('../src/fabrication/generate.js');
+  const { analyzeMesh } = await import('../src/fabrication/mesh.js');
+
+  // 1. closed-form independent verification — the faceted half-cylinder IS exactly the prism over
+  //    the polygonal half-disk: cross-section area N/2 · R² · sin(pi/N), volume H times that.
+  //    non-circular: the closed form derives from geometry, not from the implementation.
+  const R = 5; const H = 8; const N = 16;
+  const profile = [[0, 0], [R, 0], [R, H], [0, H]];
+  const half = revolveProfile(profile, { segments: N, angle: Math.PI });
+  const mh = analyzeMesh(half);
+  const closedHalf = H * (N / 2) * R * R * Math.sin(Math.PI / N);
+  assert.ok(Math.abs(mh.volume / closedHalf - 1) < 1e-12, `half-cylinder volume ratio vs closed form: ${mh.volume / closedHalf}`);
+  assert.strictEqual(mh.watertight, true, 'partial revolution watertight — caps close the seam planes');
+  assert.strictEqual(mh.boundaryEdges, 0, 'zero boundary edges — caps bitwise-identical to seam rings');
+  assert.strictEqual(mh.degenerate, 0, 'no degenerate triangles');
+  assert.strictEqual(mh.invertedNormals, false, 'outward orientation correct — cap winding proof, never assumed');
+
+  // 2. the wedge identity — half revolution at N segments spans the same wedges as the first half
+  //    of a full revolution at 2N segments: volumes relate exactly by 1/2 within machine epsilon
+  const full2N = revolveProfile(profile, { segments: 2 * N });
+  const mf2 = analyzeMesh(full2N);
+  const ratio = mh.volume / (mf2.volume / 2);
+  assert.ok(Math.abs(ratio - 1) < 1e-9, `half(N) == full(2N)/2 wedge identity: ratio ${ratio}`);
+
+  // 3. quarter revolution agrees — quarter(N) volume vs closed form with angle pi/2
+  const quarter = revolveProfile(profile, { segments: N, angle: Math.PI / 2 });
+  const mq = analyzeMesh(quarter);
+  const closedQuarter = H * (N / 2) * R * R * Math.sin((Math.PI / 2) / N);
+  assert.ok(Math.abs(mq.volume / closedQuarter - 1) < 1e-12, `quarter-cylinder closed form: ${mq.volume / closedQuarter}`);
+  assert.strictEqual(mq.watertight, true, 'quarter revolution watertight');
+
+  // 4. annular profile partial — not axis-touching: half-revolution of a ring rectangle.
+  //    closed form: cross-section is the polygonal half-annulus = outer half-disk minus inner half-disk
+  const Ro = 6; const Ri = 2;
+  const annulus = [[Ri, 0], [Ro, 0], [Ro, H], [Ri, H]];
+  const ahalf = revolveProfile(annulus, { segments: N, angle: Math.PI });
+  const ma = analyzeMesh(ahalf);
+  const closedAnn = H * (N / 2) * (Ro * Ro - Ri * Ri) * Math.sin(Math.PI / N);
+  assert.ok(Math.abs(ma.volume / closedAnn - 1) < 1e-12, `half-annulus closed form: ${ma.volume / closedAnn}`);
+  assert.strictEqual(ma.watertight, true, 'annular partial watertight');
+
+  // 5. backward compatibility — full revolution through the new path matches the independent
+  //    closed form at the milestone-49 accuracy, and angle defaulting behaves exactly
+  const fullDefault = revolveProfile(profile, { segments: N });
+  const fullExplicit = revolveProfile(profile, { segments: N, angle: Math.PI * 2 });
+  assert.strictEqual(JSON.stringify(fullDefault), JSON.stringify(fullExplicit), 'default angle === explicit 2pi byte-identical');
+  const mfull = analyzeMesh(fullDefault);
+  const closedFull = H * N * 0.5 * R * R * Math.sin((2 * Math.PI) / N);
+  assert.ok(Math.abs(mfull.volume / closedFull - 1) < 1e-12, 'full revolution closed-form accuracy preserved');
+  // triangle counts exact: rectangle sweeps 4 tris/segment (axis edge skips) = 64 for N=16;
+  // caps add exactly (n-2) ear triangles per cap x 2 caps = 4 — no more, no fewer
+  assert.strictEqual(fullDefault.length, 4 * N, 'full sweep exactly 4 triangles per segment');
+  assert.strictEqual(half.length, 4 * N + 4, 'partial = sweep + exactly 2 caps x 2 ear triangles');
+  assert.strictEqual(fullExplicit.length, fullDefault.length, 'explicit full emits no caps');
+
+  // 6. refusals exact — non-positive, over-2pi, and the overlapping-sweep honesty
+  assert.throws(() => revolveProfile(profile, { angle: 0 }), /angle must be positive/, 'zero angle refuses');
+  assert.throws(() => revolveProfile(profile, { angle: -1 }), /angle must be positive/, 'negative angle refuses');
+  assert.throws(() => revolveProfile(profile, { angle: 7 }), /overlapping sweeps double-cover/, 'over-2pi refuses honestly');
+  assert.throws(() => revolveProfile(profile, { angle: NaN }), /angle must be positive/, 'NaN refuses');
+
+  // 7. dispatcher composition — angle passes through buildPart exactly
+  const part = buildPart([{ primitive: 'revolve', params: { points: profile, segments: N, angle: Math.PI } }]);
+  const mp = analyzeMesh(part);
+  assert.strictEqual(mp.volume, mh.volume, 'buildPart composition byte-exact volume');
+});

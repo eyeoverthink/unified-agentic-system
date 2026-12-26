@@ -100,7 +100,7 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
       cone: [['radius', 5], ['height', 10], ['segments', 32]],
       sphere: [['radius', 5], ['segments', 24], ['rings', 12]],
       extrude: [['height', 5]],
-      revolve: [['segments', 32]],
+      revolve: [['segments', 32], ['angleDeg', 360]],
     }[prim] || [];
     const el = container.querySelector('#fab-params');
     if (!el) return;
@@ -148,7 +148,14 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
     const primitive = container.querySelector('#fab-primitive')?.value;
     const title = container.querySelector('#fab-title')?.value?.trim() || undefined;
     const atRaw = container.querySelector('#fab-at')?.value?.trim();
-    const piece = { primitive, params: readParams() };
+    const params = readParams();
+    if (primitive === 'revolve' && params.angleDeg !== undefined) {
+      // degrees -> radians, division-first: angleDeg/180 is exact for angles dividing 180 evenly
+      // (360 -> exactly 2, then x pi = exactly 2pi bitwise), one documented rounding otherwise
+      params.angle = (params.angleDeg / 180) * Math.PI;
+      delete params.angleDeg;
+    }
+    const piece = { primitive, params };
     if (atRaw) {
       const at = atRaw.split(/\s*,\s*/).map(Number);
       if (at.length === 3 && at.every((v) => Number.isFinite(v))) piece.at = at;

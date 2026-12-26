@@ -260,6 +260,23 @@ async function main() {
     if (!lsupGcode.includes('G1')) throw new Error('extruded profile produced no extrusion moves');
     done('extruded profiles slice with exact support columns — kernel and slicer compose');
 
+    // partial-angle revolution exact through the real engine path: half-cylinder volume matches
+    // the independent polygonal-half-disk closed form at machine epsilon, watertight end caps,
+    // over-2pi refuses honestly — the kernel's second primitive completed
+    const halfcyl = agency.fabrication.generate({
+      spec: [{ primitive: 'revolve', params: { points: [[0, 0], [5, 0], [5, 8], [0, 8]], segments: 16, angle: Math.PI } }],
+      title: 'verifier-halfcyl-proof', register: false, actor: 'operator',
+    });
+    const closedHalf = 8 * (16 / 2) * 25 * Math.sin(Math.PI / 16);
+    if (Math.abs(halfcyl.analysis.volume / closedHalf - 1) > 1e-12) throw new Error(`half-cylinder volume ratio ${halfcyl.analysis.volume / closedHalf} vs closed form — partial revolution inexact`);
+    if (!halfcyl.analysis.watertight) throw new Error('partial revolution not watertight — end caps broken');
+    let refused = false;
+    try {
+      agency.fabrication.generate({ spec: [{ primitive: 'revolve', params: { points: [[0, 0], [5, 0], [5, 8], [0, 8]], segments: 16, angle: 7 } }], title: 'x', register: false, actor: 'operator' });
+    } catch (e) { refused = /overlapping sweeps double-cover/.test(e.message); }
+    if (!refused) throw new Error('over-2pi sweep did not refuse honestly');
+    done('partial-angle revolution exact through the engine — half-cylinder matches closed form at machine epsilon, watertight end caps, over-2pi refuses');
+
     // hole-bearing profiles exact through the real engine path: canonical washer volume
     // exactly (outer-inner) x height — bridging and containment validation executed
     const washer = agency.fabrication.generate({

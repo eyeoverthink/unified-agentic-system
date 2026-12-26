@@ -292,14 +292,17 @@ artifact: ${res.filePath}`);
     }
   }
 
-  function gridOfClick(evt) {
+  function gridOfClickRaw(evt) {
     const canvas = container.querySelector('#sch-canvas');
     const rect = canvas.getBoundingClientRect();
     const bx = (evt.clientX - rect.left) * (canvas.width / rect.width);
     const by = (evt.clientY - rect.top) * (canvas.height / rect.height);
     const t = fitTransform(schState.layout, canvas.width, canvas.height);
-    const [fx, fy] = invertTransform(t, bx, by);
-    return snapToGrid(fx, fy);
+    return invertTransform(t, bx, by);
+  }
+
+  function gridOfClick(evt) {
+    return snapToGrid(...gridOfClickRaw(evt));
   }
 
   function wireClick(evt) {
@@ -347,6 +350,58 @@ artifact: ${res.filePath}`);
     redrawSchWithOverlay();
   }
 
+  // --- deletion exact: hit-testing in grid space, document mutation byte-verified ------------
+  // components hit within their pin-extent box (+-2.5 grid units of center covers the +-2 pins);
+  // wires hit within half a cell point-to-segment distance. components test first — they draw
+  // on top (disclosed precedence). empty clicks disclose honestly and mutate nothing.
+  function pointSegDistance(px, py, ax, ay, bx, by) {
+    const dx = bx - ax; const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    const cx = ax + t * dx; const cy = ay + t * dy;
+    return Math.hypot(px - cx, py - cy);
+  }
+
+  function deleteClick(evt) {
+    if (!schState.layout) return;
+    const [gx, gy] = gridOfClick(evt);
+    const [fxRaw, fyRaw] = gridOfClickRaw(evt); // unsnapped exact — hit-testing uses sub-grid precision
+    let doc;
+    try { doc = JSON.parse(container.querySelector('#sch-json')?.value || ''); } catch { setOutput('schematic JSON does not parse — fix it before deleting'); return; }
+    const pill = container.querySelector('#sch-place-result');
+    // precedence exact: wires within tight tolerance first — thin precise targets demand precision
+    // and a click exactly on a segment intends the wire; then component boxes — large forgiving
+    // targets for coarse clicks. Deterministic and disclosed.
+    let bestWire = -1; let bestDist = Infinity;
+    (doc.wires || []).forEach((wire, wi) => {
+      for (let i = 1; i < wire.points.length; i++) {
+        const [ax, ay] = wire.points[i - 1]; const [bx, by] = wire.points[i];
+        const d = pointSegDistance(fxRaw, fyRaw, ax, ay, bx, by);
+        if (d < bestDist) { bestDist = d; bestWire = wi; }
+      }
+    });
+    if (bestWire >= 0 && bestDist <= 0.35) {
+      const removed = doc.wires.splice(bestWire, 1)[0];
+      container.querySelector('#sch-json').value = JSON.stringify(doc, null, 2);
+      if (pill) pill.innerHTML = `<span class="sky-pill">deleted wire (${removed.points.length} vertices) exactly — document updated</span>`;
+      renderSchematic();
+      return;
+    }
+    let hitComp = null;
+    for (const comp of doc.components || []) {
+      if (Math.abs(fxRaw - comp.x) <= 2.5 && Math.abs(fyRaw - comp.y) <= 2.5) { hitComp = comp; break; }
+    }
+    if (hitComp) {
+      doc.components = doc.components.filter((c) => c.id !== hitComp.id);
+      container.querySelector('#sch-json').value = JSON.stringify(doc, null, 2);
+      if (pill) pill.innerHTML = `<span class="sky-pill">deleted ${hitComp.id} exactly — document updated</span>`;
+      renderSchematic();
+      return;
+    }
+    if (pill) pill.innerHTML = `<span class="sky-pill">nothing at (${gx}, ${gy}) within hit distance — no deletion, document untouched</span>`;
+  }
+
   function setSchMode(mode) {
     schState.mode = mode;
     if (mode !== 'wire' && schState.wire) cancelWire();
@@ -354,6 +409,8 @@ artifact: ${res.filePath}`);
     const wireBtn = container.querySelector('#sch-mode-wire');
     if (placeBtn) placeBtn.classList.toggle('at-primary', mode === 'place');
     if (wireBtn) wireBtn.classList.toggle('at-primary', mode === 'wire');
+    const deleteBtn = container.querySelector('#sch-mode-delete');
+    if (deleteBtn) deleteBtn.classList.toggle('at-primary', mode === 'delete');
   }
 
   function schematicClick(evt) {
@@ -361,6 +418,7 @@ artifact: ${res.filePath}`);
     const raw = container.querySelector('#sch-json')?.value;
     if (!canvas || !raw?.trim() || !schState.layout) return;
     if (schState.mode === 'wire') { wireClick(evt); return; }
+    if (schState.mode === 'delete') { deleteClick(evt); return; }
     let doc;
     try { doc = JSON.parse(raw); } catch { setOutput('schematic JSON does not parse — fix it before placing'); return; }
     const type = container.querySelector('#sch-place-type')?.value || 'resistor';
@@ -616,9 +674,10 @@ R2 out 0 2k</textarea></label>
               <button id="sch-solve" data-ckt-busy class="at-primary">solve schematic DC</button>
             </div>
             <div class="sky-row" style="align-items:center;gap:8px;flex-wrap:wrap">
-              <span class="sky-pill warn">editing exact: placement + wire routing — dragging, deletion not yet built</span>
+              <span class="sky-pill warn">editing exact: placement + wire routing + deletion — dragging not yet built</span>
               <button id="sch-mode-place" data-ckt-busy type="button" class="at-primary">place</button>
               <button id="sch-mode-wire" data-ckt-busy type="button">wire</button>
+              <button id="sch-mode-delete" data-ckt-busy type="button">delete</button>
               <button id="sch-wire-end" data-ckt-busy type="button">end wire</button>
               <button id="sch-wire-cancel" data-ckt-busy type="button">cancel wire</button>
               <select id="sch-place-type" data-ckt-busy>
@@ -670,6 +729,7 @@ R2 out 0 2k</textarea></label>
     container.querySelector('#sch-place-rot')?.addEventListener('click', cycleRotation);
     container.querySelector('#sch-mode-place')?.addEventListener('click', () => setSchMode('place'));
     container.querySelector('#sch-mode-wire')?.addEventListener('click', () => setSchMode('wire'));
+    container.querySelector('#sch-mode-delete')?.addEventListener('click', () => setSchMode('delete'));
     container.querySelector('#sch-wire-end')?.addEventListener('click', endWire);
     container.querySelector('#sch-wire-cancel')?.addEventListener('click', cancelWire);
     container.querySelector('#sch-canvas')?.addEventListener('keydown', (evt) => {

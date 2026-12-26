@@ -17,7 +17,7 @@ KiCad-compatible netlist export. Milestones 30–37.
 > initialization documented, never a gmin hack that would perturb the answer).
 > CMOS logic is exact: inverter transfer symmetry at machine epsilon, logic levels
 > restore to the rails exactly. No PCB layout; schematic synthesis exact since milestone 51
-> (byte-deterministic netlists from grid schematics, canvas visualization byte-verified, click-to-place and wire routing exact — dragging/deletion are the remaining gaps, not connectivity, rendering, placement, or routing).
+> (byte-deterministic netlists from grid schematics, canvas visualization byte-verified, placement/routing/deletion exact — dragging is the remaining gap).
 > Small-signal AC linearizes nonlinear elements at the exact operating point —
 > the parameters ARE the converged Newton companion coefficients, exact arithmetic;
 > the gain equals the large-signal finite-difference truth at machine epsilon.
@@ -92,7 +92,7 @@ honesty recorded in the artifact itself.
 
 ## Verification
 
-`npm run verify:circuit` — 44 browser proof points. Lane in the full matrix.
+`npm run verify:circuit` — 45 browser proof points. Lane in the full matrix.
 
 ## Ideal op-amps (milestone 38)
 
@@ -171,4 +171,11 @@ single-vertex wire refuses with the reason. Verified non-circularly end-to-end: 
 wiring it parallel to the divider's lower leg shifts the midpoint from exactly 5 to exactly 10/3 —
 editing interactions produce correct physics or nothing.
 
-Remaining gaps, honestly: dragging and deletion. Placement and routing are exact.
+**Deletion is exact** (milestone 55): delete mode hit-tests in grid space at sub-cell precision —
+wires within tight tolerance (0.35 cells) win first because thin precise targets demand precision
+and a click exactly on a segment intends the wire; component pin-extent boxes catch coarse clicks.
+Verified non-circularly by physics restoration: deleting the parallel-link wire at its segment
+midpoint returns the divider midpoint to exactly 5; component deletion is precise (R4 dies, R3
+untouched); empty-space clicks disclose and mutate nothing.
+
+Remaining gap, honestly: dragging. Placement, routing and deletion are exact.

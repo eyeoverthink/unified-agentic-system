@@ -716,6 +716,72 @@ async function main() {
     if (docKb.wires.length !== docWired.wires.length + 1) throw new Error('keyboard wire count wrong');
     done(`wire routing exact: diagonal click bends deterministically at (6,4), vertices byte-exact, wired R3 parallel shifts midpoint to exactly 10/3 within machine epsilon (non-circular physics), cancel byte-honest, single-vertex refuses, Enter-key path exact`);
 
+    // ---------- deletion phase: hit-testing exact, physics restoration proof ----------
+    // the keyboard wire at x=10 extended the layout bounds, shifting the fit padding — so this phase
+    // recomputes the transform from the CURRENT document before every click: independent fit arithmetic
+    // (component extents padded by 3, wire vertices exact — the documented kernel rule). Self-adjusting,
+    // non-circular: any inversion error misplaces the click and the hit-test misses.
+    const clickGridFresh = async (gx, gy) => {
+      const docNow = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
+      let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+      const eat = (x, y) => { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); };
+      for (const c of docNow.components) { eat(c.x - 3, c.y - 3); eat(c.x + 3, c.y + 3); }
+      for (const w of docNow.wires || []) for (const pt of w.points) eat(pt[0], pt[1]);
+      const spanX = Math.max(1e-9, maxX - minX); const spanY = Math.max(1e-9, maxY - minY);
+      const scale = Math.min(592 / spanX, 372 / spanY);
+      const padX = (592 - spanX * scale) / 2; const padY = (372 - spanY * scale) / 2;
+      const bx = 24 + (gx - minX) * scale + padX;
+      const by = 420 - (24 + (gy - minY) * scale + padY);
+      await evaluate(cdp, `(() => {
+        const c = document.getElementById('sch-canvas');
+        const r = c.getBoundingClientRect();
+        const cx = r.left + (${bx}) * (r.width / c.width);
+        const cy = r.top + (${by}) * (r.height / c.height);
+        c.dispatchEvent(new MouseEvent('click', { clientX: cx, clientY: cy, bubbles: true }));
+        return true;
+      })()`);
+    };
+    await clickWhenReady(cdp, `#sch-mode-delete`);
+    // 1. PHYSICS RESTORATION: delete the parallel-link wire by clicking its horizontal segment midpoint
+    //    (5,4) — the midpoint must return from 10/3 to exactly 5
+    const wiresPreDel = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`)).wires.length;
+    await clickGridFresh(5, 4);
+    await sleep(400);
+    const docDelWire = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
+    if (docDelWire.wires.length !== wiresPreDel - 1) throw new Error('parallel-link wire not deleted on segment midpoint click');
+    if (docDelWire.wires.some((w) => JSON.stringify(w.points) === JSON.stringify([[4, 4], [6, 4], [6, 6]]))) {
+      throw new Error('the wrong wire survived — hit-test deleted something else');
+    }
+    await evaluate(cdp, `document.getElementById('sch-solve-result').innerHTML = ''`);
+    await clickWhenReady(cdp, `#sch-solve`);
+    const restoredRows = await waitFor(cdp, `document.querySelector('[data-role="sch-node"] [data-role="sch-voltage"]')`, 8000);
+    if (!restoredRows) throw new Error('post-deletion solve did not render');
+    const rowsJson2 = await evaluate(cdp, `JSON.stringify(Array.from(document.querySelectorAll('[data-role="sch-node"]')).map((r) => [r.getAttribute('data-node'), parseFloat(r.querySelector('[data-role="sch-voltage"]')?.textContent)]))`);
+    const rows2 = JSON.parse(rowsJson2);
+    const midRow2 = rows2.find(([, vv]) => vv !== 0 && vv !== 10);
+    if (!midRow2 || midRow2[1] !== 5) throw new Error(`midpoint after deletion ${midRow2?.[1]} != exactly 5 — deletion physics restoration broken`);
+    // 2. component deletion exact: click R4 center — R4 gone, everything else stays
+    const compsPreDel = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`)).components.length;
+    await clickGridFresh(3, 10);
+    await sleep(400);
+    const docDelComp = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
+    if (docDelComp.components.length !== compsPreDel - 1) throw new Error('component count did not drop by exactly one');
+    if (docDelComp.components.some((c) => c.id === 'R4')) throw new Error('R4 survived its own deletion click');
+    if (!docDelComp.components.some((c) => c.id === 'R3')) throw new Error('R3 wrongly deleted — hit-test precision broken');
+    // 3. wire deletion on the keyboard wire — vertical segment midpoint (10,4)
+    await clickGridFresh(10, 4);
+    await sleep(400);
+    const docDelKb = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
+    if (docDelKb.wires.length !== wiresPreDel - 2) throw new Error('keyboard wire not deleted');
+    if (docDelKb.wires.length !== 4) throw new Error(`wire count ${docDelKb.wires.length} != canonical 4 after both deletions`);
+    // 4. empty-space honesty: click empty position — document byte-identical, nothing deleted
+    const docPreEmpty = await evaluate(cdp, `document.getElementById('sch-json').value`);
+    await clickGridFresh(-2, 12);
+    await sleep(300);
+    const docPostEmpty = await evaluate(cdp, `document.getElementById('sch-json').value`);
+    if (docPostEmpty !== docPreEmpty) throw new Error('empty-space click mutated the document — deletion honesty broken');
+    done(`deletion exact: parallel-link wire deleted at segment midpoint restoring midpoint to exactly 5 (physics restoration, non-circular), R4 component deleted precisely (R3 untouched), keyboard wire deleted at (10,4), empty-space clicks byte-honest`);
+
     console.log(`\nverify-circuit: PASS — ${verified.length} proof points`);
     process.exitCode = 0;
   } catch (e) {

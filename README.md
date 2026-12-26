@@ -302,6 +302,10 @@ This list is part of the honesty contract: if it is not here and not in the veri
 
 Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`) evidence IDs are documented in [`docs/R1_SUBSYSTEM_INVENTORY.md`](docs/R1_SUBSYSTEM_INVENTORY.md).
 
+### 30. Webview Reader — deterministic scraping, exact history, byte-exact downloads
+
+**Webview Reader** is the deterministic reading/scraping lane, complementing the CDP automation browser (Skydive/browser-cdp) with extraction that needs no browser process at all. Extraction is byte-deterministic — identical page bytes produce byte-identical extraction JSON — with title, meta, headings, links, images, and text in strict document order. History is an exact state machine: back/forward index semantics, navigation after back truncates forward entries (textbook behavior, byte-verified). Scraping is side-effect-free structured data; downloads land as sha256 content-addressed artifacts verified byte-identical on disk. The honest boundary is disclosed in the surface chrome itself: a reading view, **not a pixel rendering engine** — no CSS layout, no JavaScript execution. Agents drive the same lane through `webview_*` tools. The stale-async clobbering class (concurrent fetch overwriting newer state) is generation-guarded — caught and fixed during milestone verification.
+
 ### Devin Subsystems (`D1`–`D10`)
 
 | ID | Capability | Clean-Room Module(s) | Rubric |

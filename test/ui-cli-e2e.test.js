@@ -200,9 +200,9 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
     assert.equal(rootRes.status, 200);
     assert.match(rootRes.text, /<html/i);
 
-    // 5. All 35 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
+    // 5. All 36 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
     const compFiles = fs.readdirSync(path.join(ROOT, 'web', 'components')).filter((f) => f.endsWith('.js')).sort();
-    assert.equal(compFiles.length, 35);
+    assert.equal(compFiles.length, 36);
 
     const shim = createDomShim();
     const prevDoc = globalThis.document;

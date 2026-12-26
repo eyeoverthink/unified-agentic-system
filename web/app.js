@@ -11,6 +11,7 @@ import { renderAgentsTeaching } from './components/agents-teaching.js';
 import { renderMediaHub } from './components/media-hub.js';
 import { renderWeightsTraining } from './components/weights-training.js';
 import { renderFeedsHub } from './components/feeds-hub.js';
+import { renderWebviewHub } from './components/webview-hub.js';
 import { renderCreationsHub } from './components/creations-hub.js';
 import { renderCompanionHub } from './components/companion-hub.js';
 import { renderOuroborosHub } from './components/ouroboros-hub.js';
@@ -240,6 +241,7 @@ function renderActiveTab() {
     media: () => renderMediaHub(document.getElementById('view-media'), { state, api, onRefresh: refreshAll }),
     weights: () => renderWeightsTraining(document.getElementById('view-weights'), { state, api, onRefresh: refreshAll }),
     feeds: () => renderFeedsHub(document.getElementById('view-feeds'), { state, api, onRefresh: refreshAll }),
+    webview: () => renderWebviewHub(document.getElementById('view-webview'), { state, api, onRefresh: refreshAll }),
     creations: () => renderCreationsHub(document.getElementById('view-creations'), { state, api, onRefresh: refreshAll }),
     companion: () => renderCompanionHub(document.getElementById('view-companion'), { state, api, onRefresh: refreshAll }),
     ouroboros: () => renderOuroborosHub(document.getElementById('view-ouroboros'), { state, api, onRefresh: refreshAll }),

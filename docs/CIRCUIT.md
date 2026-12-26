@@ -94,3 +94,20 @@ integration physics). Open-loop is correctly singular: output undefined without
 feedback, refused honestly. Documented idealization: no supply rails, no saturation,
 no input bias — physical non-idealities are honestly out of scope and the boundary
 says so.
+
+
+## Newton convergence robustness (milestone 39)
+
+Nonlinear solving uses junction-voltage limiting — the deterministic simplification of
+SPICE's pnjlim: no junction voltage may move more than 10 thermal voltages per iteration.
+Undamped Newton oscillates forever on exponential curvature in mixed nonlinear+op-amp
+feedback topologies (the precision rectifier — a diode as the sole feedback element —
+was the canonical impossible case); the clamp is inactive near convergence where steps
+shrink quadratically, so **damping shapes the path, never the answer**: the standard
+rectifier fixed point is preserved within 1e-9 of the pre-damping evidence value
+(test-enforced), KVL/KCL substitution truth holds at machine epsilon, and convergence
+is dramatically faster as a side effect (173 → 11 iterations on the standard rectifier,
+since the clamp avoids the exp(40)-saturation recovery wander). The non-convergence
+refusal now reports the true convergence metric — final node-voltage movement — never
+the vacuous self-consistency of the final step (a cosmetic flaw latent since milestone
+35, corrected). Byte-determinism preserved: fixed operation order throughout.

@@ -7,6 +7,9 @@
 // (simplified Ebers-Moll transport: ideal junctions, reverse beta 1, no parasitics)
 // via Newton-Raphson companion modeling — byte-deterministic, fixed operation order.
 // Transient: backward-Euler companion integration, first-order, dt documented per artifact.
+// Newton-Raphson with junction-voltage limiting (max 10 thermal voltages per junction per
+// iteration — deterministic damping that shapes the path never the fixed point): mixed
+// nonlinear+op-amp feedback topologies (precision rectifier) converge exactly.
 // No PNP, no PCB layout. Refuses what it cannot solve exactly.
 
 export class CircuitError extends Error {}
@@ -294,36 +297,52 @@ export function solveDc(netlistText) {
     const tstate = new Map(transistors.map((q) => [q.name, { vbe: 0, vbc: 0 }]));
     let prev = null;
     const MAX_ITER = 1000;
+    // junction-voltage limiting (the deterministic simplification of SPICE's pnjlim):
+    // per iteration, no junction voltage may move more than 10 thermal voltages — the
+    // exponential's curvature beyond that scale makes undamped Newton overshoot into
+    // oscillation, the classical instability. The clamp is inactive near convergence
+    // (steps shrink quadratically), so the fixed point is exactly the undamped one —
+    // damping shapes the path, never the answer. Fixed operation order, byte-deterministic.
+    const limitStep = (raw, old, scale) => {
+      const lim = 10 * scale;
+      const delta = raw - old;
+      if (delta > lim) return old + lim;
+      if (delta < -lim) return old - lim;
+      return raw;
+    };
+    let lastDelta = Infinity;
     for (; iterations < MAX_ITER; iterations++) {
       x = solveStamped(state, tstate);
       for (const q of transistors) {
         const vb = isGround(q.b) ? 0 : x[nodeIndex.get(q.b)];
         const ve = isGround(q.c) ? 0 : x[nodeIndex.get(q.c)];
         const vc = isGround(q.a) ? 0 : x[nodeIndex.get(q.a)];
-        tstate.set(q.name, { vbe: vb - ve, vbc: vb - vc });
+        const prev2 = tstate.get(q.name) ?? { vbe: 0, vbc: 0 };
+        tstate.set(q.name, {
+          vbe: limitStep(vb - ve, prev2.vbe, VT),
+          vbc: limitStep(vb - vc, prev2.vbc, VT),
+        });
       }
       let maxDelta = 0;
       const next = new Map();
       for (const d of diodes) {
         const va = isGround(d.a) ? 0 : x[nodeIndex.get(d.a)];
         const vb = isGround(d.b) ? 0 : x[nodeIndex.get(d.b)];
-        next.set(d.name, va - vb);
+        const raw = va - vb;
+        next.set(d.name, limitStep(raw, state.get(d.name) ?? 0, d.emissionN * VT));
       }
       if (prev != null) {
         for (let i = 0; i < n; i++) maxDelta = Math.max(maxDelta, Math.abs(x[i] - prev[i]));
+        lastDelta = maxDelta;
         if (maxDelta < 1e-9) { iterations++; break; }
       }
       for (const [k, v] of next) state.set(k, v);
       prev = x;
     }
     if (iterations >= MAX_ITER) {
-      const res = prev ? Math.max(...diodes.map((d) => {
-        const va = isGround(d.a) ? 0 : x[nodeIndex.get(d.a)];
-        const vb = isGround(d.b) ? 0 : x[nodeIndex.get(d.b)];
-        const nvt = d.emissionN * VT;
-        return Math.abs((va - vb) - (state.get(d.name) ?? 0));
-      })) : Infinity;
-      throw new CircuitError(`nonlinear solve did not converge in ${MAX_ITER} iterations (residual ${res}) — honest refusal rather than an approximate operating point presented as exact`);
+      // the honest residual is the final node-voltage movement — the actual convergence
+      // metric — never a vacuous self-consistency of the last state update
+      throw new CircuitError(`nonlinear solve did not converge in ${MAX_ITER} iterations (final node-voltage movement ${lastDelta} — the true convergence metric) — honest refusal rather than an approximate operating point presented as exact`);
     }
   }
 
@@ -688,17 +707,29 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
         for (let i = 0; i < n; i++) maxDelta = Math.max(maxDelta, Math.abs(x[i] - prev[i]));
       }
       // update nonlinear state from this iteration before the convergence verdict —
-      // the next iteration (if any) linearizes at the newest point, fixed order
+      // the next iteration (if any) linearizes at the newest point, fixed order.
+      // junction-voltage limiting exactly as in the DC solver: max 10 thermal voltages
+      // of movement per junction per iteration — path damping, fixed point untouched.
       for (const d of diodes) {
         const va = isGround(d.a) ? 0 : x[nodeIndex.get(d.a)];
         const vb = isGround(d.b) ? 0 : x[nodeIndex.get(d.b)];
-        dState.set(d.name, va - vb);
+        const raw = va - vb;
+        const old = dState.get(d.name) ?? 0;
+        const lim = 10 * d.emissionN * VT;
+        const delta = raw - old;
+        dState.set(d.name, delta > lim ? old + lim : delta < -lim ? old - lim : raw);
       }
       for (const q of transistors) {
         const vb = isGround(q.b) ? 0 : x[nodeIndex.get(q.b)];
         const ve = isGround(q.c) ? 0 : x[nodeIndex.get(q.c)];
         const vc = isGround(q.a) ? 0 : x[nodeIndex.get(q.a)];
-        tState.set(q.name, { vbe: vb - ve, vbc: vb - vc });
+        const prev2 = tState.get(q.name) ?? { vbe: 0, vbc: 0 };
+        const limT = 10 * VT;
+        const cl = (raw, old) => {
+          const delta = raw - old;
+          return delta > limT ? old + limT : delta < -limT ? old - limT : raw;
+        };
+        tState.set(q.name, { vbe: cl(vb - ve, prev2.vbe), vbc: cl(vb - vc, prev2.vbc) });
       }
       if (prev != null && maxDelta < 1e-9) { iterations++; break; }
       prev = x;

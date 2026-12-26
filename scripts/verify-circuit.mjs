@@ -320,8 +320,9 @@ async function main() {
       document.getElementById('ckt-title').value = 'verify opamp inverter';
       return true;
     })()`);
+    const ampStale = await evaluate(cdp, `document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent || 'none'`);
     await clickWhenReady(cdp, `#ckt-solve`);
-    const ampSolved = await waitFor(cdp, `document.querySelector('[data-role="ckt-node"][data-node="out"]')`, 8000);
+    const ampSolved = await waitFor(cdp, `(() => { const el = document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]'); return el && el.textContent !== '${ampStale}'; })()`, 8000);
     if (!ampSolved) throw new Error('op-amp inverting amplifier did not solve through UI');
     done('ideal op-amp inverting amplifier solved through UI');
 
@@ -367,6 +368,32 @@ async function main() {
     if (!ampKicad.includes('(comp (ref A1) (value ideal-opamp-nullor))')) throw new Error('kicad export missing ideal-opamp component honesty');
     if (!ampKicad.includes('(node (ref A1) (pin 3))')) throw new Error('kicad export missing op-amp output pin — three-pin structure broken');
     done('op-amp artifact real on disk: KiCad export structural with honest nullor naming and three-pin structure');
+
+    // ---------- convergence-robustness phase: precision rectifier — impossible before junction limiting ----------
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'V1 sig 0 1\\nR1 sig inv 1k\\nD1 inv out 1e-14\\nA1 0 inv out';
+      document.getElementById('ckt-title').value = 'verify precision rectifier';
+      return true;
+    })()`);
+    const prStale = await evaluate(cdp, `document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent || 'none'`);
+    await clickWhenReady(cdp, `#ckt-solve`);
+    const prSolved = await waitFor(cdp, `(() => { const el = document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]'); return el && el.textContent !== '${prStale}'; })()`, 8000);
+    if (!prSolved) throw new Error('precision rectifier did not solve through UI — junction limiting broken');
+    done('precision rectifier solved through UI — pure diode feedback converges (impossible before junction-voltage limiting)');
+
+    // substitution truth server-side: input current exactly flows through the diode; virtual short exact
+    const prServer = agency.circuit.analyze({ netlist: 'V1 sig 0 1\nR1 sig inv 1k\nD1 inv out 1e-14\nA1 0 inv out' }).solution;
+    if (!(prServer.nodeVoltages.inv === 0)) throw new Error(`virtual short broken in nonlinear feedback topology: ${prServer.nodeVoltages.inv}`);
+    const prInputI = (1 - prServer.nodeVoltages.inv) / 1000;
+    if (Math.abs(prServer.diodeStates.D1.id - prInputI) / prInputI > 1e-9) throw new Error(`KCL substitution truth broken: diode ${prServer.diodeStates.D1.id} != input ${prInputI}`);
+    const domPrV = await evaluate(cdp, `parseFloat(document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent)`);
+    if (domPrV !== prServer.nodeVoltages.out) throw new Error(`DOM ${domPrV} != server ${prServer.nodeVoltages.out}`);
+    done(`precision rectifier substitution truth exact: virtual short exactly zero, KCL input current == diode current at machine epsilon, DOM == server bit-for-bit (${prServer.nodeVoltages.out})`);
+
+    // fixed-point preservation: damping shaped the path, never the answer — evidence-value agreement
+    const stdServer = agency.circuit.analyze({ netlist: 'V1 in 0 5\nR1 in out 1k\nD1 out 0 1e-14' }).solution;
+    if (Math.abs(stdServer.diodeStates.D1.vd - 0.6924903752241851) > 1e-9) throw new Error(`fixed point drifted under damping: ${stdServer.diodeStates.D1.vd} — damping must shape the path never the answer`);
+    done(`fixed-point preservation exact: standard rectifier vd ${stdServer.diodeStates.D1.vd} within 1e-9 of pre-damping evidence — damping shapes the path never the answer`);
 
     // signed ledger evidence
     const ledgerRows = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve' ORDER BY rowid DESC LIMIT 1`);

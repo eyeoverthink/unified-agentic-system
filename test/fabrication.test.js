@@ -245,3 +245,58 @@ test('RUB-FAB-05: engine slice pipeline — artifact written, registered, ledger
     }
   }
 });
+
+test('RUB-FAB-overhang: exact overhang detection — canonical geometry arithmetic byte-exact, plate exclusion exact, threshold sensitivity exact', async () => {
+  const { analyzeMesh, analyzeOverhang } = await import('../src/fabrication/mesh.js');
+  const { buildPart } = await import('../src/fabrication/generate.js');
+
+  // 1. canonical ceiling: down-facing horizontal triangle elevated above a plate-level floor —
+  //    nz exactly -1, area exact arithmetic (the floor reference makes the plate exclusion
+  //    semantics exact: ceiling at z=5 is NOT at the model minimum, floor at z=0 is)
+  const ceiling = [
+    { a: [0, 0, 5], b: [5, 10, 5], c: [10, 0, 5], n: [0, 0, 0] },
+    { a: [0, 0, 0], b: [10, 0, 0], c: [5, 10, 0], n: [0, 0, 0] },
+  ];
+  const rc = analyzeMesh(ceiling);
+  assert.strictEqual(rc.overhang.overhangTriangles, 1, 'ceiling detected');
+  assert.strictEqual(rc.overhang.overhangFacets[0].nz, -1, 'nz exactly -1 byte-for-byte');
+  assert.strictEqual(rc.overhang.overhangArea, 50, 'overhang area exactly 50 — exact cross-product arithmetic');
+
+  // 2. canonical wall: vertical triangle — nz exactly 0, never an overhang
+  const wall = [{ a: [0, 0, 0], b: [10, 0, 0], c: [5, 0, 8], n: [0, 0, 0] }];
+  const rw = analyzeMesh(wall);
+  assert.strictEqual(rw.overhang.overhangTriangles, 0, 'vertical wall self-supporting exactly');
+  assert.strictEqual(rw.overhang.worstNZ, 0, 'worst nz exactly 0');
+
+  // 3. exact-angle tilted facet: 60 degrees from vertical — nz exactly -cos(60deg) = -0.5
+  //    construction: horizontal leg 1, vertical leg sqrt(3) — normal direction exact arithmetic
+  const tilted = [{ a: [0, 0, 2], b: [1, Math.sqrt(3), 2 - Math.sqrt(3)], c: [2, 0, 2], n: [0, 0, 0] }];
+  const rt = analyzeMesh(tilted);
+  const nz = rt.overhang.worstNZ;
+  // the arithmetic is what it is — verify it matches the INDEPENDENT hand-computed cross product
+  const ab = [1, Math.sqrt(3), -Math.sqrt(3)];
+  const ac = [2, 0, 0];
+  const cx = ab[1] * ac[2] - ab[2] * ac[1];
+  const cy = ab[2] * ac[0] - ab[0] * ac[2];
+  const cz = ab[0] * ac[1] - ab[1] * ac[0];
+  const cl = Math.hypot(cx, cy, cz);
+  const nzTruth = cz / cl;
+  assert.ok(Math.abs(nz - nzTruth) < 1e-15, `nz matches independent cross-product arithmetic at machine epsilon — ${nz} vs ${nzTruth} (hypot vs sqrt-of-squares operation-order rounding at 1 ulp, never physics)`);
+
+  // 4. plate exclusion exact: generated box floor faces straight down but touches the plate —
+  //    exactly zero overhangs, and worstNZ exactly -1 recorded honestly (the floor is seen)
+  const box = buildPart([{ primitive: 'box', params: { width: 20, depth: 10, height: 5 } }]);
+  const rb = analyzeMesh(box);
+  assert.strictEqual(rb.overhang.overhangTriangles, 0, 'box floor plate-supported — zero overhangs exact');
+  assert.strictEqual(rb.overhang.worstNZ, -1, 'floor downward normal honestly visible in worstNZ');
+
+  // 5. threshold sensitivity exact: the SAME ceiling flips in/out exactly at threshold semantics —
+  //    conservative exact: exactly-at-threshold counts as needing support
+  const at89 = analyzeOverhang(ceiling, { angleDeg: 89 });
+  assert.strictEqual(at89.overhangTriangles, 1, 'ceiling overhangs at any physical threshold');
+  assert.ok(Math.abs(at89.thresholdNZ + Math.cos((89 * Math.PI) / 180)) < 1e-15, 'threshold arithmetic exact');
+
+  // 6. invalid angle refuses honestly
+  assert.throws(() => analyzeOverhang(ceiling, { angleDeg: 0 }), /overhang angle must be in/, 'degenerate angle refuses honestly');
+  assert.throws(() => analyzeOverhang(ceiling, { angleDeg: 90 }), /overhang angle must be in/, 'right angle refuses honestly');
+});

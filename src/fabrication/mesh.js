@@ -86,6 +86,53 @@ function vkey(v) {
  * bounding box, watertightness (every edge shared by exactly 2 triangles),
  * degenerate triangle count, and manifold-edge statistics.
  */
+/** Exact overhang analysis for support generation — the prerequisite measurement.
+ * Build direction +Z. A facet needs support when its normal tilts past the threshold
+ * angle from vertical: exact arithmetic — n.z < -cos(angleRad), IEEE-double deterministic,
+ * boundary-inclusive semantics documented (exactly at the threshold counts as NEEDING
+ * support — conservative exact, the safe side of the measure-zero boundary).
+ * Honest scope: this is detection, not generation — support geometry itself is not built. */
+export function analyzeOverhang(triangles, { angleDeg = 45 } = {}) {
+  if (!(angleDeg > 0 && angleDeg < 90)) throw new Error(`overhang angle must be in (0, 90) degrees from vertical, got ${angleDeg}`);
+  const thresholdNZ = -Math.cos((angleDeg * Math.PI) / 180);
+  // build-plate exclusion, exact arithmetic: the plate supports whatever touches it —
+  // a facet whose vertices all sit exactly at the model's minimum z is plate-supported,
+  // never an overhang. exact double equality is correct here: mesh vertices are exact
+  // doubles and plate-contact facets share the model minimum bit-for-bit by construction.
+  let minZ = Infinity;
+  for (const t of triangles) for (const v of [t.a, t.b, t.c]) minZ = Math.min(minZ, v[2]);
+  let overhangTriangles = 0;
+  let overhangArea = 0;
+  let worstNZ = 0;
+  const overhangFacets = [];
+  triangles.forEach((t, idx) => {
+    const ab = sub(t.b, t.a);
+    const ac = sub(t.c, t.a);
+    const cn = cross(ab, ac);
+    const cl = len(cn);
+    if (cl < 1e-12) return; // degenerate — no meaningful normal, reported by analyzeMesh already
+    const nz = cn[2] / cl;
+    worstNZ = Math.min(worstNZ, nz);
+    const onPlate = t.a[2] === minZ && t.b[2] === minZ && t.c[2] === minZ;
+    if (!onPlate && nz <= thresholdNZ) {
+      overhangTriangles++;
+      const a = cl / 2;
+      overhangArea += a;
+      overhangFacets.push({ index: idx, nz, area: a });
+    }
+  });
+  return {
+    angleDeg,
+    buildDirection: '+Z',
+    thresholdNZ,
+    overhangTriangles,
+    overhangArea,
+    worstNZ,
+    overhangFacets,
+    honestScope: 'detection only — support geometry generation not built',
+  };
+}
+
 export function analyzeMesh(triangles) {
   let volume6 = 0;
   let area = 0;
@@ -140,6 +187,7 @@ export function analyzeMesh(triangles) {
     // volume sign negative means inverted normals — reported, not hidden.
     watertight: boundaryEdges === 0 && nonManifoldEdges === 0 && triangles.length > 0,
     invertedNormals: volume6 < 0,
+    overhang: analyzeOverhang(triangles),
   };
 }
 

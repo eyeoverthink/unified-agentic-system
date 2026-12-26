@@ -518,6 +518,31 @@ async function main() {
     if (!waveLedger[0].data.includes('backward') && !waveLedger[0].data.includes('sha256')) throw new Error('transient ledger evidence missing payload detail');
     done('signed ledger evidence present for circuit.solve, circuit.solve-ac, and circuit.solve-transient');
 
+    // schematic synthesis exact through the real API path — the connectivity kernel:
+    // canonical divider schematic synthesizes the golden netlist byte-for-byte and solves
+    // to the exact divider truth
+    const schRes = agency.circuit.solveSchematic({
+      schematic: {
+        components: [
+          { id: 'V1', type: 'vsource', x: 0, y: 4, value: 10 },
+          { id: 'R1', type: 'resistor', x: 4, y: 6, rotation: 0, value: 1000 },
+          { id: 'R2', type: 'resistor', x: 8, y: 4, rotation: 90, value: 1000 },
+          { id: 'G1', type: 'ground', x: 0, y: 0 },
+        ],
+        wires: [
+          { points: [[0, 6], [2, 6]] }, { points: [[6, 6], [8, 6]] },
+          { points: [[8, 2], [8, 0], [0, 0]] }, { points: [[0, 2], [0, 0]] },
+        ],
+      },
+      title: 'verifier-schematic-proof', register: false, actor: 'operator',
+    });
+    const synNet = schRes.schematic?.netlist || '';
+    if (!synNet.includes('R1 n1 n2 1000')) throw new Error(`synthesized netlist wrong topology: ${synNet.slice(0, 120)}`);
+    if (!synNet.includes('V1 n1 0 10')) throw new Error('source net missing from synthesis');
+    if (schRes.solution?.nodeVoltages?.n2 !== 5) throw new Error(`schematic divider midpoint not exactly 5: ${schRes.solution?.nodeVoltages?.n2}`);
+    if ((schRes.schematic?.warnings || []).length !== 0) throw new Error('canonical schematic should disclose zero warnings');
+    done('schematic synthesis exact through the API — byte-exact golden connectivity, divider midpoint exactly 5, warnings disclosed');
+
     console.log(`\nverify-circuit: PASS — ${verified.length} proof points`);
     process.exitCode = 0;
   } catch (e) {

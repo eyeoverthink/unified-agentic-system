@@ -16,7 +16,8 @@ KiCad-compatible netlist export. Milestones 30–37.
 > reverse operation by exact drain/source role swap, deterministic conducting-state
 > initialization documented, never a gmin hack that would perturb the answer).
 > CMOS logic is exact: inverter transfer symmetry at machine epsilon, logic levels
-> restore to the rails exactly. No PCB layout, no graphical schematic capture.
+> restore to the rails exactly. No PCB layout; schematic synthesis exact since milestone 51
+> (byte-deterministic netlists from grid schematics — the graphical canvas is the remaining gap, not the connectivity).
 > Small-signal AC linearizes nonlinear elements at the exact operating point —
 > the parameters ARE the converged Newton companion coefficients, exact arithmetic;
 > the gain equals the large-signal finite-difference truth at machine epsilon.

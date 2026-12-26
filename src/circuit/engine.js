@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { solveDc, solveAcSweep, solveTransient, parseNetlist, CircuitError , solveSmallSignalAcSweep } from './solver.js';
+import { synthesizeNetlist } from './schematic.js';
 import { nowIso, newId } from '../core/util.js';
 
 export class CircuitEngine {
@@ -78,6 +79,25 @@ export class CircuitEngine {
    *  reactive elements, Newton-Raphson per timestep for nonlinear ones. The waveform
    *  points are byte-deterministic; integration error is first-order and documented,
    *  never hidden — the artifact records dt and the integration method beside the data. */
+  /**
+   * Synthesize a netlist from a schematic document and solve it — exact connectivity,
+   * byte-deterministic. The schematic kernel discloses warnings (floating pins, missing
+   * ground) alongside the solution; they are evidence, never hidden.
+   */
+  solveSchematic({ schematic, analysis = 'dc', frequencies = null, dt = null, steps = null, title = null, register = true, actor = 'operator' } = {}) {
+    if (!schematic || typeof schematic !== 'object') throw new CircuitError('schematic document is required');
+    const syn = synthesizeNetlist(schematic);
+    const base = { title, register, actor };
+    let out;
+    if (analysis === 'dc') out = this.solve({ netlist: syn.netlist, ...base });
+    else if (analysis === 'transient') out = this.solveTransient({ netlist: syn.netlist, dt, steps, ...base });
+    else if (analysis === 'ac') out = this.solveAc({ netlist: syn.netlist, frequencies, ...base });
+    else if (analysis === 'ssac') out = this.solveSmallSignalAc({ netlist: syn.netlist, frequencies, ...base });
+    else throw new CircuitError(`unknown analysis "${analysis}" — dc/transient/ac/ssac are the solvable lanes`);
+    out.schematic = { warnings: syn.warnings, netlist: syn.netlist };
+    return out;
+  }
+
   solveTransient({ netlist, dt, steps, title = null, register = true, actor = 'operator' }) {
     if (!netlist || typeof netlist !== 'string') throw new CircuitError('netlist text is required');
     if (netlist.length > 200_000) throw new CircuitError('netlist too large — 200kB max');

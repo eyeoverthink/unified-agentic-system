@@ -81,4 +81,22 @@ export function registerCircuitTools(registry, { circuit }) {
     params: { type: 'object', properties: {} },
     run: () => circuit.capabilities(),
   });
+
+  reg({
+    name: 'circuit_solve_schematic',
+    description: 'Synthesize a byte-deterministic netlist from a schematic document and solve it — exact connectivity by union-find over coincident grid points (T-junctions exact, mid-wire crossings honestly non-connecting, rotation in exact 90-degree steps, reference designators are element names). Components: resistor/capacitor/inductor/vsource/isource/diode/npn/pnp/nmos/pmos/opamp/ground, pins on exact grid layouts. Returns the analysis result plus disclosed warnings (floating pins/missing ground reported, never hidden) and the synthesized netlist. Byte-verified at the CE stage: same-element-order handwritten netlists produce byte-identical operating points. The graphical canvas is the remaining gap — this is the exact connectivity kernel beneath it.',
+    params: {
+      type: 'object',
+      properties: {
+        schematic: { type: 'object', description: '{ components: [{ id, type, x, y, rotation?, value, params? }], wires: [{ points: [[x,y]...] }] } — axis-aligned polylines' },
+        analysis: { type: 'string', description: 'dc (default) | transient | ac | ssac' },
+        frequencies: { type: 'array', items: { type: 'number' }, description: 'Hz values for ac/ssac' },
+        dt: { type: 'number', description: 'timestep seconds for transient' },
+        steps: { type: 'number', description: 'step count for transient' },
+        title: { type: 'string' },
+      },
+      required: ['schematic'],
+    },
+    run: (p) => circuit.solveSchematic({ ...p, actor: 'agent' }),
+  });
 }

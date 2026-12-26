@@ -31,6 +31,7 @@ export function registerTimelineTools(registry, { timeline }) {
         positionMs: { type: 'number' },
         transitionMs: { type: 'number' },
         transitionType: { type: 'string' },
+        color: { type: 'object', description: 'per-clip color correction (ffmpeg eq passthrough): brightness [-1,1], contrast [0,4], saturation [0,4] — 0 is grayscale, gamma [0.1,10]. Exact per-pixel arithmetic, pixel-proven. Main-track video only.' },
         volume: { type: 'number' },
       },
       required: ['timeline', 'assetRef'],

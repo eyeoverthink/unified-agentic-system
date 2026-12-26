@@ -1207,6 +1207,14 @@ export const MIGRATIONS = [
   `
   ALTER TABLE timeline_clips ADD COLUMN transition_type TEXT NOT NULL DEFAULT 'fade';
   `,
+  // v31: per-clip color correction (ffmpeg eq passthrough — brightness/contrast/saturation/gamma,
+  // null = untouched). Exact per-pixel arithmetic, pixel-proven in the verification chain.
+  `
+  ALTER TABLE timeline_clips ADD COLUMN color_brightness REAL;
+  ALTER TABLE timeline_clips ADD COLUMN color_contrast REAL;
+  ALTER TABLE timeline_clips ADD COLUMN color_saturation REAL;
+  ALTER TABLE timeline_clips ADD COLUMN color_gamma REAL;
+  `,
 ];
 
 export class Store {

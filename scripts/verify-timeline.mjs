@@ -409,6 +409,47 @@ async function main() {
     if (!argvInPage) throw new Error('wipeleft xfade argv not visible in render provenance');
     done('wipeleft type in the exact ffmpeg argv provenance');
 
+    // ---------- COLOR CORRECTION PHASE: saturation=0 through the UI, grayscale pixel-proven ----------
+    const colorInputsPresent = await evaluate(cdp, `!!document.getElementById('tl-clip-cbright') && !!document.getElementById('tl-clip-csat')`);
+    if (!colorInputsPresent) throw new Error('color correction inputs missing in UI');
+    await evaluate(cdp, `(() => {
+      document.getElementById('tl-title').value = 'color-verify';
+      document.getElementById('tl-dims').value = '320x240@30';
+      return true;
+    })()`);
+    await evaluate(cdp, `document.querySelector('#view-timeline [data-action="create"]')?.click()`);
+    const colorCreated = await waitFor(cdp, `document.getElementById('tl-output')?.textContent.includes('color-verify')`, 8000);
+    if (!colorCreated) throw new Error('color timeline not created through UI');
+    await addDepthClip({ ...blank, 'tl-clip-track': 'video', 'tl-clip-ref': red, 'tl-clip-pos': '0', 'tl-clip-csat': '0', 'tl-clip-cbright': '' });
+
+    const beforeColor = new Set(fs.readdirSync(renderDir));
+    await evaluate(cdp, `document.querySelector('#view-timeline [data-action="render"]')?.click()`);
+    let colorRenders = [];
+    const colorDeadline = Date.now() + 45000 * SCALE;
+    while (Date.now() < colorDeadline) {
+      colorRenders = fs.readdirSync(renderDir).filter((f) => f.endsWith('.mp4') && !beforeColor.has(f) && !beforeWipe.has(f));
+      if (colorRenders.length) {
+        const p0 = (await import('node:path')).join(renderDir, colorRenders[0]);
+        const s1 = fs.statSync(p0).size;
+        await sleep(600);
+        const s2 = fs.statSync(p0).size;
+        if (s1 === s2 && s1 > 1000) break;
+      }
+      await sleep(400);
+    }
+    if (!colorRenders.length) throw new Error('color render artifact never appeared');
+    const colorFile = (await import('node:path')).join(renderDir, colorRenders[0]);
+    const colorRaw = execFileSync('ffmpeg', ['-y', '-ss', '0.5', '-i', colorFile, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { stdio: 'pipe', maxBuffer: 32 * 1024 * 1024 });
+    const ci = (120 * 320 + 160) * 3;
+    const cp = { r: colorRaw[ci], g: colorRaw[ci + 1], b: colorRaw[ci + 2] };
+    if (!(Math.abs(cp.r - cp.g) < 12 && Math.abs(cp.g - cp.b) < 12)) throw new Error(`saturation=0 through the UI did not render gray — color grading unproven: ${JSON.stringify(cp)}`);
+    if (!(cp.r > 30 && cp.r < 150)) throw new Error(`gray level outside red-luma region: ${JSON.stringify(cp)}`);
+    done(`color byte proof: saturation=0 red renders gray (${cp.r},${cp.g},${cp.b}) — r/g/b collapse within tolerance, exact per-pixel arithmetic`);
+
+    const eqInPage = await evaluate(cdp, `document.body.innerText.includes('eq=saturation=0')`);
+    if (!eqInPage) throw new Error('eq fragment not visible in render provenance');
+    done('eq fragment in the exact ffmpeg argv provenance');
+
     // ledger evidence
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'media.timeline%'").map((r) => r.kind));
     if (!kinds.has('media.timeline.create') || !kinds.has('media.timeline.render.done')) {
@@ -419,7 +460,7 @@ async function main() {
     console.log(JSON.stringify({
       ok: true,
       verified,
-      honesty: 'The render is real ffmpeg filter_complex compilation: frame colors byte-verified at mathematically exact positions including the purple crossfade midpoint, and the duration probe matches the compiler math independently. PiP overlays, drawtext titles, exact speed ramps, and typed transitions are now real and byte-proven (blue/red pixel separation inside and outside the overlay window, font-rendered text pixels, zero-delta speed math, wipe directional geometry distinct from fade uniform blend). The lane is still honestly not a full NLE — no effects beyond compositing, keyframes, or scrubbing — and overlapping main-track video is refused with the reason rather than mis-rendered.',
+      honesty: 'The render is real ffmpeg filter_complex compilation: frame colors byte-verified at mathematically exact positions including the purple crossfade midpoint, and the duration probe matches the compiler math independently. PiP overlays, drawtext titles, exact speed ramps, and typed transitions are now real and byte-proven (blue/red pixel separation inside and outside the overlay window, font-rendered text pixels, zero-delta speed math, wipe directional geometry distinct from fade uniform blend, saturation=0 grayscale pixel-proven). The lane is still honestly not a full NLE — no effects beyond compositing, keyframes, or scrubbing — and overlapping main-track video is refused with the reason rather than mis-rendered.',
     }, null, 2));
   } catch (error) {
     console.error(`verify-timeline: FAIL — ${error.message}`);

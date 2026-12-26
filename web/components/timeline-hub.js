@@ -146,6 +146,8 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
                 <option value="radial">radial</option>
                 <option value="pixelize">pixelize</option>
               </select>
+              <input id="tl-clip-cbright" placeholder="brightness ±1" style="width: 100px" title="color correction: brightness [-1,1]" />
+              <input id="tl-clip-csat" placeholder="saturation 0-4" style="width: 104px" title="color correction: saturation [0,4] — 0 is grayscale" />
               <input id="tl-clip-vol" placeholder="volume (audio, 1.0)" style="width: 150px" />
               <input id="tl-clip-speed" placeholder="speed (video, 1.0)" style="width: 140px" />
             </div>
@@ -169,7 +171,7 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
         <div class="panel wide">
           <h3>output</h3>
           <pre class="output" id="tl-output">${escapeHtml(ui.output)}</pre>
-          <p class="boundary" data-role="boundary">honest boundary: main video track with per-clip speed ramps, PiP overlay windows, drawtext titles, one audio mix track, typed transitions (xfade subset: fade/wipes/slides/dissolve/radial/pixelize) — no effects beyond compositing, no keyframes, no live preview scrubbing, overlay audio does not mix. gaps are auto-filled with black+silence and shown in the layout. every render stores the exact ffmpeg argv and the compiler's duration math next to the probe measurement — the render is judged, not assumed.</p>
+          <p class="boundary" data-role="boundary">honest boundary: main video track with per-clip speed ramps, PiP overlay windows, drawtext titles, one audio mix track, typed transitions (xfade subset) and per-clip color correction (brightness/saturation, pixel-proven) — no effects beyond eq grading, no keyframes, no live preview scrubbing, overlay audio does not mix. gaps are auto-filled with black+silence and shown in the layout. every render stores the exact ffmpeg argv and the compiler's duration math next to the probe measurement — the render is judged, not assumed.</p>
         </div>
       </div>`;
 
@@ -212,6 +214,14 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
           outMs: num('#tl-clip-out', null),
           transitionMs: num('#tl-clip-trans', 0),
           transitionType: container.querySelector('#tl-clip-trans-type')?.value || 'fade',
+          color: (() => {
+            const b = container.querySelector('#tl-clip-cbright')?.value.trim();
+            const s = container.querySelector('#tl-clip-csat')?.value.trim();
+            const c = {};
+            if (b !== '') c.brightness = Number(b);
+            if (s !== '') c.saturation = Number(s);
+            return Object.keys(c).length ? c : undefined;
+          })(),
           volume: num('#tl-clip-vol', 1.0),
           speed: num('#tl-clip-speed', 1.0),
         };

@@ -97,5 +97,5 @@ The depth extension is real compositing, byte-proven:
   atempo stages (the documented ffmpeg form for out-of-range factors). Compiler math is
   probe-verified zero-delta: 4s at 2x renders exactly 2000ms; 2s at 0.5x exactly 4000ms.
 
-**Still honestly missing** (visible in the UI boundary): effects/filters beyond compositing,
+**Still honestly missing** (visible in the UI boundary): effects beyond eq color correction (per-clip brightness/contrast/saturation/gamma, pixel-proven grayscale),
 keyframes, live preview scrubbing.

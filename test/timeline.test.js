@@ -320,3 +320,59 @@ test('RUB-TIMELINE-06: transition types — wipeleft geometry pixel-exact vs fad
     await cleanup();
   }
 });
+
+test('RUB-TIMELINE-07: color correction — saturation=0 pixel-proven grayscale, brightness direction exact, eq in argv provenance, out-of-range refuses honestly', async () => {
+  const { timeline, fx, home, cleanup } = fixture();
+  try {
+    const { red, blue } = colorFixture(fx);
+
+    // saturation=0: pure red source must render gray — r/g/b collapse within tolerance.
+    // This is exact per-pixel arithmetic, not a visual impression.
+    const tg = timeline.createTimeline({ title: 'gray check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tg.id, { track: 'video', assetRef: red, positionMs: 0, color: { saturation: 0 } });
+    const grayResult = await timeline.render(tg.id, {});
+    assert.ok(grayResult.argv.join(' ').includes('eq=saturation=0'), 'exact eq fragment in argv provenance');
+    const gp = grabCenterPixel(grayResult.file, 0.5, 320, 240, home);
+    assert.ok(Math.abs(gp.r - gp.g) < 12 && Math.abs(gp.g - gp.b) < 12, `saturation=0 must render gray (r/g/b collapse): ${JSON.stringify(gp)}`);
+    assert.ok(gp.r > 30 && gp.r < 150, `gray level in the red-luma region, not black/white noise: ${JSON.stringify(gp)}`);
+
+    // brightness direction exact: same red clip, +0.4 vs -0.4 — brightened pixel luma
+    // strictly exceeds, darkened strictly below the ungraded reference
+    const tref = timeline.createTimeline({ title: 'ref check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tref.id, { track: 'video', assetRef: red, positionMs: 0 });
+    const refResult = await timeline.render(tref.id, {});
+    const refPx = grabCenterPixel(refResult.file, 0.5, 320, 240, home);
+
+    const tb = timeline.createTimeline({ title: 'bright check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tb.id, { track: 'video', assetRef: red, positionMs: 0, color: { brightness: 0.4 } });
+    const brightPx = grabCenterPixel((await timeline.render(tb.id, {})).file, 0.5, 320, 240, home);
+
+    const td = timeline.createTimeline({ title: 'dark check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(td.id, { track: 'video', assetRef: red, positionMs: 0, color: { brightness: -0.4 } });
+    const darkPx = grabCenterPixel((await timeline.render(td.id, {})).file, 0.5, 320, 240, home);
+
+    const luma = (p) => 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+    assert.ok(luma(brightPx) > luma(refPx) + 20, `brightened luma ${luma(brightPx).toFixed(1)} must exceed reference ${luma(refPx).toFixed(1)} — direction exact`);
+    assert.ok(luma(darkPx) < luma(refPx) - 20, `darkened luma ${luma(darkPx).toFixed(1)} must fall below reference ${luma(refPx).toFixed(1)} — direction exact`);
+
+    // correction composes with the rest of the chain — grading + transition in one graph
+    const tc = timeline.createTimeline({ title: 'compose check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tc.id, { track: 'video', assetRef: red, positionMs: 0, transitionMs: 400, transitionType: 'wipeleft', color: { saturation: 0 } });
+    timeline.addClip(tc.id, { track: 'video', assetRef: blue, positionMs: 2000 });
+    const compResult = await timeline.render(tc.id, {});
+    const argvText = compResult.argv.join(' ');
+    assert.ok(argvText.includes('eq=saturation=0') && argvText.includes('xfade=transition=wipeleft'), 'grading and typed transition in one graph');
+    const preTrans = grabCenterPixel(compResult.file, 0.5, 320, 240, home);
+    assert.ok(Math.abs(preTrans.r - preTrans.g) < 12 && Math.abs(preTrans.g - preTrans.b) < 12, `graded clip gray even inside a transition graph: ${JSON.stringify(preTrans)}`);
+
+    // honest refusals — out-of-range, unknown key, wrong track, injection-shaped input
+    const t4 = timeline.createTimeline({ title: 'refusals', width: 320, height: 240, fps: 30 });
+    assert.throws(() => timeline.addClip(t4.id, { track: 'video', assetRef: red, positionMs: 0, color: { brightness: 2 } }), /brightness must be a finite number in \[-1, 1\]/);
+    assert.throws(() => timeline.addClip(t4.id, { track: 'video', assetRef: red, positionMs: 0, color: { saturation: 99 } }), /saturation must be a finite number in \[0, 4\]/);
+    assert.throws(() => timeline.addClip(t4.id, { track: 'video', assetRef: red, positionMs: 0, color: { hue: 1 } }), /unknown color correction key "hue"/);
+    assert.throws(() => timeline.addClip(t4.id, { track: 'video', assetRef: red, positionMs: 0, color: { brightness: '0.5,evil' } }), /finite number/);
+    assert.throws(() => timeline.addClip(t4.id, { track: 'audio', assetRef: red, positionMs: 0, color: { brightness: 0.5 } }), /main-track video honestly/);
+  } finally {
+    await cleanup();
+  }
+});

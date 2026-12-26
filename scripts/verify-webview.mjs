@@ -240,11 +240,16 @@ async function main() {
   } finally {
     try { cdp?.close(); } catch { /* ignore */ }
     try { edge?.kill(); } catch { /* ignore */ }
-    try { server.close(); } catch { /* ignore */ }
     try { await agency.shutdown(); } catch { /* ignore */ }
     try { fixture.close(); } catch { /* ignore */ }
-    fs.rmSync(tmpHome, { recursive: true, force: true });
-    fs.rmSync(tmpProfile, { recursive: true, force: true });
+    // keep-alive connections hold the event loop — full close, learned in the studio lane
+    try { server.closeAllConnections?.(); server.closeIdleConnections?.(); server.close(); } catch { /* ignore */ }
+    // Windows file handles release asynchronously after process kill — retry, documented lesson
+    for (const dir of [tmpHome, tmpProfile]) {
+      for (let i = 0; i < 3; i++) {
+        try { fs.rmSync(dir, { recursive: true, force: true }); break; } catch { await sleep(300); }
+      }
+    }
   }
 }
 

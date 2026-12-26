@@ -156,6 +156,13 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
   add('POST', '/api/webview/scrape', async ({ body }) => a.webview.scrape(need(body.url, 'url required'), { actor: 'operator' }));
   add('POST', '/api/webview/download', async ({ body }) => a.webview.download(need(body.url, 'url required'), { actor: 'operator' }));
   add('GET', '/api/webview/capabilities', () => a.webview.capabilities());
+  add('POST', '/api/recording/assemble', async ({ body }) => a.recording.assemble({
+    framesDir: need(body.framesDir, 'framesDir required'),
+    fps: body.fps || 10,
+    title: body.title || null,
+    actor: 'operator',
+  }));
+  add('GET', '/api/recording/capabilities', () => a.recording.capabilities());
   add('POST', '/api/absorb/knowledge', async ({ body }) => a.absorb.absorb(need(body.url, 'url required'), {
     actor: 'operator',
     extractFacts: body.extractFacts !== false,

@@ -128,13 +128,13 @@ async function main() {
     done('authenticated workbench');
 
     await evaluate(cdp, `document.querySelector('.nav-btn[data-tab="fabrication"]')?.click()`);
-    const panelReady = await waitFor(cdp, `document.getElementById('ckt-netlist') && document.body.innerText.includes('linear DC only')`, 8000);
+    const panelReady = await waitFor(cdp, `document.getElementById('ckt-netlist') && document.body.innerText.includes('DC + AC phasor')`, 8000);
     if (!panelReady) throw new Error('circuit panel did not render inside fabrication tab');
     done('circuit panel render inside fabrication tab');
 
     const boundary = await evaluate(cdp, `document.body.innerText.includes('no PCB layout') && document.body.innerText.includes('nonlinear')`);
     if (!boundary) throw new Error('honesty boundary not visible');
-    done('honesty boundary visible: linear DC only, no nonlinear elements, no PCB layout');
+    done('honesty boundary visible: linear elements only, DC + AC phasor, no nonlinear, no PCB layout');
 
     // solve the default divider through the UI (V1 9V, R1 1k, R2 2k -> out = analytically 6V)
     await evaluate(cdp, `(() => { document.getElementById('ckt-title').value = 'verify divider'; return true; })()`);
@@ -184,10 +184,50 @@ async function main() {
     if (Math.abs(mixed.nodeVoltages.x - 9.9) > EPS * 9.9) throw new Error(`mixed-source nodal math drifted: ${mixed.nodeVoltages.x}`);
     done('mixed-source nodal arithmetic exact against hand derivation (x = 9.9V)');
 
+    // ---------- AC phasor phase: RC low-pass at cutoff through the UI ----------
+    const fc = 1 / (2 * Math.PI * 1000 * 1e-6);
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'V1 in 0 1\\nR1 in out 1k\\nC1 out 0 1u\\n';
+      document.getElementById('ckt-title').value = 'verify rc lowpass';
+      document.getElementById('ckt-frequencies').value = String(${fc});
+      return true;
+    })()`);
+    await clickWhenReady(cdp, `#ckt-solve-ac`);
+    const acSolved = await waitFor(cdp, `document.querySelector('[data-role="ckt-ac-node"][data-node="out"]')`, 8000);
+    if (!acSolved) throw new Error('AC sweep did not solve through UI');
+    done('RC low-pass AC sweep solved through UI at cutoff frequency');
+
+    // exactness cross-check: DOM magnitude == server solution bytes, both within eps of analytic 1/sqrt(2)
+    const domMag = await evaluate(cdp, `parseFloat(document.querySelector('[data-role="ckt-ac-node"][data-node="out"] [data-role="ckt-ac-magnitude"]')?.textContent)`);
+    const domPhase = await evaluate(cdp, `parseFloat(document.querySelector('[data-role="ckt-ac-node"][data-node="out"] [data-role="ckt-ac-phase"]')?.textContent)`);
+    const serverAc = agency.circuit.analyzeAc({ netlist: 'V1 in 0 1\nR1 in out 1k\nC1 out 0 1u\n', frequencies: [fc] }).points[0];
+    const analytic = 1 / Math.sqrt(2);
+    if (Math.abs(serverAc.nodeVoltages.out.magnitude - analytic) > EPS) throw new Error(`server AC magnitude drifted from analytic truth: ${serverAc.nodeVoltages.out.magnitude} vs ${analytic}`);
+    if (domMag !== serverAc.nodeVoltages.out.magnitude) throw new Error(`DOM magnitude ${domMag} != server ${serverAc.nodeVoltages.out.magnitude} — display is not the solver's own bytes`);
+    if (domPhase !== serverAc.nodeVoltages.out.phaseDeg) throw new Error(`DOM phase ${domPhase} != server ${serverAc.nodeVoltages.out.phaseDeg}`);
+    if (Math.abs(serverAc.nodeVoltages.out.phaseDeg + 45) > EPS * 100) throw new Error(`cutoff phase drifted from analytic -45deg: ${serverAc.nodeVoltages.out.phaseDeg}`);
+    done(`phasor exact both sides: magnitude ${serverAc.nodeVoltages.out.magnitude} (analytic 1/sqrt(2) within IEEE eps), phase exactly -45°, DOM == server bit-for-bit`);
+
+    // honest refusal: the DC solver must refuse the reactive netlist with the reason
+    await evaluate(cdp, `(() => { document.getElementById('ckt-netlist').value = 'V1 in 0 1\\nC1 in 0 1u\\n'; return true; })()`);
+    await clickWhenReady(cdp, `#ckt-solve`);
+    const dcRefused = await waitFor(cdp, `document.getElementById('fab-output')?.textContent.includes('refused honestly') && document.getElementById('fab-output')?.textContent.includes('reactive elements belong to AC analysis')`, 8000);
+    if (!dcRefused) throw new Error('DC solver did not refuse reactive elements honestly through UI');
+    done('honest refusal visible: reactive elements refused in DC with AC direction named');
+
+    // AC artifact on disk + ledger evidence for the ac solve
+    const acFiles = fs.readdirSync(artifactDir).filter((f) => f.includes('verify-rc-lowpass'));
+    if (!acFiles.some((f) => f.endsWith('.ac-solution.json'))) throw new Error(`ac artifact bundle incomplete: ${acFiles.join(',')}`);
+    const acDisk = JSON.parse(fs.readFileSync(path.join(artifactDir, acFiles.find((f) => f.endsWith('.ac-solution.json'))), 'utf8'));
+    if (acDisk.solver !== 'mna-ac-phasor') throw new Error('ac artifact does not name its solver honestly');
+    done('AC artifact real on disk with honest solver provenance');
+
     // signed ledger evidence
     const ledgerRows = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve' ORDER BY rowid DESC LIMIT 1`);
     if (ledgerRows.length === 0) throw new Error('no signed ledger evidence for circuit solve');
-    done('signed ledger evidence present for circuit.solve');
+    const acLedger = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve-ac' ORDER BY rowid DESC LIMIT 1`);
+    if (acLedger.length === 0) throw new Error('no signed ledger evidence for circuit ac solve');
+    done('signed ledger evidence present for circuit.solve and circuit.solve-ac');
 
     console.log(`\nverify-circuit: PASS — ${verified.length} proof points`);
     process.exitCode = 0;

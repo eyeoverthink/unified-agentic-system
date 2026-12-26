@@ -1,17 +1,21 @@
-// Circuit solver core: netlist parsing (SPICE-like subset) and Modified Nodal Analysis
-// for linear DC resistive networks. The linear algebra is IEEE-double deterministic —
-// identical inputs produce byte-identical outputs because the operation order is fixed.
-// Honest boundary: linear DC only — no AC sweep, no transients, no nonlinear elements
+// Circuit solver core: netlist parsing (SPICE-like subset) and Modified Nodal Analysis.
+// Two exact analyses: linear DC operating point (real arithmetic) and AC small-signal
+// frequency-domain phasor analysis (complex arithmetic, reactive elements R/L/C).
+// The linear algebra is IEEE-double deterministic — identical inputs produce
+// byte-identical outputs because the operation order is fixed.
+// Honest boundary: linear elements only — no transients, no nonlinear elements
 // (diodes/transistors), no PCB layout. Refuses what it cannot solve exactly.
 
 export class CircuitError extends Error {}
 
 /** Parse a SPICE-like netlist subset.
  *  Lines: R<name> <nodeA> <nodeB> <ohms>
- *         V<name> <nodeP> <nodeN> <volts>   (independent voltage source)
- *         I<name> <nodeP> <nodeN> <amps>    (independent current source, positive into nodeP... SPICE: current flows from nodeP to nodeN through the source)
+ *         C<name> <nodeA> <nodeB> <farads>  (AC analysis only — DC refuses honestly)
+ *         L<name> <nodeA> <nodeB> <henrys>  (AC analysis only — DC refuses honestly)
+ *         V<name> <nodeP> <nodeN> <volts>   (independent voltage source; AC: zero-phase phasor amplitude)
+ *         I<name> <nodeP> <nodeN> <amps>    (independent current source: positive current flows from nodeP to nodeN through the source)
  *  Node '0'/'gnd'/'GND' is ground. Comments start with '*' or '#'. Case-insensitive.
- *  Values support suffixes: k=1e3, M/meg=1e6, m=1e-3, u=1e-6, n=1e-9 (careful: 'M' mega vs 'm' milli — SPICE is case-insensitive so meg=1e6, m=1e-3).
+ *  Values support suffixes: k=1e3, meg=1e6, m=1e-3, u=1e-6, n=1e-9, g=1e9, p=1e-12.
  *  Returns { components: [...], nodes: Set }. Refuses unknown element types honestly. */
 export function parseNetlist(text) {
   const components = [];
@@ -23,16 +27,15 @@ export function parseNetlist(text) {
     const tok = raw.split(/\s+/);
     const kind = tok[0][0].toUpperCase();
     const name = tok[0];
-    if (!'RVI'.includes(kind)) {
-      throw new CircuitError(`line ${ln + 1}: element "${name}" — only R/V/I (resistor, voltage source, current source) are solvable in this lane; no diodes/transistors/capacitors/inductors yet`);
+    if (!'RVICL'.includes(kind)) {
+      throw new CircuitError(`line ${ln + 1}: element "${name}" — only R/V/I/C/L are solvable in this lane; no diodes/transistors/nonlinear elements`);
     }
     if (tok.length < 4) throw new CircuitError(`line ${ln + 1}: "${raw}" needs two nodes and a value`);
     const [a, b] = [tok[1], tok[2]];
     const value = parseValue(tok[3], ln + 1);
-    if ('RVI'.includes(kind)) {
-      if (kind === 'R' && !(value > 0)) throw new CircuitError(`line ${ln + 1}: resistance must be positive, got ${value}`);
-      if (kind !== 'R' && !Number.isFinite(value)) throw new CircuitError(`line ${ln + 1}: bad value`);
-    }
+    if (kind === 'R' && !(value > 0)) throw new CircuitError(`line ${ln + 1}: resistance must be positive, got ${value}`);
+    if ((kind === 'C' || kind === 'L') && !(value > 0)) throw new CircuitError(`line ${ln + 1}: ${kind === 'C' ? 'capacitance' : 'inductance'} must be positive, got ${value}`);
+    if ('VI'.includes(kind) && !Number.isFinite(value)) throw new CircuitError(`line ${ln + 1}: bad value`);
     for (const n of [a, b]) {
       if (!isGround(n)) nodes.add(n);
     }
@@ -47,11 +50,11 @@ function isGround(n) {
 }
 
 function parseValue(tok, line) {
-  const m = /^([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(meg|k|m|u|n|g)?$/i.exec(String(tok).trim());
+  const m = /^([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(meg|k|m|u|n|g|p)?$/i.exec(String(tok).trim());
   if (!m) throw new CircuitError(`line ${line}: cannot parse value "${tok}"`);
   let v = parseFloat(m[1]);
   const suffix = (m[2] || '').toLowerCase();
-  const mult = { meg: 1e6, k: 1e3, m: 1e-3, u: 1e-6, n: 1e-9, g: 1e9 }[suffix];
+  const mult = { meg: 1e6, k: 1e3, m: 1e-3, u: 1e-6, n: 1e-9, g: 1e9, p: 1e-12 }[suffix];
   if (mult) v *= mult;
   return v;
 }
@@ -88,6 +91,10 @@ export function solveLinear(A, b) {
  *  Node voltages are absolute w.r.t. ground. Current positive INTO the voltage source's positive terminal. */
 export function solveDc(netlistText) {
   const { components, nodes } = parseNetlist(netlistText);
+  const reactive = components.find((c) => c.kind === 'C' || c.kind === 'L');
+  if (reactive) {
+    throw new CircuitError(`${reactive.name}: reactive elements belong to AC analysis — the DC operating point of this lane does not model capacitor-open/inductor-short substitution, stated honestly rather than approximated silently. Use the AC solver.`);
+  }
   const nodeList = [...nodes].sort(); // fixed order — determinism
   const nodeIndex = new Map(nodeList.map((n, i) => [n, i]));
   const vsrcs = components.filter((c) => c.kind === 'V');
@@ -137,4 +144,125 @@ export function solveDc(netlistText) {
 /** Series/parallel sanity helpers for verification and UI display. */
 export function voltageDivider(vin, r1, r2) {
   return vin * (r2 / (r1 + r2));
+}
+
+// ---------- AC small-signal phasor analysis (complex arithmetic) ----------
+// Complex values are [re, im] pairs. Every arithmetic helper has a fixed operation
+// order, so results are IEEE-double byte-deterministic exactly like the DC solver.
+
+function cadd(x, y) { return [x[0] + y[0], x[1] + y[1]]; }
+function csub(x, y) { return [x[0] - y[0], x[1] - y[1]]; }
+function cmul(x, y) { return [x[0] * y[0] - x[1] * y[1], x[0] * y[1] + x[1] * y[0]]; }
+function cdiv(x, y) {
+  const d = y[0] * y[0] + y[1] * y[1];
+  return [(x[0] * y[0] + x[1] * y[1]) / d, (x[1] * y[0] - x[0] * y[1]) / d];
+}
+function cabs(x) { return Math.hypot(x[0], x[1]); }
+
+/** Complex Gaussian elimination with partial pivoting — fixed operation order. */
+export function solveLinearComplex(A, b) {
+  const n = A.length;
+  const M = A.map((row, i) => [...row.map((v) => [v[0], v[1]]), [b[i][0], b[i][1]]]);
+  for (let col = 0; col < n; col++) {
+    let piv = col;
+    for (let r = col + 1; r < n; r++) {
+      if (cabs(M[r][col]) > cabs(M[piv][col])) piv = r;
+    }
+    if (cabs(M[piv][col]) < 1e-300) throw new CircuitError('circuit matrix is singular at this frequency — check for floating nodes, open capacitors isolating a node, or shorted voltage sources');
+    if (piv !== col) [M[piv], M[col]] = [M[col], M[piv]];
+    const d = M[col][col];
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const f = cdiv(M[r][col], d);
+      if (f[0] === 0 && f[1] === 0) continue;
+      for (let c = col; c <= n; c++) M[r][c] = csub(M[r][c], cmul(f, M[col][c]));
+    }
+  }
+  const x = new Array(n);
+  for (let i = 0; i < n; i++) x[i] = cdiv(M[i][n], M[i][i]);
+  return x;
+}
+
+function phasorOut(pair) {
+  return {
+    re: pair[0],
+    im: pair[1],
+    magnitude: Math.hypot(pair[0], pair[1]),
+    phaseDeg: (Math.atan2(pair[1], pair[0]) * 180) / Math.PI,
+  };
+}
+
+/** AC small-signal phasor analysis at a single frequency (Hz, must be positive).
+ *  Sources are zero-phase real-amplitude phasors — an honest, documented simplification.
+ *  R: admittance 1/R. C: admittance jωC. L: admittance 1/(jωL) = -j/(ωL).
+ *  Returns { frequencyHz, omega, nodeVoltages: {node: {re,im,magnitude,phaseDeg}}, sourceCurrents } */
+export function solveAc(netlistText, frequencyHz) {
+  if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) {
+    throw new CircuitError(`AC analysis needs a positive frequency in Hz, got ${frequencyHz} — frequency zero is the DC problem, and this lane keeps DC and AC separate honestly`);
+  }
+  const { components, nodes } = parseNetlist(netlistText);
+  const omega = 2 * Math.PI * frequencyHz;
+  const nodeList = [...nodes].sort();
+  const nodeIndex = new Map(nodeList.map((n, i) => [n, i]));
+  const vsrcs = components.filter((c) => c.kind === 'V');
+  const n = nodeList.length;
+  const m = vsrcs.length;
+  const size = n + m;
+  if (n === 0) throw new CircuitError('no non-ground nodes — nothing to solve');
+
+  const zero = () => [0, 0];
+  const A = Array.from({ length: size }, () => Array.from({ length: size }, zero));
+  const z = Array.from({ length: size }, zero);
+  const idx = (node) => (isGround(node) ? -1 : nodeIndex.get(node));
+
+  const stampAdmittance = (ia, ib, y) => {
+    if (ia >= 0) A[ia][ia] = cadd(A[ia][ia], y);
+    if (ib >= 0) A[ib][ib] = cadd(A[ib][ib], y);
+    if (ia >= 0 && ib >= 0) {
+      A[ia][ib] = csub(A[ia][ib], y);
+      A[ib][ia] = csub(A[ib][ia], y);
+    }
+  };
+
+  for (const c of components) {
+    const ia = idx(c.a);
+    const ib = idx(c.b);
+    if (c.kind === 'R') {
+      stampAdmittance(ia, ib, [1 / c.value, 0]);
+    } else if (c.kind === 'C') {
+      stampAdmittance(ia, ib, [0, omega * c.value]);
+    } else if (c.kind === 'L') {
+      stampAdmittance(ia, ib, [0, -1 / (omega * c.value)]);
+    } else if (c.kind === 'I') {
+      if (ia >= 0) z[ia] = csub(z[ia], [c.value, 0]);
+      if (ib >= 0) z[ib] = cadd(z[ib], [c.value, 0]);
+    } else if (c.kind === 'V') {
+      const k = n + vsrcs.indexOf(c);
+      if (ia >= 0) { A[ia][k] = cadd(A[ia][k], [1, 0]); A[k][ia] = cadd(A[k][ia], [1, 0]); }
+      if (ib >= 0) { A[ib][k] = csub(A[ib][k], [1, 0]); A[k][ib] = csub(A[k][ib], [1, 0]); }
+      z[k] = cadd(z[k], [c.value, 0]);
+    }
+  }
+
+  const x = solveLinearComplex(A, z);
+  const nodeVoltages = {};
+  for (const node of nodeList) nodeVoltages[node] = phasorOut(x[nodeIndex.get(node)]);
+  const sourceCurrents = {};
+  vsrcs.forEach((c, i) => { sourceCurrents[c.name] = phasorOut(x[n + i]); });
+  return {
+    frequencyHz,
+    omega,
+    nodeVoltages,
+    sourceCurrents,
+    nodeCount: n,
+    voltageSourceCount: m,
+    componentCount: components.length,
+  };
+}
+
+/** Frequency sweep — solveAc at each frequency in order, byte-deterministic. */
+export function solveAcSweep(netlistText, frequencies) {
+  if (!Array.isArray(frequencies) || frequencies.length === 0) throw new CircuitError('sweep needs a non-empty frequency list');
+  if (frequencies.length > 1000) throw new CircuitError('sweep capped at 1000 points — documented bound, not a limit of the math');
+  return frequencies.map((f) => solveAc(netlistText, f));
 }

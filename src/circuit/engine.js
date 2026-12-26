@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { solveDc, parseNetlist, CircuitError } from './solver.js';
+import { solveDc, solveAcSweep, parseNetlist, CircuitError } from './solver.js';
 import { nowIso, newId } from '../core/util.js';
 
 export class CircuitEngine {
@@ -72,16 +72,70 @@ export class CircuitEngine {
     return { solution, components: parsed.components.length, nodes: parsed.nodes.size };
   }
 
+  /** AC small-signal frequency sweep, artifacted and ledgered exactly like DC solves.
+   *  frequencies: array of positive Hz values (capped at 1000 by the solver). */
+  solveAc({ netlist, frequencies, title = null, register = true, actor = 'operator' }) {
+    if (!netlist || typeof netlist !== 'string') throw new CircuitError('netlist text is required');
+    if (netlist.length > 200_000) throw new CircuitError('netlist too large — 200kB max');
+    const points = solveAcSweep(netlist, frequencies);
+    const id = newId('ckt');
+    const safeTitle = (title || `circuit-ac-${id.slice(-6)}`).replace(/[^\w\s.-]+/g, '').slice(0, 80);
+    const base = path.join(this.dir, `${safeTitle.replace(/\s+/g, '-')}-${id.slice(-6)}`);
+
+    const netlistPath = `${base}.cir`;
+    fs.writeFileSync(netlistPath, netlist.endsWith('\n') ? netlist : `${netlist}\n`);
+    const solutionJson = {
+      title: safeTitle,
+      solved: nowIso(),
+      solver: 'mna-ac-phasor',
+      frequenciesHz: frequencies,
+      points,
+    };
+    const solutionPath = `${base}.ac-solution.json`;
+    const solutionBytes = JSON.stringify(solutionJson, null, 2);
+    fs.writeFileSync(solutionPath, solutionBytes);
+    const kicadPath = `${base}.kicad.net`;
+    fs.writeFileSync(kicadPath, exportKicadNetlist(netlist, safeTitle));
+
+    const sha256 = crypto.createHash('sha256').update(solutionBytes, 'utf8').digest('hex');
+
+    let creation = null;
+    if (register && this.creations) {
+      creation = this.creations.register({
+        filePath: solutionPath, title: safeTitle, source: 'circuit', actor,
+      });
+    }
+    this.ledger?.append('circuit.solve-ac', {
+      id, title: safeTitle, sha256,
+      pointCount: points.length, nodeCount: points[0]?.nodeCount || 0, componentCount: points[0]?.componentCount || 0,
+    }, actor);
+    this.bus?.publish('circuit.solve-ac', { id, title: safeTitle });
+
+    return {
+      id, title: safeTitle, sha256, points,
+      paths: { netlist: netlistPath, solution: solutionPath, kicad: kicadPath },
+      creation,
+    };
+  }
+
+  /** AC analysis without artifacts — quick UI probing. */
+  analyzeAc({ netlist, frequencies }) {
+    const points = solveAcSweep(netlist, frequencies);
+    return { points, frequenciesHz: frequencies };
+  }
+
   capabilities() {
     return {
       elements: {
-        R: 'resistor — ohms, positive, suffixes k/meg/m/u/n/g',
-        V: 'independent voltage source — volts',
+        R: 'resistor — ohms, positive, suffixes k/meg/m/u/n/g/p',
+        C: 'capacitor — farads, positive (AC analysis only — the DC solver refuses reactives honestly)',
+        L: 'inductor — henrys, positive (AC analysis only — the DC solver refuses reactives honestly)',
+        V: 'independent voltage source — volts (AC: zero-phase phasor amplitude)',
         I: 'independent current source — amps, positive flows from first node to second',
       },
-      solver: 'Modified Nodal Analysis, linear DC operating point — Gaussian elimination, IEEE-double deterministic',
+      solver: 'Modified Nodal Analysis — linear DC operating point (real arithmetic) and AC small-signal phasor analysis (complex arithmetic), Gaussian elimination, IEEE-double byte-deterministic',
       export: ['SPICE-like .cir netlist', 'solution JSON (sha256-ledgered)', 'KiCad-compatible .net'],
-      boundary: 'linear DC resistive networks ONLY — no AC sweep, no transient analysis, no capacitors/inductors, no nonlinear elements (diodes/transistors/op-amps), no PCB layout, no graphical schematic capture. Netlist is text-authored; floating nodes and singular matrices refuse loudly.',
+      boundary: 'linear elements only — no transient analysis, no nonlinear elements (diodes/transistors/op-amps refuse by name), no PCB layout, no graphical schematic capture. AC sources are zero-phase phasors — documented simplification. Netlist is text-authored; floating nodes and singular matrices refuse loudly.',
     };
   }
 }
@@ -105,8 +159,8 @@ export function exportKicadNetlist(netlistText, title = 'circuit') {
     `  (components`,
   ];
   for (const c of components) {
-    const value = c.kind === 'R' ? `${c.value}ohm` : c.kind === 'V' ? `${c.value}V` : `${c.value}A`;
-    lines.push(`    (comp (ref ${c.name}) (value ${value}))`);
+    const unit = { R: 'ohm', V: 'V', I: 'A', C: 'F', L: 'H' }[c.kind];
+    lines.push(`    (comp (ref ${c.name}) (value ${c.value}${unit}))`);
   }
   lines.push('  )', '  (nets');
   for (const n of ordered) {

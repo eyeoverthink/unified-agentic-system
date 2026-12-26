@@ -575,6 +575,15 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
   add('POST', '/api/circuit/analyze', ({ body }) => a.circuit.analyze({
     netlist: need(body.netlist, 'netlist required'),
   }));
+  add('POST', '/api/circuit/solve-ac', ({ body }) => a.circuit.solveAc({
+    netlist: need(body.netlist, 'netlist required'),
+    frequencies: need(body.frequencies, 'frequencies required'),
+    title: body.title, actor: 'operator',
+  }));
+  add('POST', '/api/circuit/analyze-ac', ({ body }) => a.circuit.analyzeAc({
+    netlist: need(body.netlist, 'netlist required'),
+    frequencies: need(body.frequencies, 'frequencies required'),
+  }));
 
   // ---------- Service hosting ----------
   add('GET', '/api/hosting', () => ({

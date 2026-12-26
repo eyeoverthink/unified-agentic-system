@@ -9,7 +9,7 @@ import { Store } from '../src/storage/db.js';
 import { Ledger } from '../src/core/ledger.js';
 import { Keyring } from '../src/core/identity.js';
 import { CircuitEngine } from '../src/circuit/engine.js';
-import { solveDc, parseNetlist } from '../src/circuit/solver.js';
+import { solveDc, solveAc, parseNetlist } from '../src/circuit/solver.js';
 
 const EPS = 1e-9; // IEEE-double exactness claim: analytic truth within relative epsilon, byte-deterministic across runs
 
@@ -60,9 +60,9 @@ test('RUB-CKT-01: MNA solver matches analytic truth for dividers, parallel netwo
 });
 
 test('RUB-CKT-02: honest refusals — nonlinear elements, floating nodes, malformed input', () => {
-  assert.throws(() => solveDc('D1 a 0 0.7\n'), /only R\/V\/I/, 'diodes refuse with the boundary named');
-  assert.throws(() => solveDc('Q1 a b c 1\n'), /only R\/V\/I/, 'transistors refuse');
-  assert.throws(() => solveDc('C1 a 0 1u\n'), /only R\/V\/I/, 'capacitors refuse honestly');
+  assert.throws(() => solveDc('D1 a 0 0.7\n'), /no diodes\/transistors\/nonlinear elements/, 'diodes refuse with the boundary named');
+  assert.throws(() => solveDc('Q1 a b c 1\n'), /no diodes\/transistors\/nonlinear elements/, 'transistors refuse');
+  assert.throws(() => solveDc('C1 a 0 1u\n'), /reactive elements belong to AC analysis/, 'capacitors in DC refuse honestly — they belong to AC analysis');
   assert.throws(() => solveDc('V1 in 0 9\nR1 a b 1k\n'), /singular/, 'floating network refuses');
   assert.throws(() => solveDc('R1 in 0 -5\nV1 in 0 9\n'), /positive/, 'negative resistance refuses');
   assert.throws(() => solveDc(''), /empty/, 'empty netlist refuses');
@@ -97,6 +97,72 @@ test('RUB-CKT-03: engine writes real artifacts, KiCad export is structural, ledg
       'solution bytes deterministic across independent solves',
     );
     assert.notEqual(out.sha256, '', 'artifact integrity hash present');
+  } finally {
+    cleanup();
+  }
+});
+
+test('RUB-CKT-04: AC phasor analysis matches analytic truth — RC cutoff exact, asymptotic behavior correct, byte-deterministic', () => {
+  // RC low-pass: R=1k, C=1uF. At cutoff fc = 1/(2*pi*R*C): |H| = 1/sqrt(2), phase = exactly -45deg
+  const fc = 1 / (2 * Math.PI * 1000 * 1e-6);
+  const net = 'V1 in 0 1\nR1 in out 1k\nC1 out 0 1u\n';
+  const r = solveAc(net, fc);
+  const magExpected = 1 / Math.sqrt(2);
+  assert.ok(Math.abs(r.nodeVoltages.out.magnitude - magExpected) < EPS, `cutoff magnitude within eps of analytic 1/sqrt(2): ${r.nodeVoltages.out.magnitude}`);
+  assert.ok(Math.abs(r.nodeVoltages.out.phaseDeg + 45) < EPS * 100, `cutoff phase within eps of analytic -45deg: ${r.nodeVoltages.out.phaseDeg}`);
+  // asymptotes: low freq magnitude ~1/phase ~0, high freq magnitude ~0/phase ~-90
+  const low = solveAc(net, fc / 100);
+  assert.ok(Math.abs(low.nodeVoltages.out.magnitude - 1) < 1e-3, 'low-freq magnitude approaches 1');
+  assert.ok(Math.abs(low.nodeVoltages.out.phaseDeg) < 1, 'low-freq phase approaches 0');
+  const high = solveAc(net, fc * 100);
+  assert.ok(high.nodeVoltages.out.magnitude < 0.01 + 1e-4, 'high-freq magnitude approaches 0');
+  assert.ok(Math.abs(high.nodeVoltages.out.phaseDeg + 90) < 1, 'high-freq phase approaches -90');
+  // resistive AC must reproduce the DC divider exactly at any frequency
+  const div = solveAc('V1 in 0 9\nR1 in out 1k\nR2 out 0 2k\n', 1000);
+  assert.equal(div.nodeVoltages.out.magnitude, 6, 'pure-resistive AC reproduces the DC operating point exactly');
+  assert.equal(div.nodeVoltages.out.phaseDeg, 0, 'pure-resistive AC phase exactly zero');
+  // byte determinism across independent solves
+  assert.equal(JSON.stringify(solveAc(net, fc)), JSON.stringify(solveAc(net, fc)), 'AC solution byte-deterministic');
+  // series RLC resonance: at f0 = 1/(2*pi*sqrt(LC)) the source current magnitude is exactly V/R
+  const f0 = 1 / (2 * Math.PI * Math.sqrt(10e-3 * 1e-6));
+  const res = solveAc('V1 in 0 1\nR1 in a 100\nL1 a b 10m\nC1 b 0 1u\n', f0);
+  assert.ok(Math.abs(res.sourceCurrents.V1.magnitude - 0.01) < EPS / 100, `resonance current exactly V/R: ${res.sourceCurrents.V1.magnitude}`);
+});
+
+test('RUB-CKT-05: AC honesty — DC refuses reactive elements with the reason, frequency zero refused, singular AC matrices refuse, nonlinear still refuse by name', () => {
+  assert.throws(
+    () => solveDc('V1 in 0 1\nC1 in 0 1u\n'),
+    /reactive elements belong to AC analysis/,
+    'DC solver refuses capacitors honestly with the reason',
+  );
+  assert.throws(
+    () => solveAc('V1 in 0 1\nC1 in 0 1u\n', 0),
+    /positive frequency/,
+    'frequency zero refused — DC and AC kept separate honestly',
+  );
+  assert.throws(
+    () => solveAc('V1 in 0 1\nI1 in float 1m\n', 1000),
+    /singular/,
+    'node dangling on a current source (zero admittance row) refuses loudly',
+  );
+  assert.throws(
+    () => parseNetlist('V1 in 0 1\nD1 in 0 0.7\n'),
+    /no diodes\/transistors\/nonlinear elements/,
+    'nonlinear elements refuse by name',
+  );
+  // artifacts: engine.solveAc writes the bundle and ledger evidence
+  const { engine, store, cleanup } = fixture();
+  try {
+    const out = engine.solveAc({ netlist: 'V1 in 0 1\nR1 in out 1k\nC1 out 0 1u\n', frequencies: [100, 159.15494309189535, 1000], title: 'ac probe' });
+    assert.equal(out.points.length, 3, 'three frequency points');
+    assert.ok(fs.existsSync(out.paths.solution), 'ac solution artifact on disk');
+    const disk = JSON.parse(fs.readFileSync(out.paths.solution, 'utf8'));
+    assert.equal(disk.solver, 'mna-ac-phasor', 'solver honestly named in the artifact');
+    assert.equal(disk.points[1].nodeVoltages.out.magnitude, out.points[1].nodeVoltages.out.magnitude, 'disk bytes match memory exactly');
+    const kicad = fs.readFileSync(out.paths.kicad, 'utf8');
+    assert.ok(kicad.includes('(comp (ref C1) (value 0.000001F))') || /\(comp \(ref C1\) \(value [\d.e-]+F\)\)/.test(kicad), 'kicad export carries the capacitor with farad unit');
+    const rows = store.all("SELECT * FROM ledger WHERE kind = 'circuit.solve-ac'");
+    assert.equal(rows.length, 1, 'ac solve ledgered');
   } finally {
     cleanup();
   }

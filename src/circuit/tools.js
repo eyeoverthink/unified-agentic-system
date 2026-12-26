@@ -6,7 +6,7 @@ export function registerCircuitTools(registry, { circuit }) {
 
   reg({
     name: 'circuit_solve',
-    description: 'Solve the DC operating point of a SPICE-like netlist by Modified Nodal Analysis: R (resistor), V (voltage source), I (current source) elements, node 0/GND is ground, value suffixes k/meg/m/u/n/g. Returns exact node voltages and source currents — IEEE-double deterministic, byte-identical for identical input — and writes artifact files (.cir netlist, .solution.json sha256-ledgered, KiCad-compatible .net) registered as creations. Honest boundary: linear elements plus Shockley diodes (D<name> <anode> <cathode> <Is> [n]) and NPN BJTs (Q<name> <collector> <base> <emitter> <Is> [betaF] — simplified Ebers-Moll transport, gain exact in active mode, saturation/cutoff emerge from the physics; Newton-Raphson with junction-voltage limiting — mixed nonlinear+op-amp feedback topologies converge exactly, damping shapes the path never the fixed point, KVL-residual verified); capacitors/inductors refuse honestly here and belong to circuit_solve_ac or circuit_solve_transient; ideal op-amps (A<name> <in+> <in-> <out> — nullor exact, virtual short exact arithmetic, no rails/saturation documented) solve in all three analyses; PNP/mosfets refuse, no PCB layout. Floating nodes and singular matrices refuse loudly.',
+    description: 'Solve the DC operating point of a SPICE-like netlist by Modified Nodal Analysis: R (resistor), V (voltage source), I (current source) elements, node 0/GND is ground, value suffixes k/meg/m/u/n/g. Returns exact node voltages and source currents — IEEE-double deterministic, byte-identical for identical input — and writes artifact files (.cir netlist, .solution.json sha256-ledgered, KiCad-compatible .net) registered as creations. Honest boundary: linear elements plus Shockley diodes (D<name> <anode> <cathode> <Is> [n]) and BJTs of both polarities (Q<name>/<P<name> <collector> <base> <emitter> <Is> [betaF] — NPN/PNP simplified Ebers-Moll transport, the polarity sigma-generalization exact — mirror symmetry byte-exact, gain exact in active mode, saturation/cutoff emerge from the physics; Newton-Raphson with junction-voltage limiting — mixed nonlinear+op-amp feedback topologies converge exactly, damping shapes the path never the fixed point, KVL-residual verified); capacitors/inductors refuse honestly here and belong to circuit_solve_ac or circuit_solve_transient; ideal op-amps (A<name> <in+> <in-> <out> — nullor exact, virtual short exact arithmetic, no rails/saturation documented) solve in all three analyses; mosfets refuse, no PCB layout. Floating nodes and singular matrices refuse loudly.',
     params: {
       type: 'object',
       properties: {
@@ -62,7 +62,7 @@ export function registerCircuitTools(registry, { circuit }) {
 
   reg({
     name: 'circuit_capabilities',
-    description: 'List solvable element types, export formats, and the honest boundary (diodes+NPN BJTs exact in DC, ideal op-amps exact by nullor in all analyses, no PNP/mosfets, transient exact by backward-Euler (first-order, documented), no PCB layout).',
+    description: 'List solvable element types, export formats, and the honest boundary (diodes+BJTs of both polarities exact in DC, ideal op-amps exact by nullor in all analyses, no mosfets, transient exact by backward-Euler (first-order, documented), no PCB layout).',
     params: { type: 'object', properties: {} },
     run: () => circuit.capabilities(),
   });

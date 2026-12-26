@@ -60,7 +60,7 @@ test('RUB-CKT-01: MNA solver matches analytic truth for dividers, parallel netwo
 });
 
 test('RUB-CKT-02: honest refusals — nonlinear elements, floating nodes, malformed input', () => {
-  assert.throws(() => solveDc('M1 a b c 1\n'), /R\/V\/I\/C\/L\/D\/Q\/A are solvable/, 'unknown elements (mosfets etc.) still refuse by name — only diodes/BJTs are nonlinear-solvable, op-amps ideal-nullor');
+  assert.throws(() => solveDc('M1 a b c 1\n'), /R\/V\/I\/C\/L\/D\/Q\/A\/P are solvable/, 'unknown elements (mosfets etc.) still refuse by name — only diodes/BJTs are nonlinear-solvable, op-amps ideal-nullor');
   assert.throws(() => solveDc('C1 a 0 1u\n'), /reactive elements belong to AC analysis/, 'capacitors in DC refuse honestly — they belong to AC analysis');
   assert.throws(() => solveDc('V1 in 0 9\nR1 a b 1k\n'), /singular/, 'floating network refuses');
   assert.throws(() => solveDc('R1 in 0 -5\nV1 in 0 9\n'), /positive/, 'negative resistance refuses');
@@ -464,4 +464,102 @@ test('RUB-CKT-10: junction-voltage limiting — precision rectifier converges ex
   // structural property verified by inspection of the refusal format itself
   const src = await import('node:fs').then((fs) => fs.readFileSync(new URL('../src/circuit/solver.js', import.meta.url), 'utf8'));
   assert.ok(src.includes('final node-voltage movement'), 'refusal reports the true convergence metric (node-voltage movement), never the vacuous self-consistency of the final step');
+});
+
+test('RUB-CKT-11: PNP transistors — polarity-exact Ebers-Moll, byte-exact NPN mirror symmetry, complementary push-pull exact', async () => {
+  // active-mode PNP substitution truth: emitter at the positive rail, base pulled toward bias
+  const pnp = solveDc('Vcc cc 0 5\nVb bias 0 1.5\nRb bias b 100k\nRc c 0 1k\nP1 c b cc 1e-15 100');
+  const t = pnp.transistorStates.P1;
+  // 1. KCL exact: terminal currents sum to exactly zero
+  assert.ok(t.ib + t.ic + t.ie === 0, `KCL exactly zero: ${t.ib + t.ic + t.ie}`);
+  // 2. gain emergent, never hardcoded: |Ic/Ib| = betaF in active mode
+  const gain = Math.abs(t.ic / t.ib);
+  assert.ok(Math.abs(gain / 100 - 1) < 1e-6, `PNP active-mode gain emergent: |Ic/Ib| = ${gain} for betaF 100`);
+  // 3. physical signs: current flows OUT of base and collector, INTO the emitter
+  assert.ok(t.ib < 0 && t.ic < 0 && t.ie > 0, 'PNP active-mode current directions physical');
+  // 4. device-forward reporting convention: vbe positive-forward, vbc reverse (negative)
+  assert.ok(t.vbe > 0.6 && t.vbe < 0.9, `forward vbe in the silicon range: ${t.vbe}`);
+  assert.ok(t.vbc < 0, `base-collector reverse-biased in active mode: ${t.vbc}`);
+  assert.equal(t.polarity, 'pnp', 'polarity reported honestly');
+
+  // 5. THE MIRROR PROOF: identical parameters, mirrored supplies — every node voltage must
+  //    negate exactly. IEEE arithmetic is exactly sign-symmetric; the sigma-generalization
+  //    is exactly the sign-symmetric transformation of the NPN equations — byte-level proof.
+  const npnNet = 'V1 cc 0 5\nRb cc b 200k\nRc cc c 2k\nQ1 c b 0 1e-15 100';
+  const pnpMirrorNet = 'V1 ee 0 -5\nRb ee b 200k\nRc ee c 2k\nP1 c b 0 1e-15 100';
+  const npnS = solveDc(npnNet);
+  const pnpM = solveDc(pnpMirrorNet);
+  for (const [a, b] of [['cc', 'ee'], ['b', 'b'], ['c', 'c']]) {
+    const delta = npnS.nodeVoltages[a] + pnpM.nodeVoltages[b];
+    assert.ok(delta === 0, `mirror byte-exact at ${a}/${b}: negation delta exactly zero (${delta})`);
+  }
+  const gn = Math.abs(npnS.transistorStates.Q1.ic / npnS.transistorStates.Q1.ib);
+  const gp = Math.abs(pnpM.transistorStates.P1.ic / pnpM.transistorStates.P1.ib);
+  assert.ok(gn === gp, `mirror gains bit-identical: ${gn} === ${gp}`);
+
+  // 6. complementary push-pull output stage — the canonical mixed proof:
+  //    positive input drives the NPN, PNP at the cutoff leakage floor exactly -Is
+  const ppNet = (vin) => `Vcc cc 0 12\nVee ee 0 -12\nVin in 0 ${vin}\nRb1 in bn 1k\nRb2 in bp 1k\nQ1 cc bn out 1e-15 100\nP1 ee bp out 1e-15 100\nRl out 0 1k`;
+  const ppPos = solveDc(ppNet(3));
+  const q1 = ppPos.transistorStates.Q1;
+  const p1 = ppPos.transistorStates.P1;
+  assert.ok(ppPos.nodeVoltages.out > 2 && ppPos.nodeVoltages.out < 3, `follower output tracks input minus vbe: ${ppPos.nodeVoltages.out}`);
+  assert.ok(q1.ic > 1e-3, 'NPN sources the load current');
+  assert.ok(Math.abs(p1.ic - (-1e-15)) < 1e-18, `PNP at the exact cutoff leakage floor -Is: ${p1.ic}`);
+  // 7. complementary symmetry: negative drive mirrors the output byte-exactly
+  const ppNeg = solveDc(ppNet(-3));
+  assert.ok(ppNeg.nodeVoltages.out + ppPos.nodeVoltages.out === 0, `push-pull mirror byte-exact: vout(-3)+vout(+3) === 0 (${ppNeg.nodeVoltages.out + ppPos.nodeVoltages.out})`);
+  assert.ok(ppNeg.transistorStates.P1.ic < -1e-3, 'negative drive: PNP sinks the load current');
+  assert.ok(Math.abs(ppNeg.transistorStates.Q1.ic - 1e-15) < 1e-18, 'negative drive: NPN at the exact leakage floor');
+
+  // 8. PNP in transient — the conducting physics, never noise assertions: emitter at the
+  //    rail, base pulled down, collector charges the capacitor. Active conduction first,
+  //    then EMERGENT saturation as the cap approaches the rail — the base-collector junction
+  //    goes forward, exactly the NPN milestone-36 saturation physics with inverted polarity.
+  const trNet = 'Vcc cc 0 5\nRb b 0 20k\nP1 c b cc 1e-15 100\nRc c 0 1k\nC1 c 0 1n';
+  const tr = solveTransient(trNet, { dt: 1e-6, steps: 100 });
+  assert.equal(tr.times.length, 100, 'transient completes all steps');
+  assert.ok(tr.deviceSeries.P1 && tr.deviceSeries.P1.ic.length === 100, 'polarity-aware device series recorded per step');
+  assert.ok(tr.deviceSeries.P1.ic.every((v) => v < 0), 'conduction direction exact: current out of the collector every step while charging');
+  assert.ok(Math.min(...tr.deviceSeries.P1.ic.map(Math.abs)) > 1e-3, 'firmly conducting — milliamp scale, never leakage noise');
+  const vcT = tr.series.c;
+  const worstDecrease = Math.min(...vcT.map((v, i) => (i === 0 ? 0 : v - vcT[i - 1])));
+  assert.ok(worstDecrease > -1e-12, `monotonic at physical significance — worst decrease ${worstDecrease} is machine noise, not physics`);
+  assert.ok(vcT[3] > vcT[2] && vcT[2] > vcT[1] && vcT[1] > vcT[0], 'strictly rising through the active charging phase');
+  assert.ok(vcT[99] > 4.5 && vcT[99] < 5, `cap charges toward but never past the rail: ${vcT[99]}`);
+  // emergent saturation at the final state — nothing hardcoded, the two-junction
+  // physics produces the vce collapse on its own
+  const vbeF = tr.deviceSeries.P1.vbe[99];
+  assert.ok(vbeF > 0.6 && vbeF < 0.9, `saturated vbe still forward in the silicon range: ${vbeF}`);
+  const vceSat = -(tr.series.c[99] - 5); // device-forward vce = sig*(vc-ve), sig=-1
+  assert.ok(vceSat > 0 && vceSat < 0.2, `emergent saturation vce collapse: ${vceSat}`);
+
+  // 9. AC refuses PNP honestly by name — nonlinear elements have no phasor meaning
+  assert.throws(
+    () => solveAc('V1 a 0 1\nR1 a b 1k\nP1 c b e 1e-15 100\nR2 c 0 1k\nR3 e 0 1k', 1e3),
+    /P1: nonlinear elements/,
+    'AC analysis refuses PNP by name'
+  );
+
+  // 10. byte-determinism across independent solves
+  assert.equal(JSON.stringify(solveDc(ppNet(3)).nodeVoltages), JSON.stringify(solveDc(ppNet(3)).nodeVoltages), 'byte-deterministic');
+
+  // artifact + ledger evidence through the engine layer — the push-pull stage as the proof object
+  const { engine, store, ledger, cleanup } = fixture();
+  try {
+    const res = engine.solve({ netlist: ppNet(3), title: 'rub-ckt-11-pushpull', actor: 'test' });
+    assert.ok(fs.existsSync(res.paths.solution), 'solution artifact written');
+    assert.ok(fs.existsSync(res.paths.kicad), 'kicad export artifact written');
+    const artifact = JSON.parse(fs.readFileSync(res.paths.solution, 'utf8'));
+    assert.equal(artifact.transistorStates.Q1.polarity, 'npn', 'NPN polarity in artifact');
+    assert.equal(artifact.transistorStates.P1.polarity, 'pnp', 'PNP polarity in artifact');
+    const kicad = fs.readFileSync(res.paths.kicad, 'utf8');
+    assert.ok(kicad.includes('(comp (ref P1)'), 'PNP exported to KiCad structurally');
+    const rows = store.all("SELECT * FROM ledger WHERE kind = 'circuit.solve'");
+    assert.ok(rows.length >= 1, 'solve ledgered');
+    assert.ok(rows.at(-1).data.includes(res.sha256), 'ledger data carries the artifact hash exactly');
+    assert.equal(ledger.verify().ok, true, 'ledger chain verifies after PNP evidence');
+  } finally {
+    cleanup();
+  }
 });

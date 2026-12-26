@@ -33,8 +33,8 @@ export function parseNetlist(text) {
     const tok = raw.split(/\s+/);
     const kind = tok[0][0].toUpperCase();
     const name = tok[0];
-    if (!'RVICLDQA'.includes(kind)) {
-      throw new CircuitError(`line ${ln + 1}: element "${name}" — R/V/I/C/L/D/Q/A are solvable in this lane; other elements honestly refuse`);
+    if (!'RVICLDQAP'.includes(kind)) {
+      throw new CircuitError(`line ${ln + 1}: element "${name}" — R/V/I/C/L/D/Q/A/P are solvable in this lane; other elements honestly refuse`);
     }
     if (tok.length < 4) throw new CircuitError(`line ${ln + 1}: "${raw}" needs two nodes and a value`);
     const [a, b] = [tok[1], tok[2]];
@@ -55,12 +55,12 @@ export function parseNetlist(text) {
       components.push({ kind, name, a, b, out, value: 0 });
       continue;
     }
-    const cnode = kind === 'Q' ? tok[3] : null;
-    const value = parseValue(kind === 'Q' ? tok[4] : tok[3], ln + 1);
+    const cnode = (kind === 'Q' || kind === 'P') ? tok[3] : null;
+    const value = parseValue((kind === 'Q' || kind === 'P') ? tok[4] : tok[3], ln + 1);
     if (kind === 'R' && !(value > 0)) throw new CircuitError(`line ${ln + 1}: resistance must be positive, got ${value}`);
     if ((kind === 'C' || kind === 'L') && !(value > 0)) throw new CircuitError(`line ${ln + 1}: ${kind === 'C' ? 'capacitance' : 'inductance'} must be positive, got ${value}`);
     if ('VI'.includes(kind) && !Number.isFinite(value)) throw new CircuitError(`line ${ln + 1}: bad value`);
-    if (kind === 'Q') {
+    if (kind === 'Q' || kind === 'P') {
       if (tok.length < 5) throw new CircuitError(`line ${ln + 1}: "${raw}" — transistors need three nodes (collector base emitter) and Is`);
     }
     let emissionN = 1;
@@ -71,16 +71,16 @@ export function parseNetlist(text) {
         if (!(emissionN >= 0.5 && emissionN <= 2)) throw new CircuitError(`line ${ln + 1}: emission coefficient must be 0.5..2 — physical silicon, honestly bounded, got ${emissionN}`);
       }
     }
-    if (kind === 'Q' && !(value > 0)) throw new CircuitError(`line ${ln + 1}: transistor Is must be positive, got ${value}`);
+    if ((kind === 'Q' || kind === 'P') && !(value > 0)) throw new CircuitError(`line ${ln + 1}: transistor Is must be positive, got ${value}`);
     let betaF = 100;
-    if (kind === 'Q' && tok.length >= 6) {
+    if ((kind === 'Q' || kind === 'P') && tok.length >= 6) {
       betaF = parseValue(tok[5], ln + 1);
       if (!(betaF >= 1 && betaF <= 1000)) throw new CircuitError(`line ${ln + 1}: betaF must be 1..1000 — physical silicon, honestly bounded, got ${betaF}`);
     }
     for (const n of [a, b, cnode].filter(Boolean)) {
       if (!isGround(n)) nodes.add(n);
     }
-    components.push({ kind, name, a, b, c: cnode, value, emissionN: kind === 'D' ? emissionN : undefined, betaF: kind === 'Q' ? betaF : undefined });
+    components.push({ kind, name, a, b, c: cnode, value, emissionN: kind === 'D' ? emissionN : undefined, betaF: (kind === 'Q' || kind === 'P') ? betaF : undefined });
   }
   if (components.length === 0) throw new CircuitError('empty netlist — nothing to solve');
   return { components, nodes };
@@ -225,7 +225,7 @@ export function solveDc(netlistText) {
         // companion current source: Ieq flows from anode to cathode internally — same stamp as I
         if (ia >= 0) zi[ia] -= ieq;
         if (ib >= 0) zi[ib] += ieq;
-      } else if (c.kind === 'Q') {
+      } else if (c.kind === 'Q' || c.kind === 'P') {
         // Ebers-Moll transport model (simplified, honest scope: no parasitic resistances,
         // ideal junctions n=1, reverse beta fixed at 1 — documented in the boundary).
         //   Vbe = Vb-Ve, Vbc = Vb-Vc (nodes: a=collector, b=base, c=emitter — NPN)
@@ -234,17 +234,22 @@ export function solveDc(netlistText) {
         //   It  = Is (exp(Vbe/Vt) - exp(Vbc/Vt))  transport current flowing C->E
         // NR companion linearization at the iteration operating point — exactly like the diode.
         const st = tranState.get(c.name) ?? { vbe: 0, vbc: 0 };
-        const argF = Math.min(st.vbe / VT, 40);
-        const argR = Math.min(st.vbc / VT, 40);
+        // polarity sigma: +1 NPN, -1 PNP. Junction exponentials use the sigma-signed
+        // forward voltage; current constants carry sigma; conductances and the VCCS
+        // coupling are sigma-invariant (sigma cancels exactly in the derivative) —
+        // derivation documented in docs/CIRCUIT.md.
+        const sig = c.kind === 'P' ? -1 : 1;
+        const argF = Math.min((sig * st.vbe) / VT, 40);
+        const argR = Math.min((sig * st.vbc) / VT, 40);
         const ef = Math.exp(argF);
         const er = Math.exp(argR);
         const is = c.value;
         const betaF = c.betaF ?? 100;
         const gbe = (is / (betaF * VT)) * ef;
         const gbc = (is / VT) * er; // betaR = 1 documented
-        const ibe0 = (is / betaF) * (ef - 1);
-        const ibc0 = is * (er - 1);
-        const it0 = is * (ef - er);
+        const ibe0 = sig * (is / betaF) * (ef - 1);
+        const ibc0 = sig * is * (er - 1);
+        const it0 = sig * is * (ef - er);
         const gmf = (is / VT) * ef;
         const gmr = (is / VT) * er;
         const ieqbe = ibe0 - gbe * st.vbe;
@@ -286,14 +291,14 @@ export function solveDc(netlistText) {
 
   let x;
   let iterations = 0;
-  const hasQ = components.some((c) => c.kind === 'Q');
+  const hasQ = components.some((c) => c.kind === 'Q' || c.kind === 'P');
   if (diodes.length === 0 && !hasQ) {
     x = solveLinear(A, z);
   } else {
     // Newton-Raphson: fixed operation order per iteration, fixed initial state —
     // byte-deterministic on the same IEEE-double platform, exactly like the linear solve.
     const state = new Map(diodes.map((d) => [d.name, 0]));
-    const transistors = components.filter((c) => c.kind === 'Q');
+    const transistors = components.filter((c) => c.kind === 'Q' || c.kind === 'P');
     const tstate = new Map(transistors.map((q) => [q.name, { vbe: 0, vbc: 0 }]));
     let prev = null;
     const MAX_ITER = 1000;
@@ -359,19 +364,20 @@ export function solveDc(netlistText) {
     diodeStates[d.name] = { vd, id: d.value * (Math.exp(Math.min(vd / nvt, 40)) - 1) };
   }
   const transistorStates = {};
-  for (const q of components.filter((c) => c.kind === 'Q')) {
+  for (const q of components.filter((c) => c.kind === 'Q' || c.kind === 'P')) {
+    const sig = q.kind === 'P' ? -1 : 1;
     const vb = isGround(q.b) ? 0 : x[nodeIndex.get(q.b)];
     const ve = isGround(q.c) ? 0 : x[nodeIndex.get(q.c)];
     const vc = isGround(q.a) ? 0 : x[nodeIndex.get(q.a)];
-    const vbe = vb - ve;
-    const vbc = vb - vc;
+    const vbe = sig * (vb - ve); // device-forward convention: positive means forward-biased
+    const vbc = sig * (vb - vc);
     const ef = Math.exp(Math.min(vbe / VT, 40));
     const er = Math.exp(Math.min(vbc / VT, 40));
     const betaF = q.betaF ?? 100;
-    const ibe = (q.value / betaF) * (ef - 1);
-    const ibc = q.value * (er - 1);
-    const it = q.value * (ef - er);
-    transistorStates[q.name] = { vbe, vbc, ib: ibe + ibc, ic: it - ibc, ie: -(it + ibe), vce: vc - ve };
+    const ibe = sig * (q.value / betaF) * (ef - 1);
+    const ibc = sig * q.value * (er - 1);
+    const it = sig * q.value * (ef - er);
+    transistorStates[q.name] = { vbe, vbc, ib: ibe + ibc, ic: it - ibc, ie: -(it + ibe), vce: sig * (vc - ve), polarity: q.kind === 'P' ? 'pnp' : 'npn' };
   }
   const opampStates = {};
   opamps.forEach((c, k) => {
@@ -454,7 +460,7 @@ export function solveAc(netlistText, frequencyHz) {
     throw new CircuitError(`AC analysis needs a positive frequency in Hz, got ${frequencyHz} — frequency zero is the DC problem, and this lane keeps DC and AC separate honestly`);
   }
   const { components, nodes } = parseNetlist(netlistText);
-  const nonlinear = components.find((c) => c.kind === 'D' || c.kind === 'Q');
+  const nonlinear = components.find((c) => c.kind === 'D' || c.kind === 'Q' || c.kind === 'P');
   if (nonlinear) {
     throw new CircuitError(`${nonlinear.name}: nonlinear elements (diodes/transistors) have no phasor meaning — small-signal analysis of a nonlinear element without an operating-point linearization is physically meaningless, not an approximation. Solve the DC operating point honestly, or remove the nonlinear element.`);
   }
@@ -574,7 +580,7 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
   const caps = components.filter((c) => c.kind === 'C');
   const inductors = components.filter((c) => c.kind === 'L');
   const diodes = components.filter((c) => c.kind === 'D');
-  const transistors = components.filter((c) => c.kind === 'Q');
+  const transistors = components.filter((c) => c.kind === 'Q' || c.kind === 'P');
   const capV = new Map(caps.map((c) => [c.name, 0]));
   const indI = new Map(inductors.map((c) => [c.name, 0]));
   const dState = new Map(diodes.map((d) => [d.name, 0]));
@@ -640,17 +646,19 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
         if (ia >= 0 && ib >= 0) { A[ia][ib] -= gd; A[ib][ia] -= gd; }
         if (ia >= 0) z[ia] -= ieq;
         if (ib >= 0) z[ib] += ieq;
-      } else if (c.kind === 'Q') {
+      } else if (c.kind === 'Q' || c.kind === 'P') {
         const st = tState.get(c.name) ?? { vbe: 0, vbc: 0 };
-        const ef = Math.exp(Math.min(st.vbe / VT, 40));
-        const er = Math.exp(Math.min(st.vbc / VT, 40));
+        // polarity sigma exactly as in the DC stamper — derivation in docs/CIRCUIT.md
+        const sig = c.kind === 'P' ? -1 : 1;
+        const ef = Math.exp(Math.min((sig * st.vbe) / VT, 40));
+        const er = Math.exp(Math.min((sig * st.vbc) / VT, 40));
         const is = c.value;
         const betaF = c.betaF ?? 100;
         const gbe = (is / (betaF * VT)) * ef;
         const gbc = (is / VT) * er;
-        const ibe0 = (is / betaF) * (ef - 1);
-        const ibc0 = is * (er - 1);
-        const it0 = is * (ef - er);
+        const ibe0 = sig * (is / betaF) * (ef - 1);
+        const ibc0 = sig * is * (er - 1);
+        const it0 = sig * is * (ef - er);
         const gmf = (is / VT) * ef;
         const gmr = (is / VT) * er;
         const ieqbe = ibe0 - gbe * st.vbe;
@@ -760,6 +768,24 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
       const nvt = d.emissionN * VT;
       (deviceSeries[d.name] ??= { vd: [], id: [] }).vd.push(vd);
       deviceSeries[d.name].id.push(d.value * (Math.exp(Math.min(vd / nvt, 40)) - 1));
+    }
+    for (const q of transistors) {
+      const sig = q.kind === 'P' ? -1 : 1;
+      const vb = isGround(q.b) ? 0 : x[nodeIndex.get(q.b)];
+      const ve = isGround(q.c) ? 0 : x[nodeIndex.get(q.c)];
+      const vc = isGround(q.a) ? 0 : x[nodeIndex.get(q.a)];
+      const vbe = sig * (vb - ve);
+      const vbc = sig * (vb - vc);
+      const ef = Math.exp(Math.min(vbe / VT, 40));
+      const er = Math.exp(Math.min(vbc / VT, 40));
+      const betaF = q.betaF ?? 100;
+      const ibe = sig * (q.value / betaF) * (ef - 1);
+      const ibc = sig * q.value * (er - 1);
+      const it = sig * q.value * (ef - er);
+      const rec = (deviceSeries[q.name] ??= { vbe: [], ic: [], ie: [] });
+      rec.vbe.push(vbe);
+      rec.ic.push(it - ibc);
+      rec.ie.push(-(it + ibe));
     }
   }
 

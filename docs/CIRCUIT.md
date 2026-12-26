@@ -7,10 +7,11 @@ KiCad-compatible netlist export. Milestones 30–37.
 > **Honest scope, visible in the UI: three exact analyses.**
 > DC operating point (real arithmetic, nonlinear-capable), AC small-signal phasor
 > analysis (complex arithmetic), and transient time-domain analysis (backward-Euler
-> companion integration). Elements: R/L/C/V/I plus Shockley diodes and NPN BJTs
-> (simplified Ebers-Moll transport), plus ideal op-amps by the exact nullor model
-> (virtual short exact arithmetic — no rails/saturation, documented idealization).
-> No PNP/mosfets (they refuse loudly by name),
+> companion integration). Elements: R/L/C/V/I plus Shockley diodes and BJTs of both
+> polarities — NPN and PNP (simplified Ebers-Moll transport, the polarity
+> sigma-generalization exact: mirror symmetry byte-exact) — plus ideal op-amps by the
+> exact nullor model (virtual short exact arithmetic — no rails/saturation, documented
+> idealization). No mosfets (they refuse loudly by name),
 > no PCB layout, no graphical schematic capture. Netlists are text-authored.
 > AC is linear-only — nonlinear elements belong to DC/transient and AC refuses them
 > by name rather than silently dropping them (a correctness bug caught in milestone 35).
@@ -24,7 +25,7 @@ R2 out 0 2k      # node 0 / GND is ground
 I1 0 x 2m        # current source: 2mA flowing from node 0 to node x
 ```
 
-- Elements: `R` resistor, `C` capacitor, `L` inductor, `V` independent voltage source, `I` independent current source, `D` diode (`D<name> <anode> <cathode> <Is> [n]`), `Q` NPN transistor (`Q<name> <collector> <base> <emitter> <Is> [betaF]`, betaF 1..1000), `A` ideal op-amp (`A<name> <in+> <in-> <out>` — nullor: infinite input impedance exactly, zero output impedance exactly, no supply rails or saturation — the documented idealization that makes closed-loop gain EXACTLY the feedback network ratio; open-loop is correctly singular and refuses honestly).
+- Elements: `R` resistor, `C` capacitor, `L` inductor, `V` independent voltage source, `I` independent current source, `D` diode (`D<name> <anode> <cathode> <Is> [n]`), `Q` NPN transistor (`Q<name> <collector> <base> <emitter> <Is> [betaF]`, betaF 1..1000), `P` PNP transistor (identical syntax — the polarity sigma-generalization: junction exponentials use sigma-signed forward voltages, current constants carry sigma, conductances and VCCS coupling sigma-invariant as sigma cancels exactly in the derivative; reported junction voltages in the device-forward convention — positive means forward-biased for both polarities), `A` ideal op-amp (`A<name> <in+> <in-> <out>` — nullor: infinite input impedance exactly, zero output impedance exactly, no supply rails or saturation — the documented idealization that makes closed-loop gain EXACTLY the feedback network ratio; open-loop is correctly singular and refuses honestly).
 - Diodes and transistors solve in DC and transient by Newton-Raphson with exact companion linearization — byte-deterministic, verified by substitution truth (KVL/KCL residuals at machine epsilon), never by assertion.
 - Reactive elements (C/L) belong to AC analysis — the DC solver refuses them honestly rather than silently substituting capacitor-open/inductor-short.
 - AC sources are zero-phase real-amplitude phasors (documented simplification); results carry re/im/magnitude/phaseDeg per node.

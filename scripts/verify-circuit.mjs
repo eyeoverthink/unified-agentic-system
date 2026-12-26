@@ -395,6 +395,40 @@ async function main() {
     if (Math.abs(stdServer.diodeStates.D1.vd - 0.6924903752241851) > 1e-9) throw new Error(`fixed point drifted under damping: ${stdServer.diodeStates.D1.vd} — damping must shape the path never the answer`);
     done(`fixed-point preservation exact: standard rectifier vd ${stdServer.diodeStates.D1.vd} within 1e-9 of pre-damping evidence — damping shapes the path never the answer`);
 
+    // ---------- polarity phase: complementary push-pull through the UI — PNP exact, mirror symmetry byte-exact ----------
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'Vcc cc 0 12\\nVee ee 0 -12\\nVin in 0 3\\nRb1 in bn 1k\\nRb2 in bp 1k\\nQ1 cc bn out 1e-15 100\\nP1 ee bp out 1e-15 100\\nRl out 0 1k';
+      document.getElementById('ckt-title').value = 'verify pushpull';
+      return true;
+    })()`);
+    const ppStale = await evaluate(cdp, `document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent || 'none'`);
+    await clickWhenReady(cdp, `#ckt-solve`);
+    const ppSolved = await waitFor(cdp, `(() => { const el = document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]'); return el && el.textContent !== '${ppStale}'; })()`, 8000);
+    if (!ppSolved) throw new Error('complementary push-pull did not solve through UI — PNP broken');
+    done('complementary push-pull solved through UI — NPN and PNP in one nonlinear topology');
+
+    // substitution truth server-side: emitter-follower physics exact, PNP at the leakage floor exactly -Is
+    const ppNet = 'Vcc cc 0 12\nVee ee 0 -12\nVin in 0 3\nRb1 in bn 1k\nRb2 in bp 1k\nQ1 cc bn out 1e-15 100\nP1 ee bp out 1e-15 100\nRl out 0 1k';
+    const ppServer = agency.circuit.analyze({ netlist: ppNet }).solution;
+    const ppOut = ppServer.nodeVoltages.out;
+    if (!(ppOut > 2 && ppOut < 3)) throw new Error(`follower output outside the physical window: ${ppOut}`);
+    if (!(ppServer.transistorStates.Q1.ic > 1e-3)) throw new Error('NPN not sourcing the load current');
+    if (Math.abs(ppServer.transistorStates.P1.ic + 1e-15) > 1e-18) throw new Error(`PNP cutoff leakage not exactly -Is: ${ppServer.transistorStates.P1.ic}`);
+    if (ppServer.transistorStates.P1.polarity !== 'pnp') throw new Error('polarity not reported honestly');
+    const domPpV = await evaluate(cdp, `parseFloat(document.querySelector('[data-role="ckt-node"][data-node="out"] [data-role="ckt-voltage"]')?.textContent)`);
+    if (domPpV !== ppOut) throw new Error(`DOM ${domPpV} != server ${ppOut}`);
+    done(`push-pull substitution truth exact: follower output ${ppOut}, NPN sourcing, PNP at the exact leakage floor -Is, DOM == server bit-for-bit`);
+
+    // the mirror proof: complementary symmetry byte-exact — vout(-3) + vout(+3) === 0 exactly
+    const ppNeg = agency.circuit.analyze({ netlist: ppNet.replace('Vin in 0 3', 'Vin in 0 -3') }).solution;
+    if (ppNeg.nodeVoltages.out + ppOut !== 0) throw new Error(`push-pull mirror symmetry broken: ${ppNeg.nodeVoltages.out + ppOut}`);
+    // and the device-level mirror: identical standalone topologies negate byte-exactly
+    const npnM = agency.circuit.analyze({ netlist: 'V1 cc 0 5\nRb cc b 200k\nRc cc c 2k\nQ1 c b 0 1e-15 100' }).solution;
+    const pnpM = agency.circuit.analyze({ netlist: 'V1 ee 0 -5\nRb ee b 200k\nRc ee c 2k\nP1 c b 0 1e-15 100' }).solution;
+    if (npnM.nodeVoltages.b + pnpM.nodeVoltages.b !== 0) throw new Error('device mirror broken at base node');
+    if (npnM.nodeVoltages.c + pnpM.nodeVoltages.c !== 0) throw new Error('device mirror broken at collector node');
+    done('polarity mirror symmetry byte-exact: complementary drive negates exactly zero, standalone NPN/PNP topologies negate node-for-node — the sigma-generalization is exactly sign-symmetric');
+
     // signed ledger evidence
     const ledgerRows = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve' ORDER BY rowid DESC LIMIT 1`);
     if (ledgerRows.length === 0) throw new Error('no signed ledger evidence for circuit solve');

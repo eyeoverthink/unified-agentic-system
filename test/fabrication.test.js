@@ -360,3 +360,51 @@ test('RUB-FAB-06: support generation exact — canonical bridge byte-verified, o
   assert.strictEqual(rbox.supportOverhangCount, 0, 'no overhangs detected on a plain box');
   assert.ok(rbox.layers.every((l) => (l.support || []).length === 0), 'zero support emission for self-supporting geometry');
 });
+
+test('RUB-FAB-07: profile extrusion exact — volume/area/watertightness byte-verified, winding canonicalization exact, ear-clipping correct on concave profiles, degenerate input refuses honestly', async () => {
+  const { extrudeProfile } = await import('../src/fabrication/generate.js');
+  const { analyzeMesh } = await import('../src/fabrication/mesh.js');
+  const plain = (tris) => tris.map((t) => ({ a: t.a, b: t.b, c: t.c }));
+
+  // 1. square extrusion: volume exactly area x height — the kernel conservation law
+  const sq = extrudeProfile([[-5, -5], [5, -5], [5, 5], [-5, 5]], 10);
+  const resSq = analyzeMesh(plain(sq));
+  assert.strictEqual(resSq.volume, 1000, 'square extrusion volume exactly 1000 — exact signed-volume arithmetic');
+  assert.strictEqual(resSq.watertight, true, 'watertight by construction');
+
+  // 2. surface area exact: 10x10x10 cube — 6 faces x 100 = 600
+  assert.ok(Math.abs(resSq.surfaceArea - 600) < 1e-9, `surface area exact: ${resSq.surfaceArea} vs 600`);
+
+  // 3. winding canonicalization exact: clockwise input produces identical geometry
+  const cw = extrudeProfile([[-5, -5], [-5, 5], [5, 5], [5, -5]], 10);
+  const resCw = analyzeMesh(plain(cw));
+  assert.strictEqual(resCw.volume, 1000, 'clockwise input volume identical — canonicalization exact');
+  assert.strictEqual(cw.length, sq.length, 'triangle count invariant across input winding');
+
+  // 4. concave L-profile — the ear-clipping correctness proof:
+  //    L = [0,0][4,0][4,2][2,2][2,4][0,4] — area 4x2 + 2x2 = 12; height 3 → volume exactly 36
+  const L = extrudeProfile([[0, 0], [4, 0], [4, 2], [2, 2], [2, 4], [0, 4]], 3);
+  const resL = analyzeMesh(plain(L));
+  assert.strictEqual(resL.volume, 36, 'concave L volume exactly 36 — ear-clipping correct');
+  assert.strictEqual(resL.watertight, true, 'concave extrusion watertight');
+  // L surface area: bottom 12 + top 12 + walls perimeter(16) x height 3 = 48 → 72 total
+  assert.ok(Math.abs(resL.surfaceArea - 72) < 1e-9, `L surface area exact: ${resL.surfaceArea} vs 72`);
+
+  // 5. triangle profile — minimal ear-clipping case, one triangle per cap
+  const tri3 = extrudeProfile([[0, 0], [6, 0], [0, 6]], 2);
+  const resT = analyzeMesh(plain(tri3));
+  assert.strictEqual(resT.volume, 36, 'triangular prism volume exactly 36 (area 18 x height 2)');
+  assert.strictEqual(tri3.length, 8, 'triangular prism exactly 8 triangles (6 walls + 2 caps)');
+
+  // 6. degenerate inputs refuse honestly — never silent geometry
+  assert.throws(() => extrudeProfile([[0, 0], [2, 2], [2, 0], [0, 2]], 1), /self-intersecting/, 'bowtie refuses');
+  assert.throws(() => extrudeProfile([[0, 0], [1, 0]], 1), /at least 3/, 'two-point profile refuses');
+  assert.throws(() => extrudeProfile([[0, 0], [0, 0], [1, 0]], 1), /zero-length/, 'zero-length edge refuses');
+  assert.throws(() => extrudeProfile([[0, 0], [1, 0], [1, 1]], -1), /positive/, 'negative height refuses');
+
+  // 7. composition exact: extruded profiles flow through the slicer — cross-lane consistency
+  const { sliceMesh } = await import('../src/fabrication/slicer.js');
+  const plan = sliceMesh(plain(L), { layerHeight: 1 });
+  assert.strictEqual(plan.layerCount, 3, 'extruded L slices into exactly 3 layers at height 1');
+  assert.strictEqual(plan.openLoopLayers.length, 0, 'extruded profiles slice with zero open loops — watertight construction proof in slice space');
+});

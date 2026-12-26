@@ -97,12 +97,15 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
       cylinder: [['radius', 5], ['height', 10], ['segments', 32]],
       cone: [['radius', 5], ['height', 10], ['segments', 32]],
       sphere: [['radius', 5], ['segments', 24], ['rings', 12]],
+      extrude: [['height', 5]],
     }[prim] || [];
     const el = container.querySelector('#fab-params');
     if (!el) return;
     el.innerHTML = fields.map(([k, d]) => `
       <label>${k} <input data-fab-param="${k}" data-fab-busy type="number" step="any" value="${d}"></label>
-    `).join('');
+    `).join('') + (prim === 'extrude' ? `
+      <label style="grid-column: 1/-1">profile points x,y per pair — exact simple polygon, concave correct <input data-fab-points data-fab-busy placeholder="0,0 4,0 4,2 2,2 2,4 0,4" data-advice="space-separated x,y pairs — a simple closed profile, no self-intersections"></label>
+    ` : '');
   }
 
   function readParams() {
@@ -111,6 +114,14 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
       const v = Number.parseFloat(input.value);
       if (Number.isFinite(v)) params[input.dataset.fabParam] = v;
     });
+    const pointsInput = container.querySelector('[data-fab-points]');
+    if (pointsInput) {
+      const pts = pointsInput.value.trim().split(/\s+/).filter(Boolean).map((pair) => {
+        const [x, y] = pair.split(',').map(Number.parseFloat);
+        return [x, y];
+      });
+      if (pts.length) params.points = pts;
+    }
     return params;
   }
 
@@ -338,6 +349,7 @@ artifact: ${res.filePath}`);
                 <option value="cylinder">cylinder</option>
                 <option value="cone">cone</option>
                 <option value="sphere">sphere</option>
+                <option value="extrude">extrude (sketch profile)</option>
               </select>
             </label>
             <div id="fab-params" class="fab-param-grid"></div>

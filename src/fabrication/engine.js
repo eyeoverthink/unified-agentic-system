@@ -58,7 +58,7 @@ export class FabricationEngine {
     return {
       id, title: safeTitle, filePath, bytes: buf.length, triangles: triangles.length,
       analysis, creation,
-      boundary: 'parametric primitives only — no booleans, sweeps, sketches, or constraints; not a CAD kernel',
+      boundary: 'parametric primitives + exact profile extrusion — no booleans, revolve, or constraints; a CAD kernel seed, not a full kernel',
     };
   }
 
@@ -154,13 +154,13 @@ export class FabricationEngine {
     return {
       id, title: safeTitle, filePath: outPath, bytes: result.gcode.length, creation,
       stats: result.stats,
-      boundary: 'planar slicing with perimeters + alternating scanline infill — no supports, no retraction tuning, no brim/raft, no adaptive layers, no mesh repair; manifold input assumed, open loops are reported not hidden',
+      boundary: 'planar slicing with perimeters + alternating scanline infill + exact grid-column supports — no retraction tuning, no brim/raft, no adaptive layers, no mesh repair; manifold input assumed, open loops are reported not hidden',
     };
   }
 
   capabilities() {
     return {
-      primitives: ['box', 'cylinder', 'cone', 'sphere'],
+      primitives: ['box', 'cylinder', 'cone', 'sphere', 'extrude'],
       analyzable: ['.stl', '.obj', '.gcode'],
       recognizedOnly: ['.3mf', '.step', '.stp', '.amf', '.dxf', '.kicad_pcb', '.kicad_sch', '.brd', '.gerber'],
       boundary: 'mesh analysis + parametric generation + G-code statistics + planar slicing (perimeters + alternating scanline infill, deterministic byte-identical output, exact extrusion math). NOT a full slicer: no supports, retraction tuning, brim/raft, adaptive layers, or mesh repair. NOT a CAD kernel (no booleans/sketches/constraints). circuit design is the circuit lane (linear DC MNA solver) — no PCB layout or nonlinear elements anywhere',

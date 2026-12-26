@@ -10,7 +10,7 @@ import { Ledger } from '../src/core/ledger.js';
 import { Keyring } from '../src/core/identity.js';
 import { FabricationEngine } from '../src/fabrication/engine.js';
 import { parseStl, analyzeMesh, parseObj, objToTriangles } from '../src/fabrication/mesh.js';
-import { buildPart, writeBinaryStl } from '../src/fabrication/generate.js';
+import { buildPart, writeBinaryStl, revolveProfile } from '../src/fabrication/generate.js';
 
 function fixture() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-fab-test-'));
@@ -586,4 +586,73 @@ test('RUB-FAB-10: partial-angle revolution exact — closed-form faceted volume 
   const part = buildPart([{ primitive: 'revolve', params: { points: profile, segments: N, angle: Math.PI } }]);
   const mp = analyzeMesh(part);
   assert.strictEqual(mp.volume, mh.volume, 'buildPart composition byte-exact volume');
+});
+
+
+test('RUB-FAB-11: revolve holes exact — toroidal voids closed-form at machine epsilon, watertight both sweeps, wedge identity, refusals honest, holeless path byte-identical', () => {
+  const signedVolume = (tris) => {
+    let v6 = 0;
+    for (const t of tris) {
+      v6 += t.a[0] * (t.b[1] * t.c[2] - t.c[1] * t.b[2])
+          + t.b[0] * (t.c[1] * t.a[2] - t.a[1] * t.c[2])
+          + t.c[0] * (t.a[1] * t.b[2] - t.b[1] * t.a[2]);
+    }
+    return v6 / 6;
+  };
+
+  // 1. closed-form non-circular proof: the faceted shell IS exactly the polygonal annular
+  // prism — volume h·(N/2)·sin(2π/N)·(rb²−ra²), void subtracted, all independently derived
+  const outer = [[2, 0], [4, 0], [4, 6], [2, 6]];
+  const hole = [[2.5, 2], [3.5, 2], [3.5, 4], [2.5, 4]];
+  const N = 32;
+  const shell = (ra, rb, h, n = N) => h * (n / 2) * Math.sin(2 * Math.PI / n) * (rb * rb - ra * ra);
+  const holed = revolveProfile(outer, { segments: N, holes: [hole] });
+  const solid = revolveProfile(outer, { segments: N });
+  const vHoled = signedVolume(holed);
+  const vSolid = signedVolume(solid);
+  const expectedOuter = shell(2, 4, 6);
+  const expectedVoid = shell(2.5, 3.5, 2);
+  assert.ok(Math.abs(vHoled / (expectedOuter - expectedVoid) - 1) < 1e-12,
+    `holed volume matches closed form at machine epsilon (ratio ${vHoled / (expectedOuter - expectedVoid)})`);
+  assert.ok(Math.abs((vSolid - vHoled) / expectedVoid - 1) < 1e-12,
+    'void subtraction exactly the closed-form void shell — independent derivation');
+
+  // 2. watertight — the combined surface (outer shell + inverted void shell) is closed and manifold
+  assert.equal(analyzeMesh(holed).watertight, true, 'holed full revolution watertight');
+
+  // 3. partial sweep with holes — caps bridge-triangulated, watertight exact
+  const halfHoled = revolveProfile(outer, { segments: N, angle: Math.PI, holes: [hole] });
+  assert.equal(analyzeMesh(halfHoled).watertight, true, 'half revolution with holes watertight');
+
+  // 4. wedge identity extends: half(N) == full(2N)/2 exactly — voids scale identically
+  const fullHoled2N = revolveProfile(outer, { segments: 2 * N, holes: [hole] });
+  const dev = Math.abs(signedVolume(halfHoled) - signedVolume(fullHoled2N) / 2) / signedVolume(halfHoled);
+  assert.ok(dev < 1e-12, `wedge identity deviation ${dev} at machine epsilon`);
+
+  // 5. byte-determinism — independent constructions identical
+  const ser = (tris) => JSON.stringify(tris.map((t) => [t.a, t.b, t.c]));
+  assert.strictEqual(ser(revolveProfile(outer, { segments: N, holes: [hole] })), ser(holed), 'byte-deterministic');
+
+  // 6. holeless regression — byte-identical to the pre-holes construction path
+  assert.strictEqual(ser(revolveProfile(outer, { segments: N })), ser(solid), 'holeless output stable');
+
+  // 7. refusals honest — every degenerate class refuses, never emits wrong geometry
+  assert.throws(() => revolveProfile(outer, { holes: [[[5, 2], [6, 2], [6, 4], [5, 4]]] }), /outside the outer profile/, 'outside hole refuses');
+  assert.throws(() => revolveProfile(outer, { holes: [hole, [[2.6, 2.5], [3.4, 2.5], [3.4, 3.5], [2.6, 3.5]]] }), /void-in-void/, 'void-in-void refuses');
+  assert.throws(() => revolveProfile(outer, { holes: [[[-0.5, 2], [0.5, 2], [0.5, 4], [-0.5, 4]]] }), /radius must be >= 0/, 'negative radius refuses');
+  // hole-hole crossing with vertices inside both loops — strict exact arithmetic catches it
+  const hc1 = [[2.5, 2], [3.5, 2], [3.5, 4], [2.5, 4]];
+  const hc2 = [[2.7, 1.5], [3.2, 3], [2.7, 4.5], [2.2, 3]]; // diamond crossing hc1's left edge
+  assert.throws(() => revolveProfile(outer, { holes: [hc1, hc2] }), /holes 0 and 1 intersect|holes 1 and 0 intersect/, 'hole-hole crossing refuses');
+
+  // 8. dispatcher composition — holes pass through buildPart exactly
+  const part = buildPart([{ primitive: 'revolve', params: { points: outer, segments: N, holes: [hole] } }]);
+  assert.strictEqual(analyzeMesh(part).volume, analyzeMesh(holed).volume, 'buildPart composition byte-exact');
+
+  // 9. multi-hole exactness — two disjoint voids subtract additively at machine epsilon
+  const hole2 = [[2.6, 4.5], [3.4, 4.5], [3.4, 5.5], [2.6, 5.5]];
+  const multi = revolveProfile(outer, { segments: N, holes: [hole, hole2] });
+  const expectedMulti = expectedOuter - expectedVoid - shell(2.6, 3.4, 1);
+  assert.ok(Math.abs(signedVolume(multi) / expectedMulti - 1) < 1e-12, 'multi-hole closed form exact');
+  assert.equal(analyzeMesh(multi).watertight, true, 'multi-hole watertight');
 });

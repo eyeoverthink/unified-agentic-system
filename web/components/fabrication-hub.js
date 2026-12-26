@@ -108,6 +108,7 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
       <label>${k} <input data-fab-param="${k}" data-fab-busy type="number" step="any" value="${d}"></label>
     `).join('') + ((prim === 'extrude' || prim === 'revolve') ? `
       <label style="grid-column: 1/-1">profile points x,y per pair — exact simple polygon, concave correct <input data-fab-points data-fab-busy placeholder="0,0 4,0 4,2 2,2 2,4 0,4" data-advice="space-separated pairs — simple closed profile, no self-intersections; extrude takes x,y — revolve takes r,z with r >= 0"></label>
+      <label style="grid-column: 1/-1">holes (optional) — loops separated by ; each in the same pair syntax <input data-fab-holes data-fab-busy placeholder="2.5,2 3.5,2 3.5,4 2.5,4" data-advice="each loop strictly inside the profile — extrude voids pass through, revolve voids sweep tori; touching or nested holes refuse honestly"></label>
     ` : '');
   }
 
@@ -124,6 +125,15 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
         return [x, y];
       });
       if (pts.length) params.points = pts;
+    }
+    const holesInput = container.querySelector('[data-fab-holes]');
+    if (holesInput && holesInput.value.trim()) {
+      const parseLoop = (text) => text.trim().split(/\s+/).filter(Boolean).map((pair) => {
+        const [x, y] = pair.split(',').map(Number.parseFloat);
+        return [x, y];
+      });
+      const loops = holesInput.value.split(';').map((loop) => parseLoop(loop)).filter((l) => l.length);
+      if (loops.length) params.holes = loops;
     }
     return params;
   }

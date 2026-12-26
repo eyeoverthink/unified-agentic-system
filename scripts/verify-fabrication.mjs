@@ -287,6 +287,30 @@ async function main() {
     if (!washer.analysis.watertight) throw new Error('washer not watertight');
     done('hole-bearing extrusion exact — canonical washer volume exactly 252, watertight through the engine');
 
+    // revolve holes exact through the real engine path: toroidal void subtraction matches the
+    // independently-derived faceted-shell closed form at machine epsilon — non-circular proof
+    {
+      const N = 32;
+      const shell = (ra, rb, h) => h * (N / 2) * Math.sin(2 * Math.PI / N) * (rb * rb - ra * ra);
+      const torus = agency.fabrication.generate({
+        spec: [{ primitive: 'revolve', params: { points: [[2, 0], [4, 0], [4, 6], [2, 6]], segments: N, holes: [[[2.5, 2], [3.5, 2], [3.5, 4], [2.5, 4]]] } }],
+        title: 'verifier-revolve-holes-proof', register: false, actor: 'operator',
+      });
+      const expected = shell(2, 4, 6) - shell(2.5, 3.5, 2);
+      if (Math.abs(torus.analysis.volume / expected - 1) > 1e-12) throw new Error(`toroidal-void volume ratio ${torus.analysis.volume / expected} vs closed form — revolve holes inexact`);
+      if (!torus.analysis.watertight) throw new Error('revolve holes not watertight — void shell broken');
+      try {
+        agency.fabrication.generate({
+          spec: [{ primitive: 'revolve', params: { points: [[2, 0], [4, 0], [4, 6], [2, 6]], segments: N, holes: [[[5, 2], [6, 2], [6, 4], [5, 4]]] } }],
+          title: 'x', register: false, actor: 'operator',
+        });
+        throw new Error('uncontained hole did not refuse');
+      } catch (e) {
+        if (!/outside the outer profile/.test(e.message)) throw e;
+      }
+      done('revolve holes exact through the engine — toroidal void matches closed form at machine epsilon, watertight, uncontained holes refuse honestly');
+    }
+
     // ledger evidence
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'fabrication.%'").map((r) => r.kind));
     if (!kinds.has('fabrication.generate') || !kinds.has('fabrication.analyze') || !kinds.has('fabrication.slice')) throw new Error('fabrication lifecycle missing from ledger');

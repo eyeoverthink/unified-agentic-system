@@ -34,7 +34,7 @@ Primitives — box, cylinder, cone, sphere, **extrude**, **revolve** — with re
 Output is written to disk, analyzed against the actual artifact, and registered as a fabrication
 creation — so export, snapshot, and integrity verification come from the existing creations lane.
 
-**The CAD kernel seed is exact** (milestones 48–50, 56): `extrude` takes a simple 2D profile
+**The CAD kernel seed is exact** (milestones 48–50, 56, 62): `extrude` takes a simple 2D profile
 (concave correct by exact ear-clipping, self-intersections refusing honestly) plus optional
 holes (ray-cast bridging splices holes into the outer contour, winding-number containment exact —
 the degenerate ray-casting class eliminated by quantization, void-in-void refusing). `revolve`
@@ -43,7 +43,12 @@ inscribed-N-gon closed forms at machine epsilon; **partial angles end-cap watert
 cap IS the exact profile region embedded in its seam plane through bitwise-identical ring
 arithmetic, verified against the polygonal-half-disk closed form (half-cylinder exact), the
 wedge identity (half(N) = full(2N)/2 at machine epsilon), and annular profiles. Overlapping
-sweeps (>2pi) and non-positive angles refuse honestly. Curved primitives are polygonal
+sweeps (>2pi) and non-positive angles refuse honestly. **Revolve holes** (milestone 62)
+sweep toroidal voids by exact shell subtraction — the cylindrical-membership pointwise
+argument makes sweep(outer \ hole) exactly sweep(outer) minus sweep(hole); void surfaces
+face inward by the CW-inversion pattern, validation reuses the extrusion-proven bundle, and
+volumes match independent faceted-shell closed forms at machine epsilon (multi-hole exact,
+wedge identity extends). Curved primitives are polygonal
 approximations with exact closed-form verification per facet count, never vague convergence.
 
 ## G-code statistics (.gcode)

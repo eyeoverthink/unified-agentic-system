@@ -136,7 +136,7 @@ export function translate(triangles, [dx, dy, dz]) {
   return triangles.map((t) => ({ a: off(t.a), b: off(t.b), c: off(t.c), n: t.n }));
 }
 
-const PRIMITIVES = { box, cylinder, cone, sphere, extrude: (params) => extrudeProfile(params.points, params.height, { holes: params.holes }), revolve: (params) => revolveProfile(params.points, { segments: params.segments, angle: params.angle }) };
+const PRIMITIVES = { box, cylinder, cone, sphere, extrude: (params) => extrudeProfile(params.points, params.height, { holes: params.holes }), revolve: (params) => revolveProfile(params.points, { segments: params.segments, angle: params.angle, holes: params.holes }) };
 
 /** Build a part from a spec: array of { primitive, params, at }. */
 /** Shared exact validation for closed simple polygon profiles — used by extrude and revolve.
@@ -324,7 +324,7 @@ function windingInside(v, loop) {
  * - volume equals shoelace area x height by construction (verified against the exact
  *   signed-volume method in tests);
  * - watertight by construction — every edge shared by exactly two triangles.
- * Honest boundary: no holes (nested loops), no revolve, no draft angles — documented.
+ * Honest boundary: holes exact since milestone 50 (ray-cast bridging); no revolve here (revolveProfile is the rotational brick), no draft angles — documented.
  */
 export function extrudeProfile(points, height, { holes = [] } = {}) {
   if (!Array.isArray(points) || points.length < 3) throw new Error('profile needs at least 3 vertices');
@@ -496,12 +496,18 @@ export function extrudeProfile(points, height, { holes = [] } = {}) {
  * - apex vertices (r = 0) collapse rings to exact triangles — watertight by construction
  *   because axis points coincide bit-for-bit across segments;
  * - orientation self-verified: the signed volume of the consistent construction is
- *   computed exactly and every triangle is inverted if negative — deterministic either way.
+ *   computed exactly and every triangle is inverted if negative — deterministic either way;
+ * - holes since milestone 62: hole loops in the r-z profile sweep toroidal voids by exact
+ *   shell subtraction — cylindrical membership is pointwise in (r, z), so sweeping the
+ *   region outer-minus-hole yields exactly sweep(outer) minus sweep(hole). void surfaces
+ *   face inward by the exact CW-inversion pattern; validation reuses the extrusion-proven
+ *   bundle (quantized winding containment, strict exact crossings, void-in-void refused);
+ *   partial-sweep caps splice holes by ray-cast bridging, channel-tolerant ear-clipping.
  * Canonical verification: the faceted cylinder is exactly the inscribed-N-gon prism,
  * volume = height x (segments/2) x R^2 x sin(2pi/segments) — test-enforced.
  * Honest boundary: full 360-degree revolution only — no partial angles, no helices.
  */
-export function revolveProfile(points, { segments = 32, angle = Math.PI * 2 } = {}) {
+export function revolveProfile(points, { segments = 32, angle = Math.PI * 2, holes = [] } = {}) {
   segments = Math.max(3, Math.min(512, Math.floor(segments)));
   if (!Number.isFinite(angle) || angle <= 0) throw new Error('revolution angle must be positive — zero/negative sweeps are not solids');
   if (angle > Math.PI * 2) throw new Error('revolution angle must be <= 2pi — overlapping sweeps double-cover space and refuse honestly');
@@ -511,6 +517,44 @@ export function revolveProfile(points, { segments = 32, angle = Math.PI * 2 } = 
     if (r < -1e-12) throw new Error('profile radius must be >= 0 — negative radii double-cover space and refuse honestly');
   }
   const n = ccw.length;
+  // holes in the r-z profile sweep toroidal voids — exact shell subtraction. the validation
+  // bundle is the extrusion-proven exact machinery: containment by quantized winding number,
+  // edge crossings by strict exact arithmetic, void-in-void refused. geometry fact: sweeping
+  // region R = outer \ hole yields exactly sweep(outer) minus sweep(hole) — cylindrical
+  // membership is pointwise in (r, z), so the regions cannot overlap after sweeping either.
+  let holeLoopsCCW = [];
+  if (holes.length) {
+    if (!Array.isArray(holes)) throw new Error('holes must be an array of polygon loops');
+    holeLoopsCCW = holes.map((h) => validateSimpleProfile(h, { coordNames: '[r, z]' }).ccw);
+    for (let hi = 0; hi < holeLoopsCCW.length; hi++) {
+      const hl = holeLoopsCCW[hi];
+      for (const [r] of hl) {
+        if (r < -1e-12) throw new Error(`hole ${hi} radius must be >= 0 — negative radii double-cover space and refuse honestly`);
+      }
+      for (const v of hl) {
+        if (!windingInside(v, ccw)) throw new Error(`hole ${hi} vertex [${v}] outside the outer profile — holes must be contained honestly`);
+      }
+      for (let i = 0; i < hl.length; i++) {
+        const a = hl[i]; const b = hl[(i + 1) % hl.length];
+        for (let j = 0; j < ccw.length; j++) {
+          const c = ccw[j]; const d = ccw[(j + 1) % ccw.length];
+          if (segCrossStrict(a, b, c, d)) throw new Error(`hole ${hi} edge ${i} crosses the outer profile — refuse dishonest geometry`);
+        }
+        for (let hj = 0; hj < holeLoopsCCW.length; hj++) {
+          if (hj === hi) continue;
+          const other = holeLoopsCCW[hj];
+          for (let j = 0; j < other.length; j++) {
+            const c = other[j]; const d = other[(j + 1) % other.length];
+            if (segCrossStrict(a, b, c, d)) throw new Error(`holes ${hi} and ${hj} intersect — refuse dishonest geometry`);
+          }
+        }
+      }
+      for (let hj = 0; hj < holeLoopsCCW.length; hj++) {
+        if (hj === hi) continue;
+        if (windingInside(hl[0], holeLoopsCCW[hj])) throw new Error(`hole ${hi} nested inside hole ${hj} — void-in-void is not honest geometry`);
+      }
+    }
+  }
   // arithmetic note: for the full revolution angle is exactly Math.PI * 2, and since scaling by 2
   // is exact in IEEE arithmetic, (ai/segments)*angle is bitwise identical to the original
   // ((ai/segments)*Math.PI)*2 — full-revolution byte-determinism preserved exactly.
@@ -519,9 +563,14 @@ export function revolveProfile(points, { segments = 32, angle = Math.PI * 2 } = 
     return [r * Math.cos(a), r * Math.sin(a), z];
   };
   const triangles = [];
-  for (let e = 0; e < n; e++) {
-    const [r0, z0] = ccw[e];
-    const [r1, z1] = ccw[(e + 1) % n];
+  // sweep loops: the outer boundary CCW, each hole reversed to CW — the same construction
+  // then faces the void surface inward (the extrusion-proven exact inversion pattern).
+  const sweepLoops = [ccw, ...holeLoopsCCW.map((h) => h.slice().reverse())];
+  for (const sweepLoop of sweepLoops) {
+    const m = sweepLoop.length;
+    for (let e = 0; e < m; e++) {
+    const [r0, z0] = sweepLoop[e];
+    const [r1, z1] = sweepLoop[(e + 1) % m];
     const axis0 = Math.abs(r0) < 1e-12;
     const axis1 = Math.abs(r1) < 1e-12;
     if (axis0 && axis1) continue; // axis edges sweep nothing — interior to the solid
@@ -539,6 +588,7 @@ export function revolveProfile(points, { segments = 32, angle = Math.PI * 2 } = 
         triangles.push(tri(v00, v11, v01));
       }
     }
+    }
   }
   if (!triangles.length) throw new Error('profile lies entirely on the axis — nothing to revolve');
   if (!full) {
@@ -549,15 +599,26 @@ export function revolveProfile(points, { segments = 32, angle = Math.PI * 2 } = 
     // winding: the two caps face opposite directions — the cap at angle 0 uses the ear order
     // reversed, the cap at the sweep end uses the ear order directly; the closed-form volume
     // proof in RUB-FAB-10 pins this orientation choice as correct, never assumed.
-    const capIdx = earClipTolerant(ccw);
+    // with holes the cap region is outer-minus-holes: splice by exact ray-cast bridging
+    // (extrusion-proven machinery) and triangulate channel-tolerantly. holeless behavior
+    // stays byte-identical — capSource IS ccw unchanged.
+    let capSource = ccw;
+    if (holeLoopsCCW.length) {
+      capSource = ccw.slice();
+      const cwHoles = holeLoopsCCW.map((h) => h.slice().reverse());
+      for (let hi = 0; hi < cwHoles.length; hi++) {
+        capSource = spliceHole(capSource, cwHoles[hi], cwHoles.filter((_, j) => j !== hi));
+      }
+    }
+    const capIdx = earClipTolerant(capSource);
     for (const [ip, ic, iq] of capIdx) {
-      const a0 = ring(ccw[ip][0], ccw[ip][1], 0);
-      const b0 = ring(ccw[ic][0], ccw[ic][1], 0);
-      const c0 = ring(ccw[iq][0], ccw[iq][1], 0);
+      const a0 = ring(capSource[ip][0], capSource[ip][1], 0);
+      const b0 = ring(capSource[ic][0], capSource[ic][1], 0);
+      const c0 = ring(capSource[iq][0], capSource[iq][1], 0);
       triangles.push(tri(a0, c0, b0)); // reversed at the angle-0 seam
-      const a1 = ring(ccw[ip][0], ccw[ip][1], segments);
-      const b1 = ring(ccw[ic][0], ccw[ic][1], segments);
-      const c1 = ring(ccw[iq][0], ccw[iq][1], segments);
+      const a1 = ring(capSource[ip][0], capSource[ip][1], segments);
+      const b1 = ring(capSource[ic][0], capSource[ic][1], segments);
+      const c1 = ring(capSource[iq][0], capSource[iq][1], segments);
       triangles.push(tri(a1, b1, c1)); // direct at the sweep-end seam
     }
   }

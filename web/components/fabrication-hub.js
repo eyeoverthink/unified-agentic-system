@@ -11,7 +11,7 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-import { renderSchematicView, hashCanvas, fitTransform, invertTransform, snapToGrid } from './schematic-view.js';
+import { renderSchematicView, hashCanvas, fitTransform, forwardTransform, invertTransform, snapToGrid } from './schematic-view.js';
 
 function pretty(value) {
   if (typeof value === 'string') return value;
@@ -255,7 +255,7 @@ artifact: ${res.filePath}`);
     resistor: 1000, capacitor: 1e-6, inductor: 1e-3, vsource: 10, isource: 0.001,
     diode: 1e-14, npn: 1e-15, pnp: 1e-15, nmos: 0.001, pmos: 0.001, opamp: null, ground: null,
   };
-  const schState = { layout: null, rotation: 0 };
+  const schState = { layout: null, rotation: 0, mode: 'place', wire: null };
 
   function nextDesignator(doc, type) {
     const prefix = TYPE_PREFIX[type] || 'X';
@@ -266,10 +266,101 @@ artifact: ${res.filePath}`);
     return prefix + 1000; // unreachable in practice — disclosed bound
   }
 
+  // --- wire routing interaction: click-sequence polylines, axis-aligned exact -----------
+  // clicks define vertices on the integer grid; diagonal moves insert a deterministic bend
+  // (horizontal-first at (newX, prevY) — disclosed order, connectivity-identical either way).
+  // the in-progress wire is view-transient overlay state, never document state; ending the
+  // wire appends it to the document — still the single source of truth. Escape cancels.
+  function redrawSchWithOverlay() {
+    const canvas = container.querySelector('#sch-canvas');
+    if (!canvas || !schState.layout) return;
+    renderSchematicView(canvas, schState.layout);
+    const wire = schState.wire;
+    if (wire && wire.length) {
+      const ctx = canvas.getContext('2d');
+      const t = fitTransform(schState.layout, canvas.width, canvas.height);
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      wire.forEach(([x, y], i) => {
+        const [pxx, pyy] = forwardTransform(t, x, y);
+        if (i === 0) ctx.moveTo(pxx, pyy); else ctx.lineTo(pxx, pyy);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  function gridOfClick(evt) {
+    const canvas = container.querySelector('#sch-canvas');
+    const rect = canvas.getBoundingClientRect();
+    const bx = (evt.clientX - rect.left) * (canvas.width / rect.width);
+    const by = (evt.clientY - rect.top) * (canvas.height / rect.height);
+    const t = fitTransform(schState.layout, canvas.width, canvas.height);
+    const [fx, fy] = invertTransform(t, bx, by);
+    return snapToGrid(fx, fy);
+  }
+
+  function wireClick(evt) {
+    if (!schState.layout) return;
+    const [gx, gy] = gridOfClick(evt); // already grid-snapped exact
+    const wire = schState.wire || (schState.wire = []);
+    if (!wire.length) {
+      wire.push([gx, gy]);
+    } else {
+      const [px2, py2] = wire[wire.length - 1];
+      const dx = gx - px2; const dy = gy - py2;
+      if (dx === 0 && dy === 0) return; // same point — no zero-length segments
+      if (dx !== 0 && dy !== 0) wire.push([gx, py2]); // deterministic bend: horizontal first
+      wire.push([gx, gy]);
+    }
+    const pill = container.querySelector('#sch-place-result');
+    if (pill) pill.innerHTML = `<span class="sky-pill">wire vertex at exactly (${gx}, ${gy}) — ${wire.length} vertices in progress; end or cancel to finish</span>`;
+    redrawSchWithOverlay();
+  }
+
+  function endWire() {
+    const wire = schState.wire;
+    if (!wire || !wire.length) return;
+    if (wire.length < 2) {
+      setOutput('wire has a single vertex — a wire needs at least two distinct points; cancelled honestly');
+      schState.wire = null;
+      redrawSchWithOverlay();
+      return;
+    }
+    let doc;
+    try { doc = JSON.parse(container.querySelector('#sch-json')?.value || ''); } catch { setOutput('schematic JSON does not parse — fix it before wiring'); schState.wire = null; return; }
+    doc.wires = [...(doc.wires || []), { points: wire.map(([x, y]) => [x, y]) }];
+    container.querySelector('#sch-json').value = JSON.stringify(doc, null, 2);
+    schState.wire = null;
+    const pill = container.querySelector('#sch-place-result');
+    if (pill) pill.innerHTML = `<span class="sky-pill">wire committed — ${doc.wires[doc.wires.length - 1].points.length} vertices exact</span>`;
+    renderSchematic();
+  }
+
+  function cancelWire() {
+    if (!schState.wire) return;
+    schState.wire = null;
+    const pill = container.querySelector('#sch-place-result');
+    if (pill) pill.innerHTML = '<span class="sky-pill">wire cancelled — document untouched</span>';
+    redrawSchWithOverlay();
+  }
+
+  function setSchMode(mode) {
+    schState.mode = mode;
+    if (mode !== 'wire' && schState.wire) cancelWire();
+    const placeBtn = container.querySelector('#sch-mode-place');
+    const wireBtn = container.querySelector('#sch-mode-wire');
+    if (placeBtn) placeBtn.classList.toggle('at-primary', mode === 'place');
+    if (wireBtn) wireBtn.classList.toggle('at-primary', mode === 'wire');
+  }
+
   function schematicClick(evt) {
     const canvas = container.querySelector('#sch-canvas');
     const raw = container.querySelector('#sch-json')?.value;
     if (!canvas || !raw?.trim() || !schState.layout) return;
+    if (schState.mode === 'wire') { wireClick(evt); return; }
     let doc;
     try { doc = JSON.parse(raw); } catch { setOutput('schematic JSON does not parse — fix it before placing'); return; }
     const type = container.querySelector('#sch-place-type')?.value || 'resistor';
@@ -315,6 +406,7 @@ artifact: ${res.filePath}`);
       schState.layout = layout;
       const canvas = container.querySelector('#sch-canvas');
       const stats = renderSchematicView(canvas, layout);
+      redrawSchWithOverlay();
       const { hash, lit } = hashCanvas(canvas);
       const resultEl = container.querySelector('#sch-render-result');
       if (resultEl) {
@@ -524,7 +616,11 @@ R2 out 0 2k</textarea></label>
               <button id="sch-solve" data-ckt-busy class="at-primary">solve schematic DC</button>
             </div>
             <div class="sky-row" style="align-items:center;gap:8px;flex-wrap:wrap">
-              <span class="sky-pill warn">click-to-place exact — editing brick 1: placement only; wires, dragging, deletion not yet built</span>
+              <span class="sky-pill warn">editing exact: placement + wire routing — dragging, deletion not yet built</span>
+              <button id="sch-mode-place" data-ckt-busy type="button" class="at-primary">place</button>
+              <button id="sch-mode-wire" data-ckt-busy type="button">wire</button>
+              <button id="sch-wire-end" data-ckt-busy type="button">end wire</button>
+              <button id="sch-wire-cancel" data-ckt-busy type="button">cancel wire</button>
               <select id="sch-place-type" data-ckt-busy>
                 <option value="resistor">resistor</option><option value="capacitor">capacitor</option>
                 <option value="inductor">inductor</option><option value="vsource">vsource</option>
@@ -537,7 +633,7 @@ R2 out 0 2k</textarea></label>
               <button id="sch-place-rot" data-ckt-busy type="button">rotation 0°</button>
               <span id="sch-place-result"></span>
             </div>
-            <canvas id="sch-canvas" width="640" height="420" style="width:100%;max-width:640px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px"></canvas>
+            <canvas id="sch-canvas" tabindex="0" width="640" height="420" style="width:100%;max-width:640px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px"></canvas>
             <div id="sch-render-result"></div>
             <div id="sch-solve-result"></div>
           </div>
@@ -572,6 +668,15 @@ R2 out 0 2k</textarea></label>
     container.querySelector('#sch-solve')?.addEventListener('click', solveSchematicDoc);
     container.querySelector('#sch-canvas')?.addEventListener('click', schematicClick);
     container.querySelector('#sch-place-rot')?.addEventListener('click', cycleRotation);
+    container.querySelector('#sch-mode-place')?.addEventListener('click', () => setSchMode('place'));
+    container.querySelector('#sch-mode-wire')?.addEventListener('click', () => setSchMode('wire'));
+    container.querySelector('#sch-wire-end')?.addEventListener('click', endWire);
+    container.querySelector('#sch-wire-cancel')?.addEventListener('click', cancelWire);
+    container.querySelector('#sch-canvas')?.addEventListener('keydown', (evt) => {
+      if (!schState.wire) return;
+      if (evt.key === 'Enter') { evt.preventDefault(); endWire(); }
+      if (evt.key === 'Escape') { evt.preventDefault(); cancelWire(); }
+    });
     const schEl = container.querySelector('#sch-json');
     if (schEl && !schEl.value.trim()) schEl.value = CANONICAL_SCHEMATIC;
     container.querySelector('#fab-primitive')?.addEventListener('change', primitiveFields);

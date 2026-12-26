@@ -627,6 +627,7 @@ async function main() {
     await clickWhenReady(cdp, `#sch-place-rot`);
     const rotLabel = await evaluate(cdp, `document.getElementById('sch-place-rot').textContent`);
     if (!rotLabel.includes('90')) throw new Error(`rotation button did not cycle to 90: ${rotLabel}`);
+    await evaluate(cdp, `document.getElementById('sch-render-result').innerHTML = ''`);
     await clickGrid(3, 10);
     await sleep(250);
     const doc2 = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
@@ -647,6 +648,73 @@ async function main() {
     const r4lay = layAfter.pins.find((p) => p.id === 'R4');
     if (!r4lay || r4lay.rotation !== 90) throw new Error('R4 missing from server layout or rotation wrong');
     done(`click-to-place exact: R3 snapped to exactly (2,4) and R4 to exactly (3,10) rotation 90 value 4700 through real canvas clicks, inverse transform non-circularly verified, designator discipline exact, bitmap visibly updated (hash ${m3[2]} != ${hash1})`);
+
+    // ---------- wire-routing phase: click-sequence polylines exact, deterministic bends, physics proof ----------
+    // decisive non-circular physics: R3 (placed in the previous phase at (2,4) rot0, value 1000) has
+    // p0@(0,4) — already coincident with the ground-return net — and p1@(4,4) floating. Wiring (4,4)
+    // to the divider midpoint vertex (6,6) puts R3 in parallel with R2 (both 1000): the midpoint must
+    // shift from exactly 5 to exactly 10/3. Editing interactions produce correct physics or nothing.
+    await clickWhenReady(cdp, `#sch-mode-wire`);
+    // first click starts the wire at R3.p1 exactly; second click is diagonal — deterministic bend at (6,4)
+    const wiresBefore = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`)).wires.length;
+    await clickGrid(4, 4);
+    await sleep(150);
+    await clickGrid(6, 6);
+    await sleep(150);
+    const docPreEnd = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
+    if (docPreEnd.wires.length !== wiresBefore) {
+      throw new Error('wire leaked into the document before ending — in-progress wires must stay transient');
+    }
+    await clickWhenReady(cdp, `#sch-wire-end`);
+    await sleep(400);
+    const docWired = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
+    const lastWire = docWired.wires[docWired.wires.length - 1];
+    if (!lastWire) throw new Error('no wire committed to the document');
+    const expectedPoints = [[4, 4], [6, 4], [6, 6]];
+    if (JSON.stringify(lastWire.points) !== JSON.stringify(expectedPoints)) {
+      throw new Error(`wire vertices wrong: ${JSON.stringify(lastWire.points)} — expected exactly ${JSON.stringify(expectedPoints)} (deterministic horizontal-first bend)`);
+    }
+    // physics proof: solve the wired document — the midpoint collapses to exactly 10/3 within machine epsilon
+    // change-sensitive: the result container is cleared first, so row existence means THIS solve rendered —
+    // never a stale pre-wire readback (the milestone-43 stale-DOM lesson, matrix-caught in milestone 54)
+    await evaluate(cdp, `document.getElementById('sch-solve-result').innerHTML = ''`);
+    await clickWhenReady(cdp, `#sch-solve`);
+    const wiredRows = await waitFor(cdp, `document.querySelector('[data-role="sch-node"] [data-role="sch-voltage"]')`, 8000);
+    if (!wiredRows) throw new Error('wired solve did not render');
+    const rowsJson = await evaluate(cdp, `JSON.stringify(Array.from(document.querySelectorAll('[data-role="sch-node"]')).map((r) => [r.getAttribute('data-node'), parseFloat(r.querySelector('[data-role="sch-voltage"]')?.textContent)]))`);
+    const rows = JSON.parse(rowsJson);
+    const midRow = rows.find(([, vv]) => vv !== 0 && vv !== 10);
+    if (!midRow) throw new Error(`no midpoint row found after wiring: ${rowsJson}`);
+    if (Math.abs(midRow[1] - 10 / 3) > 1e-12) throw new Error(`wired midpoint ${midRow[1]} != 10/3 — parallel-wiring physics wrong`);
+    // cancel honesty: starting then cancelling a wire leaves the document byte-identical
+    const docBeforeCancel = await evaluate(cdp, `document.getElementById('sch-json').value`);
+    await clickGrid(8, 10);
+    await sleep(150);
+    await clickWhenReady(cdp, `#sch-wire-cancel`);
+    await sleep(150);
+    const docAfterCancel = await evaluate(cdp, `document.getElementById('sch-json').value`);
+    if (docAfterCancel !== docBeforeCancel) throw new Error('cancelled wire mutated the document — cancel is not honest');
+    // single-vertex refusal: one click then end — no zero wires enter the document
+    await clickGrid(8, 8);
+    await sleep(150);
+    await clickWhenReady(cdp, `#sch-wire-end`);
+    await sleep(150);
+    const docAfterSingle = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
+    if (docAfterSingle.wires.length !== docWired.wires.length) throw new Error('single-vertex wire entered the document — refusal dishonest');
+    // keyboard path: Enter ends a wire through the canvas keydown handler
+    await clickGrid(10, 2);
+    await sleep(120);
+    await clickGrid(10, 6);
+    await sleep(120);
+    await evaluate(cdp, `(() => { const c = document.getElementById('sch-canvas'); c.focus(); c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()`);
+    await sleep(400);
+    const docKb = JSON.parse(await evaluate(cdp, `document.getElementById('sch-json').value`));
+    const kbWire = docKb.wires[docKb.wires.length - 1];
+    if (JSON.stringify(kbWire.points) !== JSON.stringify([[10, 2], [10, 6]])) {
+      throw new Error(`Enter-key wire wrong: ${JSON.stringify(kbWire.points)} — keyboard end path broken`);
+    }
+    if (docKb.wires.length !== docWired.wires.length + 1) throw new Error('keyboard wire count wrong');
+    done(`wire routing exact: diagonal click bends deterministically at (6,4), vertices byte-exact, wired R3 parallel shifts midpoint to exactly 10/3 within machine epsilon (non-circular physics), cancel byte-honest, single-vertex refuses, Enter-key path exact`);
 
     console.log(`\nverify-circuit: PASS — ${verified.length} proof points`);
     process.exitCode = 0;

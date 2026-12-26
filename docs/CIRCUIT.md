@@ -17,7 +17,7 @@ KiCad-compatible netlist export. Milestones 30–37.
 > initialization documented, never a gmin hack that would perturb the answer).
 > CMOS logic is exact: inverter transfer symmetry at machine epsilon, logic levels
 > restore to the rails exactly. No PCB layout; schematic synthesis exact since milestone 51
-> (byte-deterministic netlists from grid schematics, canvas visualization byte-verified, click-to-place exact — wire routing/dragging/deletion are the remaining gaps, not the connectivity, rendering, or placement).
+> (byte-deterministic netlists from grid schematics, canvas visualization byte-verified, click-to-place and wire routing exact — dragging/deletion are the remaining gaps, not connectivity, rendering, placement, or routing).
 > Small-signal AC linearizes nonlinear elements at the exact operating point —
 > the parameters ARE the converged Newton companion coefficients, exact arithmetic;
 > the gain equals the large-signal finite-difference truth at machine epsilon.
@@ -92,7 +92,7 @@ honesty recorded in the artifact itself.
 
 ## Verification
 
-`npm run verify:circuit` — 43 browser proof points. Lane in the full matrix.
+`npm run verify:circuit` — 44 browser proof points. Lane in the full matrix.
 
 ## Ideal op-amps (milestone 38)
 
@@ -163,5 +163,12 @@ prefix discipline (R/C/L/V/I/D/Q/P/M/A/G, lowest unused integer). Verified throu
 independent test-side arithmetic targets grid points in bitmap pixels and the snap returns exactly
 the integer positions — non-circular.
 
-Remaining gaps, honestly: wire routing interaction, dragging, deletion. Placement is exact; the
-document remains hand-authored for wires today.
+**Wire routing is exact** (milestone 54): wire mode draws click-sequence polylines on the same exact
+grid arithmetic. Diagonal clicks insert a deterministic horizontal-first bend at (newX, prevY) — order
+disclosed, connectivity identical either way. In-progress wires are view-transient overlay state, never
+document state (leak-tested); ending commits to the document, Escape cancels byte-honestly, a
+single-vertex wire refuses with the reason. Verified non-circularly end-to-end: placing a resistor and
+wiring it parallel to the divider's lower leg shifts the midpoint from exactly 5 to exactly 10/3 —
+editing interactions produce correct physics or nothing.
+
+Remaining gaps, honestly: dragging and deletion. Placement and routing are exact.

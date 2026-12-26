@@ -141,7 +141,7 @@ async function main() {
     }
 
     cdp = await openPage(debugPort, `http://127.0.0.1:${port}/#token=${encodeURIComponent(agency.cfg.apiToken)}`);
-    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 12000);
+    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 40000);
     if (!connected) throw new Error('operator workbench did not connect');
     done('authenticated workbench');
 

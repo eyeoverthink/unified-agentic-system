@@ -60,7 +60,7 @@ test('RUB-CKT-01: MNA solver matches analytic truth for dividers, parallel netwo
 });
 
 test('RUB-CKT-02: honest refusals — nonlinear elements, floating nodes, malformed input', () => {
-  assert.throws(() => solveDc('Q1 a b c 1\n'), /transistors and other elements honestly refuse/, 'transistors still refuse by name — only diodes are nonlinear-solvable');
+  assert.throws(() => solveDc('M1 a b c 1\n'), /R\/V\/I\/C\/L\/D\/Q are solvable/, 'unknown elements (mosfets etc.) still refuse by name — only diodes/BJTs are nonlinear-solvable');
   assert.throws(() => solveDc('C1 a 0 1u\n'), /reactive elements belong to AC analysis/, 'capacitors in DC refuse honestly — they belong to AC analysis');
   assert.throws(() => solveDc('V1 in 0 9\nR1 a b 1k\n'), /singular/, 'floating network refuses');
   assert.throws(() => solveDc('R1 in 0 -5\nV1 in 0 9\n'), /positive/, 'negative resistance refuses');
@@ -208,4 +208,52 @@ test('RUB-CKT-06: nonlinear diodes — Newton-Raphson exact vs KVL substitution,
   const lin = solveDc('V1 in 0 10\nR1 in out 1k\nR2 out 0 1k');
   assert.equal(lin.nonlinearIterations, 0);
   assert.ok(Math.abs(lin.nodeVoltages.out - 5) < 1e-9, 'linear path unchanged');
+});
+
+test('RUB-CKT-07: NPN BJT Ebers-Moll — active-mode gain exact, saturation/cutoff emerge from physics, KCL substitution at machine epsilon, byte-deterministic', async () => {
+  const { solveDc, VT } = await import('../src/circuit/solver.js');
+
+  // active mode: 5V-Rb100k-base, 12V-Rc1k-collector, emitter grounded, betaF=100
+  const net = 'Vb_bias bb 0 5\nVcc cc 0 12\nRb bb b 100k\nRc cc c 1k\nQ1 c b 0 1e-15 100';
+  const r = solveDc(net);
+  const q = r.transistorStates.Q1;
+
+  // substitution truth: exact nonlinear terminal currents must satisfy KCL at machine epsilon
+  const ibias = (5 - r.nodeVoltages.b) / 100000;
+  const icoll = (12 - r.nodeVoltages.c) / 1000;
+  assert.ok(Math.abs(ibias - q.ib) < 1e-12, `KCL base residual at machine epsilon: ${Math.abs(ibias - q.ib)}`);
+  assert.ok(Math.abs(icoll - q.ic) < 1e-12, `KCL collector residual at machine epsilon: ${Math.abs(icoll - q.ic)}`);
+  assert.ok(Math.abs(q.ie + q.ic + q.ib) < 1e-12, 'device KCL exact: ie = -(ic+ib)');
+
+  // active-mode gain is the physics, not a hardcode: Ic/Ib = betaF within IEEE epsilon
+  assert.ok(Math.abs(q.ic / q.ib - 100) / 100 < 1e-6, `active gain exact: Ic/Ib = ${q.ic / q.ib} vs betaF 100`);
+  assert.ok(q.vbe > 0.6 && q.vbe < 0.85, `physical base-emitter drop: ${q.vbe}`);
+  assert.ok(q.vbc < 0, `base-collector reverse-biased in active mode: ${q.vbc}`);
+
+  // Shockley self-consistency of both junctions
+  const ef = Math.exp(q.vbe / VT);
+  const ibeCheck = (1e-15 / 100) * (ef - 1);
+  const ibcCheck = 1e-15 * (Math.exp(q.vbc / VT) - 1);
+  assert.ok(Math.abs(q.ib - (ibeCheck + ibcCheck)) / q.ib < 1e-9, 'base current decomposition self-consistent');
+
+  // saturation: heavy drive small load — Vce collapses, gain collapse emerges un-hardcoded
+  const sat = solveDc('Vb_bias bb 0 5\nVcc cc 0 12\nRb bb b 1k\nRc cc c 10k\nQ1 c b 0 1e-15 100');
+  const qs = sat.transistorStates.Q1;
+  assert.ok(qs.vce < qs.vbe, `saturated: vce ${qs.vce} below vbe ${qs.vbe}`);
+  assert.ok(qs.ic / qs.ib < 5, `saturation gain collapse emerges from physics: Ic/Ib = ${qs.ic / qs.ib} << 100`);
+
+  // cutoff: no base drive — collector current vanishes
+  const cut = solveDc('Vcc cc 0 12\nRb b 0 1meg\nRc cc c 1k\nQ1 c b 0 1e-15 100');
+  assert.ok(Math.abs(cut.transistorStates.Q1.ic) < 1e-9, `cutoff: ic ~ 0 (${cut.transistorStates.Q1.ic})`);
+
+  // byte-deterministic across independent solves
+  const r2 = solveDc(net);
+  assert.equal(JSON.stringify(r.transistorStates), JSON.stringify(r2.transistorStates), 'transistor states byte-identical');
+  assert.equal(JSON.stringify(r.nodeVoltages), JSON.stringify(r2.nodeVoltages), 'node voltages byte-identical');
+
+  // honest refusals: bad params, AC analysis of nonlinear elements
+  assert.throws(() => solveDc('V1 a 0 5\nQ1 a b 0 -1'), /transistor Is must be positive/);
+  assert.throws(() => solveDc('V1 a 0 5\nQ1 a b 0 1e-15 9999'), /betaF must be 1..1000/);
+  const { solveAc } = await import('../src/circuit/solver.js');
+  assert.throws(() => solveAc('V1 a 0 5\nQ1 a b 0 1e-15', 100), /nonlinear/, 'AC refuses transistors honestly');
 });

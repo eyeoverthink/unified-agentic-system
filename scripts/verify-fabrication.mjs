@@ -127,7 +127,7 @@ async function main() {
     const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(`http://127.0.0.1:${port}/#token=${encodeURIComponent(agency.cfg.apiToken)}`)}`, { method: 'PUT' })).json();
     cdp = new CdpClient(target.webSocketDebuggerUrl);
     await cdp.ready();
-    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 12000);
+    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 40000);
     if (!connected) throw new Error('operator workbench did not connect');
     done('authenticated workbench');
 

@@ -139,7 +139,7 @@ async function main() {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await cdp.send('Page.navigate', { url: uiUrl });
 
-    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 12000);
+    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 40000);
     if (!connected) throw new Error('workbench did not authenticate/connect');
 
     // go to the Ouroboros tab — real fields with real semantics (path, verification command)

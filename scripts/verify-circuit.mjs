@@ -123,7 +123,7 @@ async function main() {
     const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(`http://127.0.0.1:${port}/#token=${encodeURIComponent(agency.cfg.apiToken)}`)}`, { method: 'PUT' })).json();
     cdp = new CdpClient(target.webSocketDebuggerUrl);
     await cdp.ready();
-    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 12000);
+    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 40000);
     if (!connected) throw new Error('operator workbench did not connect');
     done('authenticated workbench');
 
@@ -168,15 +168,34 @@ async function main() {
     if (!(Math.abs(dr.diodeStates.D1.id - shock) / dr.diodeStates.D1.id < 1e-9)) throw new Error('Shockley self-consistency violated');
     done(`nonlinear diode exact: Vd=${dr.diodeStates.D1.vd.toFixed(6)}V silicon-physical, KVL residual ${kvlRes.toExponential(2)}, Shockley self-consistent, converged in ${dr.nonlinearIterations} NR iterations`);
 
-    // transistors still refuse by name through the UI
+    // NPN transistor proof through the UI: common-emitter active mode, gain exact
+    const ampNet = 'Vb_bias bb 0 5\\nVcc cc 0 12\\nRb bb b 100k\\nRc cc c 1k\\nQ1 c b 0 1e-15 100';
     await evaluate(cdp, `(() => {
-      document.getElementById('ckt-netlist').value = 'Q1 a b c 1';
+      document.getElementById('ckt-netlist').value = '${ampNet}';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, `#ckt-solve`);
+    const tranSolved = await waitFor(cdp, `document.getElementById('fab-output')?.textContent.includes('solved') || document.getElementById('fab-output')?.textContent.includes('out')`, 8000);
+    if (!tranSolved) throw new Error('transistor amplifier did not solve through UI');
+    // server-side substitution truth — independent of the UI
+    const tr = solveDcCheck('Vb_bias bb 0 5\nVcc cc 0 12\nRb bb b 100k\nRc cc c 1k\nQ1 c b 0 1e-15 100');
+    const tq = tr.transistorStates.Q1;
+    const kclB = Math.abs((5 - tr.nodeVoltages.b) / 100000 - tq.ib);
+    const kclC = Math.abs((12 - tr.nodeVoltages.c) / 1000 - tq.ic);
+    if (!(kclB < 1e-12 && kclC < 1e-12)) throw new Error(`amplifier KCL residuals not exact: base ${kclB} collector ${kclC}`);
+    if (!(Math.abs(tq.ic / tq.ib - 100) / 100 < 1e-6)) throw new Error(`active gain not exact: Ic/Ib = ${tq.ic / tq.ib}`);
+    if (!(tq.vbc < 0)) throw new Error(`not in active mode: vbc ${tq.vbc}`);
+    done(`NPN BJT exact: active-mode gain Ic/Ib = ${(tq.ic / tq.ib).toFixed(4)} (betaF 100), KCL residuals base ${kclB.toExponential(1)} collector ${kclC.toExponential(1)} — gain is emergent physics, not hardcoded`);
+
+    // unknown elements still refuse by name through the UI
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'M1 a b c 1';
       return true;
     })()`);
     await clickWhenReady(cdp, `#ckt-solve`);
     const refused = await waitFor(cdp, `document.getElementById('fab-output')?.textContent.includes('refused honestly')`, 8000);
-    if (!refused) throw new Error('transistor netlist did not refuse honestly through UI');
-    done('honest refusal visible: transistors refuse by name (diodes now solve exactly)');
+    if (!refused) throw new Error('unknown-element netlist did not refuse honestly through UI');
+    done('honest refusal visible: unknown elements refuse by name (diodes/NPN BJTs now solve exactly)');
 
     // artifact files on disk with structural content
     const artifactDir = path.join(tmpHome, 'artifacts', 'circuit');

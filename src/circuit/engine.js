@@ -135,7 +135,7 @@ export class CircuitEngine {
       },
       solver: 'Modified Nodal Analysis — linear DC operating point (real arithmetic) and AC small-signal phasor analysis (complex arithmetic), Gaussian elimination, IEEE-double byte-deterministic',
       export: ['SPICE-like .cir netlist', 'solution JSON (sha256-ledgered)', 'KiCad-compatible .net'],
-      boundary: 'DC nonlinear solving covers Shockley diodes exactly (Newton-Raphson, byte-deterministic); transistors/op-amps still refuse by name. no transient analysis, no PCB layout, no graphical schematic capture. AC sources are zero-phase phasors — documented simplification. Netlist is text-authored; floating nodes and singular matrices refuse loudly.',
+      boundary: 'DC nonlinear solving covers Shockley diodes and NPN BJTs exactly (Ebers-Moll transport, Newton-Raphson, byte-deterministic); op-amps/PNP still refuse by name. no transient analysis, no PCB layout, no graphical schematic capture. AC sources are zero-phase phasors — documented simplification. Netlist is text-authored; floating nodes and singular matrices refuse loudly.',
     };
   }
 }

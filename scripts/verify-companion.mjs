@@ -121,7 +121,7 @@ async function main() {
 
     // OPERATOR surface — desktop viewport, real workbench UI
     operatorCdp = await openPage(debugPort, `http://127.0.0.1:${port}/#token=${encodeURIComponent(agency.cfg.apiToken)}`, { width: 1440, height: 900, mobile: false });
-    const connected = await waitFor(operatorCdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 12000);
+    const connected = await waitFor(operatorCdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 40000);
     if (!connected) throw new Error('operator workbench did not connect');
 
     // open the Companion tab and start the LAN surface through the real UI

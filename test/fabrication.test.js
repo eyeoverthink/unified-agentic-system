@@ -154,9 +154,9 @@ test('RUB-FAB-03: G-code statistics measured from real moves; honest refusals fo
     const caps = fab.capabilities();
     assert.match(caps.boundary, /planar slicing/, "boundary honestly claims the slicing that exists");
     assert.match(caps.boundary, /NOT a full slicer/, "and honestly scopes what is missing");
-    assert.match(caps.boundary, /NOT a CAD kernel/);
+    assert.match(caps.boundary, /NOT a full CAD kernel/);
     assert.match(caps.boundary, /circuit design is the circuit lane/, "circuits honestly scoped to the circuit lane");
-    assert.match(caps.boundary, /no PCB layout or nonlinear elements/, "and what circuit work refuses");
+    assert.match(caps.boundary, /no PCB layout/, "and what circuit work refuses — nonlinear elements exist in the circuit lane since milestone 33");
 
     // ledger evidence
     const kinds = new Set(store.all("SELECT kind FROM ledger WHERE kind LIKE 'fabrication.%'").map((r) => r.kind));
@@ -655,4 +655,66 @@ test('RUB-FAB-11: revolve holes exact — toroidal voids closed-form at machine 
   const expectedMulti = expectedOuter - expectedVoid - shell(2.6, 3.4, 1);
   assert.ok(Math.abs(signedVolume(multi) / expectedMulti - 1) < 1e-12, 'multi-hole closed form exact');
   assert.equal(analyzeMesh(multi).watertight, true, 'multi-hole watertight');
+});
+
+
+test('RUB-FAB-12: box booleans exact — union/subtract/intersect volumes exactly integer-closed-form, watertight, coplanar exact, empty refuses, pinch honestly detectable', async () => {
+  const { booleanBoxes } = await import('../src/fabrication/generate.js');
+
+  // 1. exact closed forms — integer inputs make all arithmetic exact: volumes are exact integers,
+  //    never machine-epsilon approximations. A 4³ at origin, B 4³ at (2,0,0): overlap 2·4·4=32 exactly.
+  const a = { width: 4, depth: 4, height: 4 };
+  const b = { width: 4, depth: 4, height: 4, at: [2, 0, 0] };
+  const u = analyzeMesh(booleanBoxes({ op: 'union', a, b }));
+  const su = analyzeMesh(booleanBoxes({ op: 'subtract', a, b }));
+  const ix = analyzeMesh(booleanBoxes({ op: 'intersect', a, b }));
+  assert.strictEqual(u.volume, 96, 'union exactly 64+64−32 by inclusion-exclusion');
+  assert.strictEqual(su.volume, 32, 'subtract exactly 64−32');
+  assert.strictEqual(ix.volume, 32, 'intersect exactly the overlap');
+  assert.equal(u.watertight, true, 'union watertight');
+  assert.equal(su.watertight, true, 'subtract watertight');
+  assert.equal(ix.watertight, true, 'intersect watertight');
+
+  // 2. hollow shell — the cavity surface winds inward correctly by construction
+  const shell = analyzeMesh(booleanBoxes({ op: 'subtract', a: { width: 6, depth: 6, height: 6 }, b: { width: 4, depth: 4, height: 4 } }));
+  assert.strictEqual(shell.volume, 152, 'shell exactly 216−64 — cavity subtraction exact');
+  assert.equal(shell.watertight, true, 'hollow shell watertight');
+
+  // 3. coplanar faces — the degenerate class of mesh booleans is exact here by construction
+  const coplanar = analyzeMesh(booleanBoxes({ op: 'union', a, b: { width: 4, depth: 4, height: 4, at: [2, 2, 2] } }));
+  assert.strictEqual(coplanar.volume, 120, 'coplanar-offset union exactly 64+64−8');
+  assert.equal(coplanar.watertight, true);
+
+  // 4. face-touching boxes — measure-zero contact handled exactly, watertight union
+  const touching = analyzeMesh(booleanBoxes({ op: 'union', a, b: { width: 4, depth: 4, height: 4, at: [4, 0, 0] } }));
+  assert.strictEqual(touching.volume, 128, 'face-touching union exactly the sum');
+  assert.equal(touching.watertight, true, 'face contact welds exactly');
+
+  // 5. edge/corner-only contact — pinch geometry honestly detectable, never silently repaired:
+  //    volume exact but watertightness analysis reports the non-manifold pinch
+  const pinch = analyzeMesh(booleanBoxes({ op: 'union', a, b: { width: 4, depth: 4, height: 4, at: [4, 4, 0] } }));
+  assert.strictEqual(pinch.volume, 128, 'pinch volume still exactly correct');
+  assert.equal(pinch.watertight, false, 'pinch honestly detectable — measure-zero contact is not a solid connection');
+
+  // 6. empty results refuse honestly — never emit nothing
+  assert.throws(() => booleanBoxes({ op: 'subtract', a, b: { width: 10, depth: 10, height: 10 } }), /result is empty/, 'total subtraction refuses');
+  assert.throws(() => booleanBoxes({ op: 'intersect', a, b: { width: 2, depth: 2, height: 2, at: [20, 0, 0] } }), /result is empty/, 'disjoint intersection refuses');
+  assert.throws(() => booleanBoxes({ op: 'union', a: { width: -1, depth: 4, height: 4 }, b }), /must be positive/, 'invalid operands refuse');
+
+  // 7. byte-determinism and composition
+  const ser = (tris) => JSON.stringify(tris.map((t) => [t.a, t.b, t.c]));
+  assert.strictEqual(ser(booleanBoxes({ op: 'union', a, b })), ser(booleanBoxes({ op: 'union', a, b })), 'byte-deterministic');
+  const part = buildPart([{ primitive: 'boolean', params: { op: 'union', a, b } }]);
+  assert.strictEqual(analyzeMesh(part).volume, 96, 'buildPart composition exact');
+
+  // 8. non-integer inputs — machine-epsilon exactness when arithmetic is not exact-integer
+  const ni = analyzeMesh(booleanBoxes({ op: 'union', a: { width: 3.7, depth: 2.9, height: 5.1 }, b: { width: 2.3, depth: 4.1, height: 1.7, at: [1.1, 0.3, 0.7] } }));
+  const vA = 3.7 * 2.9 * 5.1; const vB = 2.3 * 4.1 * 1.7;
+  // overlap region: x in [1.1-1.15, 1.85]∩... computed by exact interval logic independently
+  const ox = Math.max(0, Math.min(3.7 / 2, 1.1 + 2.3 / 2) - Math.max(-3.7 / 2, 1.1 - 2.3 / 2));
+  const oy = Math.max(0, Math.min(2.9 / 2, 0.3 + 4.1 / 2) - Math.max(-2.9 / 2, 0.3 - 4.1 / 2));
+  const oz = Math.max(0, Math.min(5.1 / 2, 0.7 + 1.7 / 2) - Math.max(-5.1 / 2, 0.7 - 1.7 / 2));
+  const expected = vA + vB - ox * oy * oz;
+  assert.ok(Math.abs(ni.volume / expected - 1) < 1e-9, `non-integer union at machine epsilon (ratio ${ni.volume / expected})`);
+  assert.equal(ni.watertight, true, 'non-integer union watertight');
 });

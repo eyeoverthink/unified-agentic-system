@@ -311,6 +311,33 @@ async function main() {
       done('revolve holes exact through the engine — toroidal void matches closed form at machine epsilon, watertight, uncontained holes refuse honestly');
     }
 
+    // box booleans exact through the real engine path — inclusion-exclusion volumes exactly
+    // integer-closed-form (integer inputs make all arithmetic exact, never approximate)
+    {
+      const union = agency.fabrication.generate({
+        spec: [{ primitive: 'boolean', params: { op: 'union', a: { width: 4, depth: 4, height: 4 }, b: { width: 4, depth: 4, height: 4, at: [2, 0, 0] } } }],
+        title: 'verifier-boolean-proof', register: false, actor: 'operator',
+      });
+      if (union.analysis.volume !== 96) throw new Error(`boolean union volume ${union.analysis.volume} !== exactly 96 — inclusion-exclusion broken`);
+      if (!union.analysis.watertight) throw new Error('boolean union not watertight');
+      const shellPart = agency.fabrication.generate({
+        spec: [{ primitive: 'boolean', params: { op: 'subtract', a: { width: 6, depth: 6, height: 6 }, b: { width: 4, depth: 4, height: 4 } } }],
+        title: 'x', register: false, actor: 'operator',
+      });
+      if (shellPart.analysis.volume !== 152) throw new Error(`shell volume ${shellPart.analysis.volume} !== exactly 152`);
+      if (!shellPart.analysis.watertight) throw new Error('hollow shell not watertight — cavity winding broken');
+      try {
+        agency.fabrication.generate({
+          spec: [{ primitive: 'boolean', params: { op: 'intersect', a: { width: 2, depth: 2, height: 2 }, b: { width: 2, depth: 2, height: 2, at: [20, 0, 0] } } }],
+          title: 'x', register: false, actor: 'operator',
+        });
+        throw new Error('empty intersection did not refuse');
+      } catch (e) {
+        if (!/result is empty/.test(e.message)) throw e;
+      }
+      done('box booleans exact through the engine — union exactly 96 and shell exactly 152 by inclusion-exclusion, watertight cavities, empty intersections refuse honestly');
+    }
+
     // ledger evidence
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'fabrication.%'").map((r) => r.kind));
     if (!kinds.has('fabrication.generate') || !kinds.has('fabrication.analyze') || !kinds.has('fabrication.slice')) throw new Error('fabrication lifecycle missing from ledger');

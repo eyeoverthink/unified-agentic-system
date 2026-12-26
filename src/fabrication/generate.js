@@ -1,8 +1,9 @@
 // Parametric mesh generation: real triangulated primitives (box, cylinder, cone, sphere)
 // composed into single binary STL files. Dependency-free.
 //
-// Honest boundary: primitives plus exact profile extrusion/revolution — no boolean
-// operations, no constraints, no fillets/chamfers, no partial-angle revolution. Holes in
+// Honest boundary: primitives plus exact profile extrusion/revolution — booleans exact
+// for axis-aligned boxes since milestone 63 (cell decomposition; curved-mesh booleans are the
+// research frontier), no constraints, no fillets/chamfers. Holes in
 // extrusion profiles exact since milestone 50 (ray-cast bridging, void-in-void refused). Profiles are the CAD kernel's first honest bricks: simple (non-self-
 // intersecting) 2D polygons become watertight correctly-wound solids, exact arithmetic throughout.
 
@@ -136,7 +137,7 @@ export function translate(triangles, [dx, dy, dz]) {
   return triangles.map((t) => ({ a: off(t.a), b: off(t.b), c: off(t.c), n: t.n }));
 }
 
-const PRIMITIVES = { box, cylinder, cone, sphere, extrude: (params) => extrudeProfile(params.points, params.height, { holes: params.holes }), revolve: (params) => revolveProfile(params.points, { segments: params.segments, angle: params.angle, holes: params.holes }) };
+const PRIMITIVES = { box, cylinder, cone, sphere, extrude: (params) => extrudeProfile(params.points, params.height, { holes: params.holes }), revolve: (params) => revolveProfile(params.points, { segments: params.segments, angle: params.angle, holes: params.holes }), boolean: (params) => booleanBoxes(params) };
 
 /** Build a part from a spec: array of { primitive, params, at }. */
 /** Shared exact validation for closed simple polygon profiles — used by extrude and revolve.
@@ -640,12 +641,101 @@ export function revolveProfile(points, { segments = 32, angle = Math.PI * 2, hol
   return triangles;
 }
 
+/**
+ * Exact booleans over axis-aligned boxes — the kernel's first honest boolean brick (milestone 63).
+ * Exactness argument: the kernel has no rotation transform, so every box in the system is
+ * axis-aligned by construction — the exact class is closed under system operations. Cell
+ * decomposition: both operands' boundary planes partition space into at most 27 cells; every
+ * cell is exactly inside or outside each operand by exact coordinate comparison (every grid
+ * plane IS an input coordinate — no epsilon, no approximate arithmetic anywhere). Kept cells
+ * per operation; boundary faces emitted where a kept cell adjoins an unkept cell or exterior,
+ * wound outward by construction. All output vertices are direct copies of input coordinates —
+ * bitwise-stable across the mesh, watertight edge-pairing exact by the conforming grid.
+ * Honest boundary documented: boxes only (curved primitives are faceted approximations — their
+ * booleans are the research frontier, honestly out of scope); empty results refuse honestly;
+ * edge/corner-only contact pinches produce honestly-detectable non-manifold geometry rather
+ * than silent repair (measure-zero contact is not a solid connection).
+ */
+export function booleanBoxes({ op, a, b }) {
+  if (!['union', 'subtract', 'intersect'].includes(op)) throw new Error(`boolean op must be union|subtract|intersect, got ${op}`);
+  const bounds = (spec, label) => {
+    if (!spec || typeof spec !== 'object') throw new Error(`boolean operand ${label} must be a box spec`);
+    for (const [k, v] of Object.entries({ width: spec.width, depth: spec.depth, height: spec.height })) {
+      if (!Number.isFinite(v) || v <= 0) throw new Error(`boolean operand ${label} ${k} must be positive, got ${v}`);
+    }
+    const at = spec.at || [0, 0, 0];
+    if (!Array.isArray(at) || at.length !== 3 || at.some((v) => !Number.isFinite(v))) throw new Error(`boolean operand ${label} at must be [x,y,z] finite`);
+    return [
+      [at[0] - spec.width / 2, at[0] + spec.width / 2],
+      [at[1] - spec.depth / 2, at[1] + spec.depth / 2],
+      [at[2] - spec.height / 2, at[2] + spec.height / 2],
+    ];
+  };
+  const A = bounds(a, 'a');
+  const B = bounds(b, 'b');
+
+  // exact plane sets — dedupe by exact equality only (a sliver between distinct planes is genuine geometry)
+  const axis = (av, bv) => {
+    const vals = [...new Set([av[0], av[1], bv[0], bv[1]])].sort((p, q) => p - q);
+    return vals;
+  };
+  const xs = axis(A[0], B[0]);
+  const ys = axis(A[1], B[1]);
+  const zs = axis(A[2], B[2]);
+
+  // cell classification by exact comparison — grid planes ARE operand boundaries
+  const insideAxis = (lo, hi, range) => lo >= range[0] && hi <= range[1];
+  const kept = [];
+  for (let i = 0; i < xs.length - 1; i++) {
+    for (let j = 0; j < ys.length - 1; j++) {
+      for (let k = 0; k < zs.length - 1; k++) {
+        const inA = insideAxis(xs[i], xs[i + 1], A[0]) && insideAxis(ys[j], ys[j + 1], A[1]) && insideAxis(zs[k], zs[k + 1], A[2]);
+        const inB = insideAxis(xs[i], xs[i + 1], B[0]) && insideAxis(ys[j], ys[j + 1], B[1]) && insideAxis(zs[k], zs[k + 1], B[2]);
+        const keep = op === 'union' ? (inA || inB) : op === 'subtract' ? (inA && !inB) : (inA && inB);
+        kept.push({ i, j, k, keep });
+      }
+    }
+  }
+  const keepAt = (i, j, k) => {
+    if (i < 0 || j < 0 || k < 0 || i >= xs.length - 1 || j >= ys.length - 1 || k >= zs.length - 1) return false;
+    return kept[i * (ys.length - 1) * (zs.length - 1) + j * (zs.length - 1) + k].keep;
+  };
+  if (!kept.some((c) => c.keep)) throw new Error(`boolean ${op} result is empty — not a solid; refusing honestly rather than emitting nothing`);
+
+  // boundary faces: emitted where a kept cell adjoins an unkept cell or exterior.
+  // winding outward — the face normal points away from the kept cell; cavities face inward correctly.
+  const triangles = [];
+  const quad = (v0, v1, v2, v3) => {
+    triangles.push(tri(v0, v1, v2));
+    triangles.push(tri(v0, v2, v3));
+  };
+  for (const c of kept) {
+    if (!c.keep) continue;
+    const x0 = xs[c.i]; const x1 = xs[c.i + 1];
+    const y0 = ys[c.j]; const y1 = ys[c.j + 1];
+    const z0 = zs[c.k]; const z1 = zs[c.k + 1];
+    // -x face: visible when the -x neighbor is unkept — outward normal -x
+    if (!keepAt(c.i - 1, c.j, c.k)) quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]);
+    // +x face
+    if (!keepAt(c.i + 1, c.j, c.k)) quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]);
+    // -y face
+    if (!keepAt(c.i, c.j - 1, c.k)) quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]);
+    // +y face
+    if (!keepAt(c.i, c.j + 1, c.k)) quad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]);
+    // -z face
+    if (!keepAt(c.i, c.j, c.k - 1)) quad([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]);
+    // +z face
+    if (!keepAt(c.i, c.j, c.k + 1)) quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+  }
+  return triangles;
+}
+
 export function buildPart(spec) {
   if (!Array.isArray(spec) || !spec.length) throw new Error('part spec must be a non-empty array of primitives');
   const all = [];
   for (const piece of spec) {
     const fn = PRIMITIVES[piece.primitive];
-    if (!fn) throw new Error(`unknown primitive: ${piece.primitive} — available: ${Object.keys(PRIMITIVES).join(', ')} (no booleans, no sweeps, no imports)`);
+    if (!fn) throw new Error(`unknown primitive: ${piece.primitive} — available: ${Object.keys(PRIMITIVES).join(', ')} (no sweeps, no imports)`);
     let tris = fn(piece.params || {});
     if (piece.at) {
       if (!Array.isArray(piece.at) || piece.at.length !== 3 || piece.at.some((v) => !Number.isFinite(v))) {

@@ -34,7 +34,7 @@ Primitives — box, cylinder, cone, sphere, **extrude**, **revolve** — with re
 Output is written to disk, analyzed against the actual artifact, and registered as a fabrication
 creation — so export, snapshot, and integrity verification come from the existing creations lane.
 
-**The CAD kernel seed is exact** (milestones 48–50, 56, 62): `extrude` takes a simple 2D profile
+**The CAD kernel seed is exact** (milestones 48–50, 56, 62–63): `extrude` takes a simple 2D profile
 (concave correct by exact ear-clipping, self-intersections refusing honestly) plus optional
 holes (ray-cast bridging splices holes into the outer contour, winding-number containment exact —
 the degenerate ray-casting class eliminated by quantization, void-in-void refusing). `revolve`
@@ -50,6 +50,17 @@ face inward by the CW-inversion pattern, validation reuses the extrusion-proven 
 volumes match independent faceted-shell closed forms at machine epsilon (multi-hole exact,
 wedge identity extends). Curved primitives are polygonal
 approximations with exact closed-form verification per facet count, never vague convergence.
+**Box booleans** (milestone 63) are exact by cell decomposition: both operands' boundary
+planes partition space into at most 27 cells, every cell classified inside/outside each
+operand by exact coordinate comparison (grid planes ARE input coordinates — no epsilon
+anywhere), boundary faces emitted at kept/unkept adjacencies. Union/subtract/intersect
+volumes match inclusion-exclusion closed forms EXACTLY for integer inputs (all arithmetic
+exact, never approximate) and at machine epsilon otherwise; coplanar faces — the degenerate
+class of mesh booleans — are exact by construction; empty results refuse honestly; and
+edge/corner-only contact pinches produce honestly-detectable non-manifold analysis rather
+than silent repair. Honest boundary: axis-aligned boxes only — the kernel has no rotation
+transform, so the exact class is closed under system operations; curved-mesh booleans are
+the research frontier.
 
 ## G-code statistics (.gcode)
 

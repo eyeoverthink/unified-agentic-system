@@ -101,12 +101,20 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
       sphere: [['radius', 5], ['segments', 24], ['rings', 12]],
       extrude: [['height', 5]],
       revolve: [['segments', 32], ['angleDeg', 360]],
+      boolean: [['aw', 8], ['ad', 8], ['ah', 8], ['bw', 4], ['bd', 4], ['bh', 4], ['bx', 2], ['by', 0], ['bz', 0]],
     }[prim] || [];
     const el = container.querySelector('#fab-params');
     if (!el) return;
     el.innerHTML = fields.map(([k, d]) => `
       <label>${k} <input data-fab-param="${k}" data-fab-busy type="number" step="any" value="${d}"></label>
-    `).join('') + ((prim === 'extrude' || prim === 'revolve') ? `
+    `).join('') + (prim === 'boolean' ? `
+      <label style="grid-column: 1/-1">operation — union | subtract | intersect; a=first box dims aw/ad/ah at origin, b=second box dims bw/bd/bh at offset bx,by,bz — exact by cell decomposition; coplanar faces exact, pinches honestly non-manifold
+        <select data-fab-boolop data-fab-busy>
+          <option value="union">union</option>
+          <option value="subtract">subtract (a − b)</option>
+          <option value="intersect">intersect</option>
+        </select></label>
+    ` : '') + ((prim === 'extrude' || prim === 'revolve') ? `
       <label style="grid-column: 1/-1">profile points x,y per pair — exact simple polygon, concave correct <input data-fab-points data-fab-busy placeholder="0,0 4,0 4,2 2,2 2,4 0,4" data-advice="space-separated pairs — simple closed profile, no self-intersections; extrude takes x,y — revolve takes r,z with r >= 0"></label>
       <label style="grid-column: 1/-1">holes (optional) — loops separated by ; each in the same pair syntax <input data-fab-holes data-fab-busy placeholder="2.5,2 3.5,2 3.5,4 2.5,4" data-advice="each loop strictly inside the profile — extrude voids pass through, revolve voids sweep tori; touching or nested holes refuse honestly"></label>
     ` : '');
@@ -164,6 +172,14 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
       // (360 -> exactly 2, then x pi = exactly 2pi bitwise), one documented rounding otherwise
       params.angle = (params.angleDeg / 180) * Math.PI;
       delete params.angleDeg;
+    }
+    if (primitive === 'boolean') {
+      const op = container.querySelector('[data-fab-boolop]')?.value || 'union';
+      const { aw, ad, ah, bw, bd, bh, bx = 0, by = 0, bz = 0 } = params;
+      params.op = op;
+      params.a = { width: aw, depth: ad, height: ah };
+      params.b = { width: bw, depth: bd, height: bh, at: [bx, by, bz] };
+      for (const k of ['aw', 'ad', 'ah', 'bw', 'bd', 'bh', 'bx', 'by', 'bz']) delete params[k];
     }
     const piece = { primitive, params };
     if (atRaw) {
@@ -639,6 +655,7 @@ artifact: ${res.filePath}`);
                 <option value="sphere">sphere</option>
                 <option value="extrude">extrude (sketch profile)</option>
                 <option value="revolve">revolve (sketch profile)</option>
+                <option value="boolean">boolean (exact boxes)</option>
               </select>
             </label>
             <div id="fab-params" class="fab-param-grid"></div>

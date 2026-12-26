@@ -152,11 +152,30 @@ export function solveLinear(A, b) {
 /** Modified Nodal Analysis DC operating point.
  *  Returns { nodeVoltages: {node: volts}, sourceCurrents: {vsource: amps}, determinant-free proof shape }.
  *  Node voltages are absolute w.r.t. ground. Current positive INTO the voltage source's positive terminal. */
-export function solveDc(netlistText) {
-  const { components, nodes } = parseNetlist(netlistText);
-  const reactive = components.find((c) => c.kind === 'C' || c.kind === 'L');
-  if (reactive) {
-    throw new CircuitError(`${reactive.name}: reactive elements belong to AC analysis — the DC operating point of this lane does not model capacitor-open/inductor-short substitution, stated honestly rather than approximated silently. Use the AC solver.`);
+export function solveDc(netlistText, opts = {}) {
+  const { components: parsedComponents, nodes } = parseNetlist(netlistText);
+  // capacitor-open-at-DC is EXACT steady-state physics (dV/dt = 0 means exactly zero
+  // current — an open circuit, no approximation) — but it is only honest where the
+  // semantics are unambiguous: the small-signal path, where the netlist is the full
+  // circuit and the disclosure rides in the result. Bare solveDc keeps the milestone-32
+  // refusal — a user handing caps to the DC solver gets educated, not silently served.
+  let components = parsedComponents;
+  let capsOpened = null;
+  if (opts.capsOpen) {
+    const caps = parsedComponents.filter((c) => c.kind === 'C');
+    const inductors = parsedComponents.find((c) => c.kind === 'L');
+    if (inductors) {
+      throw new CircuitError(`${inductors.name}: inductors in the small-signal operating-point path are not yet modeled — inductor-short-at-DC is exact physics but unimplemented in this lane, honestly refused rather than approximated`);
+    }
+    if (caps.length > 0) {
+      components = parsedComponents.filter((c) => c.kind !== 'C');
+      capsOpened = caps.map((c) => c.name);
+    }
+  } else {
+    const reactive = components.find((c) => c.kind === 'C' || c.kind === 'L');
+    if (reactive) {
+      throw new CircuitError(`${reactive.name}: reactive elements belong to AC analysis — the DC operating point of this lane does not model capacitor-open/inductor-short substitution, stated honestly rather than approximated silently. Use the AC solver.`);
+    }
   }
   const nodeList = [...nodes].sort(); // fixed order — determinism
   const nodeIndex = new Map(nodeList.map((n, i) => [n, i]));
@@ -564,6 +583,7 @@ export function solveDc(netlistText) {
     transistorStates,
     mosfetStates,
     opampStates,
+    capsOpenedAtDc: capsOpened,
     sourceCurrents,
     diodeStates,
     nonlinearIterations: (diodes.length || hasQ) ? iterations : 0,
@@ -1107,4 +1127,213 @@ export function solveTransient(netlistText, { dt, steps } = {}) {
     componentCount: components.length,
     integration: 'backward-euler',
   };
+}
+
+/** Small-signal AC analysis: the nonlinear elements are linearized at the exact DC
+ *  operating point — the small-signal parameters ARE the converged Newton companion
+ *  coefficients evaluated at the solved voltages, exact arithmetic never an approximation.
+ *  Excitation convention, documented honestly: independent sources are pure DC bias
+ *  unless they carry the `ac <amplitude>` trailing tokens — the amplitude is the
+ *  zero-phase phasor excitation for the small-signal solve. Linear elements behave
+ *  exactly as in solveAc. */
+export function parseAcTokens(netlistText) {
+  // second pass over the text: map source name -> ac amplitude. Kept separate from the
+  // core parser so the DC syntax is unchanged — small-signal is an analysis-layer concern.
+  const acMap = new Map();
+  for (const raw of netlistText.split('\n')) {
+    const line = raw.replace(/[;#].*$/, '').trim();
+    if (!line) continue;
+    const tok = line.split(/\s+/);
+    const kind = tok[0][0].toUpperCase();
+    if (!'VI'.includes(kind)) continue;
+    const acIdx = tok.findIndex((t) => t.toLowerCase() === 'ac');
+    if (acIdx >= 0) {
+      if (acIdx + 1 >= tok.length) throw new CircuitError(`source ${tok[0]}: "ac" needs an amplitude — ac <amplitude>`);
+      const amp = parseValue(tok[acIdx + 1], 0);
+      if (!(amp >= 0)) throw new CircuitError(`source ${tok[0]}: ac amplitude must be non-negative, got ${amp}`);
+      acMap.set(tok[0], amp);
+    }
+  }
+  return acMap;
+}
+
+export function solveSmallSignalAc(netlistText, frequencyHz, preSolvedDc = null) {
+  if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) {
+    throw new CircuitError(`small-signal AC needs a positive frequency in Hz, got ${frequencyHz}`);
+  }
+  // the exact DC operating point first — the linearization base
+  const dc = preSolvedDc ?? solveDc(netlistText, { capsOpen: true });
+  const acMap = parseAcTokens(netlistText);
+  if (acMap.size === 0) throw new CircuitError('no excitation: mark at least one source with "ac <amplitude>" — a small-signal analysis without an excitation measures nothing, honestly refused');
+
+  const { components, nodes } = parseNetlist(netlistText);
+  const omega = 2 * Math.PI * frequencyHz;
+  const nodeList = [...nodes].sort();
+  const nodeIndex = new Map(nodeList.map((n, i) => [n, i]));
+  const vsrcs = components.filter((c) => c.kind === 'V');
+  const opamps = components.filter((c) => c.kind === 'A');
+  const n = nodeList.length;
+  const m = vsrcs.length;
+  const p = opamps.length;
+  const size = n + m + p;
+  if (n === 0) throw new CircuitError('no non-ground nodes — nothing to solve');
+
+  const zero = () => [0, 0];
+  const A = Array.from({ length: size }, () => Array.from({ length: size }, zero));
+  const z = Array.from({ length: size }, zero);
+  const idx = (node) => (isGround(node) ? -1 : nodeIndex.get(node));
+  const addRe = (row, col, v) => { if (row >= 0 && col >= 0) A[row][col] = [A[row][col][0] + v, A[row][col][1]]; };
+  const stampAdmittance = (ia, ib, y) => {
+    if (ia >= 0) A[ia][ia] = cadd(A[ia][ia], y);
+    if (ib >= 0) A[ib][ib] = cadd(A[ib][ib], y);
+    if (ia >= 0 && ib >= 0) {
+      A[ia][ib] = csub(A[ia][ib], y);
+      A[ib][ia] = csub(A[ib][ia], y);
+    }
+  };
+
+  for (const c of components) {
+    const ia = idx(c.a);
+    const ib = idx(c.b);
+    if (c.kind === 'R') {
+      stampAdmittance(ia, ib, [1 / c.value, 0]);
+    } else if (c.kind === 'C') {
+      stampAdmittance(ia, ib, [0, omega * c.value]);
+    } else if (c.kind === 'L') {
+      stampAdmittance(ia, ib, [0, -1 / (omega * c.value)]);
+    } else if (c.kind === 'D') {
+      // exact small-signal conductance at the operating point: g = (Is/nVT)·exp(vd/nVT)
+      const vd = dc.diodeStates[c.name].vd;
+      const nvt = c.emissionN * VT;
+      const g = (c.value / nvt) * Math.exp(Math.min(vd / nvt, 700));
+      stampAdmittance(ia, ib, [g, 0]);
+    } else if (c.kind === 'Q' || c.kind === 'P') {
+      // exact linearization of the Ebers-Moll transport equations at the operating point —
+      // the same coefficients as the converged Newton companion. sigma polarity exactly
+      // as in DC: conductances sigma-invariant, transport coupling sigma-invariant —
+      // the small-signal VCCS stamps carry NO sigma exactly as the NR stamps do.
+      const st = dc.transistorStates[c.name];
+      const sig = c.kind === 'P' ? -1 : 1;
+      const is = c.value;
+      const betaF = c.betaF ?? 100;
+      const ef = Math.exp(Math.min(st.vbe / VT, 700));
+      const er = Math.exp(Math.min(st.vbc / VT, 700));
+      const gbe = (is / (betaF * VT)) * ef;
+      const gbc = (is / VT) * er;
+      const gmf = (is / VT) * ef;
+      const gmr = (is / VT) * er;
+      const nc = idx(c.a); const nb = idx(c.b); const ne = idx(c.c);
+      // junction conductances — symmetric real admittances
+      if (nb >= 0) addRe(nb, nb, gbe);
+      if (ne >= 0) addRe(ne, ne, gbe);
+      if (nb >= 0 && ne >= 0) { addRe(nb, ne, -gbe); addRe(ne, nb, -gbe); }
+      if (nb >= 0) addRe(nb, nb, gbc);
+      if (nc >= 0) addRe(nc, nc, gbc);
+      if (nb >= 0 && nc >= 0) { addRe(nb, nc, -gbc); addRe(nc, nb, -gbc); }
+      // transport VCCS — the same structure as the NR stamp, minus the constant (the
+      // operating point itself): small-signal current into collector = gmf*vbe - gmr*vbc
+      if (nc >= 0) {
+        if (nb >= 0) addRe(nc, nb, gmf - gmr);
+        if (ne >= 0) addRe(nc, ne, -gmf);
+        addRe(nc, nc, gmr);
+      }
+      if (ne >= 0) {
+        if (nb >= 0) addRe(ne, nb, -gmf + gmr);
+        addRe(ne, ne, gmf);
+        if (nc >= 0) addRe(ne, nc, -gmr);
+      }
+      void sig;
+    } else if (c.kind === 'M') {
+      // exact linearization of the level-1 equations at the operating point, reverse-aware
+      const ms = dc.mosfetStates[c.name];
+      const sig = c.mosPolarity === 'pmos' ? -1 : 1;
+      const k = c.value;
+      const lam = c.lambda ?? 0.02;
+      const vdsF = ms.vds;
+      const reverse = vdsF < 0;
+      const vdsEff = reverse ? -vdsF : vdsF;
+      const vgsEff = reverse ? ms.vgs - vdsF : ms.vgs;
+      const vov = vgsEff - c.vt0;
+      let gm = 0; let gds = 0;
+      if (vov > 0) {
+        if (vdsEff < vov) {
+          const clm = 1 + lam * vdsEff;
+          gm = k * vdsEff * clm;
+          gds = k * (vov - vdsEff) * clm + k * (vov * vdsEff - (vdsEff * vdsEff) / 2) * lam;
+        } else {
+          const clm = 1 + lam * vdsEff;
+          gm = k * vov * clm;
+          gds = (k / 2) * vov * vov * lam;
+        }
+      }
+      const nd = idx(c.a); const ng = idx(c.b); const nsrc = idx(c.c);
+      if (!reverse) {
+        if (nd >= 0) {
+          if (ng >= 0) addRe(nd, ng, gm);
+          addRe(nd, nd, gds);
+          if (nsrc >= 0) addRe(nd, nsrc, -(gm + gds));
+        }
+        if (nsrc >= 0) {
+          if (ng >= 0) addRe(nsrc, ng, -gm);
+          if (nd >= 0) addRe(nsrc, nd, -gds);
+          addRe(nsrc, nsrc, gm + gds);
+        }
+      } else {
+        if (nsrc >= 0) {
+          if (ng >= 0) addRe(nsrc, ng, gm);
+          if (nd >= 0) addRe(nsrc, nd, -(gm + gds));
+          addRe(nsrc, nsrc, gds);
+        }
+        if (nd >= 0) {
+          if (ng >= 0) addRe(nd, ng, -gm);
+          if (nsrc >= 0) addRe(nd, nsrc, -gds);
+          addRe(nd, nd, gm + gds);
+        }
+      }
+    } else if (c.kind === 'V') {
+      const row = n + vsrcs.indexOf(c);
+      if (ia >= 0) { A[ia][row] = [A[ia][row][0] + 1, A[ia][row][1]]; A[row][ia] = [A[row][ia][0] + 1, A[row][ia][1]]; }
+      if (ib >= 0) { A[ib][row] = [A[ib][row][0] - 1, A[ib][row][1]]; A[row][ib] = [A[row][ib][0] - 1, A[row][ib][1]]; }
+      const amp = acMap.get(c.name) ?? 0;
+      z[row] = cadd(z[row], [amp, 0]);
+    } else if (c.kind === 'I') {
+      const amp = acMap.get(c.name) ?? 0;
+      if (amp > 0) {
+        if (ia >= 0) z[ia] = csub(z[ia], [amp, 0]);
+        if (ib >= 0) z[ib] = cadd(z[ib], [amp, 0]);
+      }
+    } else if (c.kind === 'A') {
+      const row = n + m + opamps.indexOf(c);
+      const io = idx(c.out);
+      if (io >= 0) { A[io][row] = [A[io][row][0] + 1, A[io][row][1]]; A[row][io] = [A[row][io][0] + 1, A[row][io][1]]; }
+      if (ia >= 0) A[row][ia] = [A[row][ia][0] - 1, A[row][ia][1]];
+      if (ib >= 0) A[row][ib] = [A[row][ib][0] + 1, A[row][ib][1]];
+    }
+  }
+
+  const x = solveLinearComplex(A, z);
+  const nodeVoltages = {};
+  for (const node of nodeList) {
+    const [re, im] = x[nodeIndex.get(node)];
+    nodeVoltages[node] = { re, im, magnitude: Math.hypot(re, im), phaseDeg: (Math.atan2(im, re) * 180) / Math.PI };
+  }
+  return {
+    frequencyHz,
+    nodeVoltages,
+    operatingPoint: {
+      nodeVoltages: dc.nodeVoltages,
+      diodeStates: dc.diodeStates,
+      transistorStates: dc.transistorStates,
+      mosfetStates: dc.mosfetStates,
+    },
+    excitations: Object.fromEntries(acMap),
+    honesty: 'small-signal phasors are exact linearized arithmetic at the DC operating point — valid while the excursion keeps the linearization honest, which this solver cannot know; large-signal truth belongs to the transient solver',
+  };
+}
+
+export function solveSmallSignalAcSweep(netlistText, frequencies) {
+  if (!Array.isArray(frequencies) || frequencies.length === 0) throw new CircuitError('frequencies array required');
+  if (frequencies.length > 1000) throw new CircuitError('max 1000 frequency points — bounded computation honestly');
+  const dc = solveDc(netlistText, { capsOpen: true }); // one operating point, reused byte-exactly — the linearization base never depends on frequency
+  return frequencies.map((f) => solveSmallSignalAc(netlistText, f, dc));
 }

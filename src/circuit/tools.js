@@ -31,7 +31,7 @@ export function registerCircuitTools(registry, { circuit }) {
 
   reg({
     name: 'circuit_solve_ac',
-    description: 'AC small-signal phasor sweep of a SPICE-like netlist by complex Modified Nodal Analysis: R/L/C/V/I elements, frequencies in Hz (positive, max 1000 points). Returns per-frequency node voltage and source current phasors (re/im/magnitude/phaseDeg) — exact complex arithmetic, IEEE-double byte-deterministic — and writes artifact files registered as creations. Sources are zero-phase phasors (documented simplification). Honest boundary: linear elements only in AC — diodes/transistors belong to the nonlinear DC solver, transient behavior belongs to circuit_solve_transient. Ideal for filter characterization: RC/RLC cutoff and resonance are exact.',
+    description: 'AC small-signal phasor sweep of a SPICE-like netlist by complex Modified Nodal Analysis: R/L/C/V/I elements, frequencies in Hz (positive, max 1000 points). Returns per-frequency node voltage and source current phasors (re/im/magnitude/phaseDeg) — exact complex arithmetic, IEEE-double byte-deterministic — and writes artifact files registered as creations. Sources are zero-phase phasors (documented simplification). Honest boundary: LINEAR elements only here — for nonlinear devices use circuit_solve_ssac (small-signal linearization at the exact operating point); large-signal time behavior belongs to circuit_solve_transient. Ideal for filter characterization: RC/RLC cutoff and resonance are exact.',
     params: {
       type: 'object',
       properties: {
@@ -46,7 +46,7 @@ export function registerCircuitTools(registry, { circuit }) {
 
   reg({
     name: 'circuit_solve_transient',
-    description: 'Transient time-domain analysis of a SPICE-like netlist: backward-Euler integration with exact companion models for C/L, Newton-Raphson per timestep for diodes/BJTs. dt in seconds, steps integer. Sources step on at t=0 (step response); capacitors start at 0V, inductors at 0A — initial-condition injection not built. Returns per-step node voltage waveforms and diode device series, byte-deterministic. INTEGRATION HONESTY: backward Euler is first-order — error scales linearly with dt (convergence ratio exactly 2.0, test-proven); the artifact records dt and method beside the data. RC/RL step responses match analytic exponentials to first-order exactness; nonlinear rectifier transients satisfy KCL exactly per step. Non-convergence refuses with the step named.',
+    description: 'Transient time-domain analysis of a SPICE-like netlist: backward-Euler integration with exact companion models for C/L, Newton-Raphson per timestep for diodes/BJTs/mosfets. dt in seconds, steps integer. Sources step on at t=0 (step response); capacitors start at 0V, inductors at 0A — initial-condition injection not built. Returns per-step node voltage waveforms and diode device series, byte-deterministic. INTEGRATION HONESTY: backward Euler is first-order — error scales linearly with dt (convergence ratio exactly 2.0, test-proven); the artifact records dt and method beside the data. RC/RL step responses match analytic exponentials to first-order exactness; nonlinear rectifier transients satisfy KCL exactly per step. Non-convergence refuses with the step named.',
     params: {
       type: 'object',
       properties: {
@@ -58,6 +58,21 @@ export function registerCircuitTools(registry, { circuit }) {
       required: ['netlist', 'dt', 'steps'],
     },
     run: (params = {}, ctx = {}) => circuit.solveTransient({ netlist: params.netlist, dt: params.dt, steps: params.steps, title: params.title, actor: ctx.agentId || 'agent' }),
+  });
+
+  reg({
+    name: 'circuit_solve_ssac',
+    description: 'Small-signal AC analysis: nonlinear elements (diodes/BJTs/mosfets) linearized at the exact DC operating point — the small-signal parameters ARE the converged Newton companion coefficients, exact arithmetic never an approximation. Excitation convention: sources are pure DC bias unless they carry trailing "ac <amplitude>" tokens — the amplitude is the zero-phase phasor excitation. Returns per-frequency node voltage phasors plus the operating point, byte-deterministic, artifacts + signed ledger evidence exactly like the other analyses. THE verification: small-signal gain equals large-signal finite-difference gain at machine epsilon — independent physics. Honest boundary: valid while the excursion keeps the linearization honest — large-signal truth belongs to circuit_solve_transient. Amplifier gain/bandwidth characterization is exact.',
+    params: {
+      type: 'object',
+      properties: {
+        netlist: { type: 'string', description: 'e.g. "V1 in 0 5 ac 1m\nR1 in d 1k\nD1 d 0 1e-14" — ac token marks excitation sources' },
+        frequencies: { type: 'array', items: { type: 'number' }, description: 'Hz values, positive, max 1000' },
+        title: { type: 'string' },
+      },
+      required: ['netlist', 'frequencies'],
+    },
+    run: (params = {}, ctx = {}) => circuit.solveSmallSignalAc({ netlist: params.netlist, frequencies: params.frequencies, title: params.title, actor: ctx.agentId || 'agent' }),
   });
 
   reg({

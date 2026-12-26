@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { solveDc, solveAcSweep, solveTransient, parseNetlist, CircuitError } from './solver.js';
+import { solveDc, solveAcSweep, solveTransient, parseNetlist, CircuitError , solveSmallSignalAcSweep } from './solver.js';
 import { nowIso, newId } from '../core/util.js';
 
 export class CircuitEngine {
@@ -165,6 +165,54 @@ export class CircuitEngine {
   analyzeAc({ netlist, frequencies }) {
     const points = solveAcSweep(netlist, frequencies);
     return { points, frequenciesHz: frequencies };
+  }
+
+  /** Small-signal AC analysis: nonlinear elements linearized at the exact DC operating
+   *  point — the analysis that makes amplifier frequency response real. Artifact bundle,
+   *  registration, and signed ledger evidence exactly like the other analyses. */
+  solveSmallSignalAc({ netlist, frequencies, title = null, register = true, actor = 'operator' }) {
+    if (!netlist || typeof netlist !== 'string') throw new CircuitError('netlist text is required');
+    if (netlist.length > 200_000) throw new CircuitError('netlist too large — 200kB max');
+    const points = solveSmallSignalAcSweep(netlist, frequencies);
+    const id = newId('ckt');
+    const safeTitle = (title || `circuit-ssac-${id.slice(-6)}`).replace(/[^\w\s.-]+/g, '').slice(0, 80);
+    const base = path.join(this.dir, `${safeTitle.replace(/\s+/g, '-')}-${id.slice(-6)}`);
+    const netlistPath = `${base}.cir`;
+    fs.writeFileSync(netlistPath, netlist.endsWith('\n') ? netlist : `${netlist}\n`);
+    const solutionJson = {
+      title: safeTitle,
+      solved: nowIso(),
+      solver: 'mna-small-signal-ac-phasor',
+      frequenciesHz: frequencies,
+      operatingPoint: points[0]?.operatingPoint ?? null,
+      excitations: points[0]?.excitations ?? {},
+      honesty: points[0]?.honesty ?? null,
+      points,
+    };
+    const solutionPath = `${base}.ssac-solution.json`;
+    const solutionBytes = JSON.stringify(solutionJson, null, 2);
+    fs.writeFileSync(solutionPath, solutionBytes);
+    const kicadPath = `${base}.kicad.net`;
+    fs.writeFileSync(kicadPath, exportKicadNetlist(netlist, safeTitle));
+    const sha256 = crypto.createHash('sha256').update(solutionBytes, 'utf8').digest('hex');
+    let creation = null;
+    if (register && this.creations) {
+      creation = this.creations.register({ filePath: solutionPath, title: safeTitle, source: 'circuit', actor });
+    }
+    this.ledger?.append('circuit.solve-ssac', {
+      id, title: safeTitle, sha256,
+      pointCount: points.length,
+    }, actor);
+    this.bus?.publish('circuit.solve-ssac', { id, title: safeTitle });
+    return {
+      id, title: safeTitle, sha256, points,
+      paths: { netlist: netlistPath, solution: solutionPath, kicad: kicadPath },
+      creation,
+    };
+  }
+
+  analyzeSmallSignalAc({ netlist, frequencies }) {
+    return { points: solveSmallSignalAcSweep(netlist, frequencies), frequenciesHz: frequencies };
   }
 
   analyzeTransient({ netlist, dt, steps }) {

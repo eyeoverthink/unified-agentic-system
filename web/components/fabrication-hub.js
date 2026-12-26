@@ -287,17 +287,42 @@ artifact: ${res.filePath}`);
     } catch (e) { setOutput(`ac solve refused honestly: ${e.message}`); } finally { setBusy(false); }
   }
 
+  async function solveCircuitSsac() {
+    const netlist = container.querySelector('#ckt-netlist')?.value;
+    if (!netlist?.trim()) { setOutput('enter a netlist first'); return; }
+    const freqRaw = container.querySelector('#ckt-frequencies')?.value || '';
+    const frequencies = freqRaw.split(/[,\s]+/).map((x) => Number.parseFloat(x)).filter((x) => Number.isFinite(x) && x > 0);
+    if (!frequencies.length) { setOutput('enter at least one positive frequency in Hz'); return; }
+    const title = container.querySelector('#ckt-title')?.value?.trim() || undefined;
+    setBusy(true);
+    try {
+      const res = await api('/api/circuit/solve-ssac', { method: 'POST', body: JSON.stringify({ netlist, frequencies, title }) });
+      setOutput({
+        solvedSsac: res.title, sha256: res.sha256, points: res.points.length,
+        operatingPoint: res.points[0]?.operatingPoint ? 'recorded exactly' : 'missing',
+        registeredAsCreation: Boolean(res.creation?.id),
+      });
+      const el = container.querySelector('#ckt-ac-result');
+      if (el) {
+        const rows = res.points.map((p) => Object.entries(p.nodeVoltages)
+          .map(([n, v]) => `<div class="at-note" data-role="ckt-ssac-node" data-node="${escapeHtml(n)}" data-freq="${p.frequencyHz}"><strong>${p.frequencyHz}</strong> Hz · node <strong>${escapeHtml(n)}</strong> = <span data-role="ckt-ssac-magnitude">${v.magnitude}</span> V angle <span data-role="ckt-ssac-phase">${v.phaseDeg}</span> deg</div>`)
+          .join('')).join('');
+        el.innerHTML = `${rows}<div class="at-note">sha256 <code>${res.sha256.slice(0, 16)}…</code> · small-signal exact linearization at the operating point · deterministic</div>`;
+      }
+    } catch (e) { setOutput(`small-signal solve refused honestly: ${e.message}`); } finally { setBusy(false); }
+  }
+
   function renderShell() {
     container.innerHTML = `
       <div class="sky-shell">
         <section class="sky-panel">
-          <h3>Fabrication Workbench <span class="sky-pill warn">planar slicer · not a CAD kernel · circuits: linear DC+AC</span></h3>
+          <h3>Fabrication Workbench <span class="sky-pill warn">planar slicer · not a CAD kernel · circuits: exact DC/AC/transient/small-signal · BJT+CMOS+op-amps</span></h3>
           <div class="sky-caps">
             <span class="sky-pill ok">exact signed-volume analysis</span>
             <span class="sky-pill ok">edge-manifold watertightness</span>
             <span class="sky-pill ok">real parametric STL generation</span>
             <span class="sky-pill ok">wireframe from real triangles</span>
-            <span class="sky-pill ok">MNA circuit solver — exact linear DC</span>
+            <span class="sky-pill ok">MNA circuit solver — exact nonlinear DC/AC/transient/small-signal</span>
             <span class="sky-pill warn">no supports/retraction/brim · no booleans · no PCB layout</span>
           </div>
           <p class="at-note">Generate simple parametric parts as real binary STL files (registered as creations), analyze meshes with exact signed-volume math and edge-manifold watertightness validation, and measure G-code toolpaths. Broken meshes are reported, never silently repaired. The slicer is planar and honest: perimeters + alternating scanline infill, exact layer math, byte-deterministic output — no supports, retraction tuning, brim, or adaptive layers.</p>
@@ -347,6 +372,7 @@ R2 out 0 2k</textarea></label>
               <button id="ckt-solve" data-ckt-busy class="at-primary">solve DC operating point</button>
               <input id="ckt-frequencies" data-ckt-busy placeholder="ac frequencies Hz — e.g. 10, 159.155, 1000" style="width: 260px">
               <button id="ckt-solve-ac" data-ckt-busy class="at-primary">solve AC sweep</button>
+              <button id="ckt-solve-ssac" data-ckt-busy class="at-primary" title="nonlinear elements linearized at the exact operating point — mark excitation sources with trailing ac <amplitude>">small-signal AC</button>
               <input id="ckt-dt" data-ckt-busy placeholder="dt s — e.g. 0.0001" style="width: 130px" title="backward-Euler timestep — first-order error scales linearly, documented in the artifact">
               <input id="ckt-steps" data-ckt-busy placeholder="steps" style="width: 70px">
               <button id="ckt-solve-tran" data-ckt-busy class="at-primary">transient</button>
@@ -377,7 +403,8 @@ R2 out 0 2k</textarea></label>
     container.querySelector('#fab-analyze')?.addEventListener('click', analyze);
     container.querySelector('#fab-slice')?.addEventListener('click', sliceIt);
     container.querySelector('#ckt-solve')?.addEventListener('click', solveCircuit);
-    container.querySelector('#ckt-solve-ac')?.addEventListener('click', solveCircuitAc);
+    container.querySelector('#ckt-solve-ac')?.addEventListener('click', solveCircuitAc)
+    container.querySelector('#ckt-solve-ssac')?.addEventListener('click', solveCircuitSsac);
     container.querySelector('#ckt-solve-tran')?.addEventListener('click', solveCircuitTransient);
     container.querySelector('#fab-primitive')?.addEventListener('change', primitiveFields);
     primitiveFields();

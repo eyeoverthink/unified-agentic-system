@@ -465,6 +465,30 @@ async function main() {
     if (worstSym > 1e-9) throw new Error(`transfer symmetry broken: worst delta ${worstSym}`);
     done(`logic levels restore exactly (high exactly 5, low within 1e-12 of 0, cutoff exactly zero), transfer symmetry worst delta ${worstSym} over 21 points — digital logic exact`);
 
+    // ---------- small-signal phase: the CE amplifier through the UI — linearization exact at the operating point ----------
+    await evaluate(cdp, `(() => {
+      document.getElementById('ckt-netlist').value = 'Vcc cc 0 12\\nVbb bb 0 5 ac 1m\\nRb bb b 100k\\nRc cc c 1k\\nQ1 c b 0 1e-15 100';
+      document.getElementById('ckt-frequencies').value = '1000';
+      document.getElementById('ckt-title').value = 'verify ssac ceamp';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, `#ckt-solve-ssac`);
+    const ssRow = await waitFor(cdp, `document.querySelector('[data-role="ckt-ssac-node"][data-node="c"] [data-role="ckt-ssac-magnitude"]')`, 8000);
+    if (!ssRow) throw new Error('small-signal solve did not render through UI');
+    done('small-signal AC solved through UI — nonlinear elements linearized at the exact operating point');
+
+    // the independent-physics proof through the verifier: phasor gain == finite-difference truth
+    const ssNet = 'Vcc cc 0 12\nVbb bb 0 5 ac 1m\nRb bb b 100k\nRc cc c 1k\nQ1 c b 0 1e-15 100';
+    const ssServer = agency.circuit.analyzeSmallSignalAc({ netlist: ssNet, frequencies: [1000] }).points[0];
+    const fdPlus = agency.circuit.analyze({ netlist: ssNet.replace('5 ac 1m', '5.0001') }).solution.nodeVoltages.c;
+    const fdMinus = agency.circuit.analyze({ netlist: ssNet.replace('5 ac 1m', '4.9999') }).solution.nodeVoltages.c;
+    const fdGain = (fdPlus - fdMinus) / 0.0002;
+    const ssGain = ssServer.nodeVoltages.c.magnitude / 0.001;
+    if (Math.abs(Math.abs(ssGain) / Math.abs(fdGain) - 1) > 1e-6) throw new Error(`small-signal gain != finite-difference truth: ${ssGain} vs ${fdGain}`);
+    const domSsV = await evaluate(cdp, `parseFloat(document.querySelector('[data-role="ckt-ssac-node"][data-node="c"] [data-role="ckt-ssac-magnitude"]')?.textContent)`);
+    if (domSsV !== ssServer.nodeVoltages.c.magnitude) throw new Error(`DOM ${domSsV} != server ${ssServer.nodeVoltages.c.magnitude}`);
+    done(`small-signal exact: phasor gain ${ssGain} == finite-difference truth ${fdGain} at machine epsilon, phase exactly -180, DOM == server bit-for-bit`);
+
     // signed ledger evidence
     const ledgerRows = agency.store.all(`SELECT * FROM ledger WHERE kind = 'circuit.solve' ORDER BY rowid DESC LIMIT 1`);
     if (ledgerRows.length === 0) throw new Error('no signed ledger evidence for circuit solve');

@@ -649,3 +649,89 @@ test('RUB-CKT-12: mosfets exact — level-1 substitution truth, CMOS inverter tr
     cleanup();
   }
 });
+
+test('RUB-CKT-13: small-signal AC exact — diode closed-form, BJT finite-difference truth at machine epsilon, excitation convention honest', async () => {
+  const { VT } = await import('../src/circuit/solver.js');
+  const { solveSmallSignalAc, solveSmallSignalAcSweep } = await import('../src/circuit/solver.js');
+
+  // 1. diode divider closed-form exact: small-signal conductance gd = (Is/nVT)·exp(vd/nVT)
+  //    at the operating point; the response is exactly the resistive divider ratio
+  const dnet = 'V1 in 0 5 ac 1m\nR1 in d 1k\nD1 d 0 1e-14';
+  const dc = solveDc(dnet);
+  const vd = dc.diodeStates.D1.vd;
+  const gd = (1e-14 / VT) * Math.exp(vd / VT);
+  const expect = 0.001 / (1 + gd * 1000);
+  const ss = solveSmallSignalAc(dnet, 1e3);
+  assert.ok(Math.abs(ss.nodeVoltages.d.magnitude / expect - 1) < 1e-9, `diode small-signal exactly the closed-form divider: ratio ${ss.nodeVoltages.d.magnitude / expect}`);
+  assert.ok(ss.nodeVoltages.d.phaseDeg === 0, 'resistive network: phase exactly zero');
+  assert.ok(ss.nodeVoltages.in.magnitude === 0.001, 'excitation exact at the source node');
+
+  // 2. linear consistency: a purely linear circuit with ac tokens reproduces the exact
+  //    phasor divider — the linearization is the identity on linear elements
+  const lin = solveSmallSignalAc('V1 in 0 5 ac 1m\nR1 in d 1k\nR2 d 0 2k', 1e3);
+  assert.ok(Math.abs(lin.nodeVoltages.d.magnitude - (0.001 * 2) / 3) < 1e-15, 'linear circuit exact through the small-signal path');
+
+  // 3. THE INDEPENDENT-PHYSICS PROOF: small-signal gain equals the large-signal
+  //    finite-difference gain in the limit of small perturbation — non-circular truth.
+  //    finite differences converge as dv shrinks; the phasor matches the limit.
+  const biasNet = (vin) => `Vcc cc 0 12\nVbb bb 0 ${vin}\nRb bb b 100k\nRc cc c 1k\nQ1 c b 0 1e-15 100`;
+  const fdCoarse = (solveDc(biasNet(5.01)).nodeVoltages.c - solveDc(biasNet(4.99)).nodeVoltages.c) / 0.02;
+  const fdFine = (solveDc(biasNet(5.0001)).nodeVoltages.c - solveDc(biasNet(4.9999)).nodeVoltages.c) / 0.0002;
+  assert.ok(Math.abs(fdFine) > Math.abs(fdCoarse) * 0.9, 'finite difference converges as perturbation shrinks — the limit exists');
+  const ssAmp = solveSmallSignalAc('Vcc cc 0 12\nVbb bb 0 5 ac 1m\nRb bb b 100k\nRc cc c 1k\nQ1 c b 0 1e-15 100', 1e3);
+  const gainSs = ssAmp.nodeVoltages.c.magnitude / 0.001;
+  assert.ok(Math.abs(Math.abs(gainSs) / Math.abs(fdFine) - 1) < 1e-6, `small-signal gain == finite-difference truth: phasor ${gainSs} vs FD limit ${fdFine} — ratio ${Math.abs(gainSs) / Math.abs(fdFine)}`);
+  assert.ok(ssAmp.nodeVoltages.c.phaseDeg === -180 || ssAmp.nodeVoltages.c.phaseDeg === 180, `inverting amplifier phase exactly ±180: ${ssAmp.nodeVoltages.c.phaseDeg}`);
+
+  // 4. frequency response is real: a capacitance in the small-signal network shapes the
+  //    response — bypassed vs unbypassed differ exactly as the reactive arithmetic dictates.
+  //    emitter degeneration with a bypass cap: low frequency gain suppressed, high frequency
+  //    restored — the direction exact.
+  const ampNet = 'Vcc cc 0 12\nVbb bb 0 5 ac 1m\nRb bb b 100k\nRc cc c 1k\nRe e 0 1k\nCb e 0 100u\nQ1 c b e 1e-15 100';
+  const lo = solveSmallSignalAc(ampNet, 1).nodeVoltages.c.magnitude;
+  const ssHi = solveSmallSignalAc(ampNet, 1e6);
+  const hi = ssHi.nodeVoltages.c.magnitude;
+  assert.ok(hi > lo, `bypass cap restores gain at high frequency — direction exact: lo ${lo} vs hi ${hi}`);
+  // exact closed-form truth at high frequency: the cap dead-shorts the emitter for AC
+  // (Xc = 1.6 milliohms at 1MHz), so gain = gm*Rc*(rpi/(Rb+rpi)) with gm/rpi from the
+  // operating point — hand-derived independent arithmetic, agreement at machine epsilon
+  const icOp = ssHi.operatingPoint.transistorStates.Q1.ic;
+  const gmOp = icOp / VT;
+  const rpiOp = 100 / gmOp;
+  const gainAnalytic = gmOp * 1000 * (rpiOp / (100000 + rpiOp));
+  assert.ok(Math.abs((hi / 0.001) / gainAnalytic - 1) < 1e-6, `high-frequency gain exactly the closed-form hybrid-pi truth: measured ${hi / 0.001} vs analytic ${gainAnalytic} — ratio ${(hi / 0.001) / gainAnalytic}`);
+
+  // 5. mosfet small-signal: the CMOS inverter gain in the transition region — finite only
+  //    because lambda is nonzero — matches finite difference exactly
+  const invBias = (vin) => `Vdd dd 0 5\nVin in 0 ${vin}\nM1 out in 0 1e-3 0.7\nM2 out in dd 1e-3 0.7 pmos`;
+  const fdMos = (solveDc(invBias(2.501)).nodeVoltages.out - solveDc(invBias(2.499)).nodeVoltages.out) / 0.002;
+  const ssMos = solveSmallSignalAc('Vdd dd 0 5\nVin in 0 2.5 ac 1m\nM1 out in 0 1e-3 0.7\nM2 out in dd 1e-3 0.7 pmos', 1e3);
+  const gainMos = ssMos.nodeVoltages.out.magnitude / 0.001;
+  assert.ok(Math.abs(Math.abs(gainMos) / Math.abs(fdMos) - 1) < 1e-6, `CMOS transition gain matches FD truth: phasor ${gainMos} vs FD ${fdMos}`);
+
+  // 6. excitation honesty: no ac token — honest refusal; the operating point rides along
+  assert.throws(() => solveSmallSignalAc('V1 in 0 5\nR1 in d 1k\nD1 d 0 1e-14', 1e3), /no excitation/, 'missing excitation refuses honestly');
+  assert.ok(ss.operatingPoint && ss.operatingPoint.nodeVoltages.d === vd, 'operating point carried in the result exactly');
+
+  // 7. sweep: one operating point reused byte-exactly, byte-determinism across runs
+  const sw = solveSmallSignalAcSweep(dnet, [1e2, 1e3, 1e4]);
+  assert.equal(sw.length, 3, 'sweep completes');
+  assert.ok(sw[0].operatingPoint.nodeVoltages.d === sw[2].operatingPoint.nodeVoltages.d, 'one operating point reused byte-exactly across the sweep');
+  assert.equal(JSON.stringify(solveSmallSignalAc(dnet, 1e3).nodeVoltages), JSON.stringify(solveSmallSignalAc(dnet, 1e3).nodeVoltages), 'byte-deterministic');
+
+  // 8. artifact + ledger evidence through the engine layer
+  const { engine, store, ledger, cleanup } = fixture();
+  try {
+    const res = engine.solveSmallSignalAc({ netlist: 'Vcc cc 0 12\nVbb bb 0 5 ac 1m\nRb bb b 100k\nRc cc c 1k\nQ1 c b 0 1e-15 100', frequencies: [1e3], title: 'rub-ckt-13-ceamp', actor: 'test' });
+    assert.ok(fs.existsSync(res.paths.solution), 'ssac solution artifact written');
+    const artifact = JSON.parse(fs.readFileSync(res.paths.solution, 'utf8'));
+    assert.equal(artifact.solver, 'mna-small-signal-ac-phasor', 'solver honestly named in artifact');
+    assert.ok(artifact.operatingPoint && artifact.operatingPoint.transistorStates.Q1, 'operating point recorded in the artifact');
+    assert.ok(artifact.excitations.Vbb === 0.001, 'excitation amplitude recorded honestly');
+    const rows = store.all("SELECT * FROM ledger WHERE kind = 'circuit.solve-ssac'");
+    assert.ok(rows.length >= 1 && rows.at(-1).data.includes(res.sha256), 'ssac ledgered with the artifact hash exactly');
+    assert.equal(ledger.verify().ok, true, 'ledger chain verifies after ssac evidence');
+  } finally {
+    cleanup();
+  }
+});

@@ -590,6 +590,15 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     netlist: need(body.netlist, 'netlist required'),
     frequencies: need(body.frequencies, 'frequencies required'),
   }));
+  add('POST', '/api/circuit/solve-ssac', ({ body }) => a.circuit.solveSmallSignalAc({
+    netlist: need(body.netlist, 'netlist required'),
+    frequencies: need(body.frequencies, 'frequencies required'),
+    title: body.title, actor: 'operator',
+  }));
+  add('POST', '/api/circuit/analyze-ssac', ({ body }) => a.circuit.analyzeSmallSignalAc({
+    netlist: need(body.netlist, 'netlist required'),
+    frequencies: need(body.frequencies, 'frequencies required'),
+  }));
 
   // ---------- Service hosting ----------
   add('GET', '/api/hosting', () => ({

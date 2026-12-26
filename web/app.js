@@ -277,7 +277,26 @@ function renderChrome() {
   renderReplayPlayer(document.getElementById('replay-root'), { events: state.events });
 }
 
+// Refresh serialization (milestone 29): overlapping refresh cycles could complete out of
+// order — an older in-flight cycle finishing last would re-render STALE pre-mutation state
+// over the fresh one, and nothing would correct it until the next trigger. Trailing-edge
+// semantics: a refresh requested mid-flight runs again after the current one completes.
+let refreshing = false;
+let refreshQueued = false;
 async function refreshAll() {
+  if (refreshing) { refreshQueued = true; return; }
+  refreshing = true;
+  try {
+    do {
+      refreshQueued = false;
+      await refreshAllOnce();
+    } while (refreshQueued);
+  } finally {
+    refreshing = false;
+  }
+}
+
+async function refreshAllOnce() {
   try {
     const authStatus = await api('/api/auth/status');
     if (!authStatus?.ok && !state.token) {

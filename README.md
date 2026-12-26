@@ -34,6 +34,7 @@
 - [Service Hosting Guide](docs/HOSTING.md)
 - [Fabrication Guide](docs/FABRICATION.md)
 - [Mail Hosting Guide](docs/MAIL.md)
+- [CRM Guide](docs/CRM.md)
 - [Timeline Editing Guide](docs/TIMELINE.md)
 - [Absorb Guide](docs/ABSORB.md)
 - [Open Frontier — what is honestly not built yet](#open-frontier--what-is-honestly-not-built-yet)
@@ -119,7 +120,7 @@ Every screenshot below was captured live against an isolated running `unified_ag
 ### 1. Scott OS Workbench — Intent · Canvas · Proof
 ![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
 
-The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **276 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **286 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
 
 ### 2. Vaughn IDE — Personal Sovereign Creation Environment
 ![Vaughn IDE](docs/screenshots/09-vaughn-ide.png)
@@ -227,6 +228,10 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **TLS Termination** makes encrypted transport real: a local certificate authority whose artifacts come from the openssl substrate (RSA keys, self-signed x509 root, openssl-parsed fingerprints — never invented metadata), service certificates whose chains are `openssl verify`-ed before issuance is claimed, and TLS-terminating reverse proxies through node's built-in tls module. Byte-verified end to end: a CA-pinned client completes a real TLS 1.3 handshake (cipher and peer certificate proven) and receives exact backend bytes through the tunnel; plaintext clients get nothing; clients that don't trust the CA are rejected at x509 verification. Honest boundary visible: self-signed CA requires explicit trust — no public PKI, no Let's Encrypt, no internet exposure; plaintext behind the proxy on loopback. The honest guide is [`docs/TLS.md`](docs/TLS.md).
 
+### 21b. CRM — pipeline, deterministic scoring, prospecting automation
+
+**CRM — Pipeline & Prospecting** is the in-house answer to sales-navigator CRM, deepened in milestone 29: a pipeline board with statuses in funnel order, customer detail with activity timeline and payments, and prospecting automation that is exact arithmetic instead of vibes. Lead scoring is documented and byte-reproducible (+2/activity in 90d, recency tiers +30/+15/+5, +1/whole-dollar paid capped +25, status weights, clamped [0,100]) — the verifier cross-checks the DOM badge against the server's arithmetic for the same customer, both sides exact. CSV import/export roundtrips RFC-4180 quoting byte-exactly (commas and escaped quotes survive), dedups by case-insensitive email with exact counts and a reason for every skip, and the browser-computed sha256 of export bytes is proven equal to the server's bytes. Privacy masking is enforced, not cosmetic: milestone 29's verifier caught the raw `private_json` column leaking plaintext alongside masked fields — fixed and test-enforced. Honest boundary visible: **no scraping, nothing sends itself** — no LinkedIn automation, no self-firing sequences. The honest guide is [`docs/CRM.md`](docs/CRM.md).
+
 ### 22. Capture Studio — OBS-like compositing on real substrate
 
 ![Capture Studio](docs/screenshots/22-capture-studio.png)
@@ -280,7 +285,7 @@ The program's goal was the one-stop sovereign creation environment. What exists 
 
 - **Music playback / Spotify login**: streaming-service playback is not built — provider sign-in exists for LLM providers only. Local composition and WAV rendering are real (section 20).
 - **Social-media posting and Google Drive sync**: not built. Feeds are read-only public RSS/Atom/YouTube; there is no OAuth-posting surface and no cloud-drive bridge.
-- **Sales Navigator-style CRM automation**: the CRM exists (customers, pipeline), but there is no LinkedIn-style prospecting automation.
+- **Sales Navigator-style CRM automation**: the CRM lane deepened in milestone 29 — pipeline board, deterministic lead scoring (documented arithmetic, byte-reproducible), byte-exact CSV import/export prospecting, follow-up surfacing, privacy masking enforced (a real plaintext leak the verifier caught is fixed and test-enforced). Still unbuilt: no LinkedIn/external-platform automation (owner accounts, ToS), no email sequences that fire by themselves.
 - **Native mobile apps**: the companion is a scoped web surface; there is no native Android build and the Galaxy S8+ was not wiped or reimaged.
 - **Internet mailbox exchange**: local mailbox hosting is real (SMTP/IMAP subsets, byte-verified), but there is no internet MX reception — that needs owner DNS, port 25, static IP, and TLS, none of which this system controls; TLS termination exists as a lane (section 21) and is wired into the mail lane as implicit TLS (SMTPS/IMAPS pattern, byte-verified inside the tunnel); STARTTLS negotiation and internet MX reception remain unbuilt.
 - **Internet-facing hosting**: in-app service hosting (supervised child processes), static sites, and local mail hosting are real, TLS termination and reverse proxying now exist as a lane (section 21, byte-verified), but there is still no internet exposure path — hosting is loopback/LAN convenience only.
@@ -592,6 +597,7 @@ Results below are from the whole-program matrix run of the final verification pa
 | `verify:timeline` | **PASS** — exact compile math (4500ms) probe-confirmed, frame colors byte-verified at exact positions incl. crossfade midpoint, overlap refusal visible; milestone-28 depth: PiP pixel-proven inside/outside the window, title glyph pixels counted, speed ramps probe-verified zero-delta both directions |
 | `verify:music` | **PASS** — exact compile sample math (92,610 samples), artifact byte structure, A440 measured from rendered PCM, byte-identical artifact serving, ledger exactness |
 | `verify:tls` | **PASS** — openssl x509 artifacts, independent chain verification, TLS 1.3 handshake byte proof, plaintext/untrusted-client rejection, port closure |
+| `verify:crm` | **PASS** — deterministic lead score exact on both sides of the wire, CSV import counts exact, RFC-4180 quoting byte-exact, export sha256 browser-equals-server, merge-exact roundtrip, privacy masking enforced in API bytes, ledger evidence |
 | `node bin/uas.js bench` (local Ollama) | historical project baseline **7 / 8 PASS**; model benchmarking, not part of the lane matrix |
 
 "One-time evidence" means exactly what it says: the proof was executed and recorded once (fleet accountability ledger), but it depends on live machines/network/models and is not a repeatable offline gate.

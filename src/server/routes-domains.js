@@ -217,6 +217,10 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
   add('POST', '/api/crm/proposals', ({ body }) => a.crm.propose(body));
   add('POST', '/api/crm/proposals/:id', ({ params, body }) => a.crm.decideProposal(params.id, Boolean(body.approve), body.actor || 'operator'));
   add('POST', '/api/crm/stripe-sync', async () => a.stripeSync.syncOnce());
+  add('POST', '/api/crm/import', ({ body }) => a.crm.importCsv(need(body.csv, 'csv required'), 'operator'));
+  add('GET', '/api/crm/export', ({ url }) => ({ csv: a.crm.exportCsv({ status: url.searchParams.get('status') || null }) }));
+  add('GET', '/api/crm/score/:id', ({ params }) => found(a.crm.scoreLead(params.id), 'score'));
+  add('GET', '/api/crm/needs-attention', ({ url }) => a.crm.needsAttention({ days: +(url.searchParams.get('days') || 14) }));
 
   // ---------- Pocket Apps & Made Kits ----------
   add('GET', '/api/pocket', () => a.pocket.listApps());

@@ -14,7 +14,7 @@
 ## Codebase landmines (learned the hard way)
 
 - `Store` in `src/storage/db.js` is variadic: `run(sql, ...params)`. Passing an array silently binds wrong/NULL values in SQLite — no error, just corrupt data. Audit every new DB call.
-- Never do JS file surgery through Python string/regex writes — shell escaping corrupts content. Use the edit tool for JS/TS files.
+- Never do JS file surgery through Python string/regex writes — shell escaping corrupts content. Use the edit tool for JS/TS files. If Python must patch a file: `open(..., encoding='utf-8')` on BOTH read and write (Windows python defaults to cp1252 — non-ASCII patch content silently writes single-byte cp1252 characters like 0x97 for em-dash, corrupting the file's UTF-8 validity even when the roundtrip of existing bytes is lossless). This corruption then breaks the read/write tools themselves ("file is not valid UTF-8"). Verify with a fatal UTF-8 decode after any python patch.
 - Child processes inheriting `NODE_TEST_CONTEXT` suppress nested `node --test` runs. Use the env-scrubbing pattern in `src/ouroboros/loop.js` (also in `src/hosting/engine.js`) when spawning subprocess verification.
 - Windows fixture cleanup hits EPERM because git spawns detached auto-gc children — test cleanup must be retrying best-effort hygiene, never a test failure.
 - Tool registration contract is `{ name, description, params, risk, run }` — `run` is mandatory, `params` is a JSON-schema object. Check `src/agents/manager-tools.js` for precedent before writing new tool files.

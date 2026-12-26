@@ -629,3 +629,14 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11px;
 .music-note { background: #4a80b4; }
 .music-note-start { border-left: 2px solid #9cc8f0; }
 #music-render-out audio { width: 100%; margin-top: 6px; height: 28px; }
+
+/* CRM pipeline board (milestone 29) */
+.crm-board { display: flex; gap: 10px; align-items: flex-start; overflow-x: auto; padding: 4px 0; }
+.crm-col { min-width: 190px; flex: 1; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 8px; }
+.crm-col-head { font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.06em; margin-bottom: 8px; display: flex; justify-content: space-between; }
+.crm-card { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; padding: 8px; margin-bottom: 6px; cursor: pointer; font-size: 13px; }
+.crm-card:hover { border-color: rgba(120,180,255,0.5); }
+.crm-card .dim { font-size: 11px; }
+.crm-score-high { color: #22c55e; font-weight: 700; }
+.crm-score-mid { color: #f59e0b; font-weight: 700; }
+.crm-score-low { color: #64748b; font-weight: 700; }

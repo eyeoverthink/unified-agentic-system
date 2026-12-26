@@ -112,6 +112,7 @@ import { HostEngine } from './hosting/engine.js';
 import { registerHostingTools } from './hosting/tools.js';
 import { FabricationEngine } from './fabrication/engine.js';
 import { registerFabricationTools } from './fabrication/tools.js';
+import { registerCrmTools } from './crm/tools.js';
 import { MailEngine } from './mail/engine.js';
 import { registerMailTools } from './mail/tools.js';
 import { StudioBrowserManager } from './studio/browser.js';
@@ -566,6 +567,7 @@ export class Agency {
     registerTlsTools(this.tools, { ca: this.localCA, tlsProxy: this.tlsProxy });
     registerHostingTools(this.tools, { hosting: this.hosting });
     registerFabricationTools(this.tools, { fabrication: this.fabrication });
+    registerCrmTools(this.tools, { crm: this.crm });
     registerMailTools(this.tools, { mail: this.mail });
     registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
     registerFeedTools(this.tools, { feeds: this.feeds });

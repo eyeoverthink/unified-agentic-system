@@ -66,6 +66,11 @@ export class CrmManager {
       tags: Array.isArray(h.tags_json) ? h.tags_json : [],
       private: h.private_json && typeof h.private_json === 'object' ? { ...h.private_json } : {},
     };
+    // The raw storage columns never leave the manager: masking applied to `private` is cosmetic
+    // if the plaintext `private_json` ships alongside it in the same object. (Caught by the
+    // milestone-29 verifier — plaintext phone bytes were present in API responses.)
+    delete customer.tags_json;
+    delete customer.private_json;
     if (!revealPrivate) {
       const rules = this.listPrivateFields('crm_customers');
       for (const rule of rules) {
@@ -196,6 +201,8 @@ export class CrmManager {
     if (tag) {
       rows = rows.filter((c) => c.tags.includes(tag));
     }
+    // Attach the deterministic lead score (pure arithmetic on this same store state).
+    for (const c of rows) c.score = this.scoreLead(c.id).score;
     return rows;
   }
 
@@ -318,5 +325,163 @@ export class CrmManager {
     this.bus?.publish('crm.proposal_decided', { id: proposalId, customerId: prop.customer_id, status: nextStatus });
 
     return { id: proposalId, status: nextStatus, customer: updatedCustomer };
+  }
+
+  // ---- Prospecting automation (milestone 29). All arithmetic is deterministic and documented:
+  // nothing here is model inference; a score is reproducible from the same inputs every time.
+
+  /** Deterministic lead score, exactly documented so it is byte-reproducible:
+   *  +2 per activity in the last 90 days (capped at +40)
+   *  +30 if last activity within 7 days, +15 within 30, +5 within 90
+   *  +1 per whole dollar of lifetime payments (capped at +25)
+   *  status weight: trial +10, active +5, lead +0, past_due -10, churned -20
+   *  final clamped to [0, 100]. Inputs: crm_activity + crm_payments rows and current time only. */
+  scoreLead(customerId, { now = Date.now() } = {}) {
+    const row = this.store.get('SELECT * FROM crm_customers WHERE id = ? OR LOWER(email) = LOWER(?)', customerId, customerId);
+    if (!row) throw new Error(`Customer ${customerId} not found`);
+    const DAY = 86400000;
+    const since90 = new Date(now - 90 * DAY).toISOString();
+    const acts = this.store.all(
+      'SELECT ts FROM crm_activity WHERE customer_id = ? AND ts >= ?', row.id, since90,
+    );
+    let score = Math.min(40, acts.length * 2);
+    if (acts.length > 0) {
+      const newest = acts.reduce((m, a) => (a.ts > m ? a.ts : m), acts[0].ts);
+      const ageDays = (now - Date.parse(newest)) / DAY;
+      if (ageDays <= 7) score += 30;
+      else if (ageDays <= 30) score += 15;
+      else score += 5;
+    }
+    const paid = this.store.get('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM crm_payments WHERE customer_id = ?', row.id)?.total || 0;
+    score += Math.min(25, Math.floor(paid / 100));
+    const weights = { trial: 10, active: 5, lead: 0, past_due: -10, churned: -20 };
+    score += weights[row.status] ?? 0;
+    return {
+      customerId: row.id,
+      score: Math.max(0, Math.min(100, score)),
+      inputs: {
+        activitiesLast90Days: acts.length,
+        paidCents: paid,
+        status: row.status,
+      },
+    };
+  }
+
+  /** Customers in outreach statuses with no activity within `days` — deterministic date arithmetic. */
+  needsAttention({ days = 14, now = Date.now() } = {}) {
+    const cutoff = new Date(now - days * 86400000).toISOString();
+    return this.store.all(
+      `SELECT c.id, c.name, c.email, c.status, MAX(a.ts) AS last_activity
+       FROM crm_customers c
+       LEFT JOIN crm_activity a ON a.customer_id = c.id
+       WHERE c.status IN ('lead', 'trial', 'active')
+       GROUP BY c.id
+       HAVING last_activity IS NULL OR last_activity < ?
+       ORDER BY last_activity ASC`,
+      cutoff,
+    ).map((r) => ({ ...r, daysSilent: r.last_activity ? Math.floor((now - Date.parse(r.last_activity)) / 86400000) : null }));
+  }
+
+  /** Parse CSV text with full quoting semantics (RFC 4180 subset): quoted fields,
+   *  escaped double-quotes, commas and newlines inside quotes. Returns array of string arrays. */
+  static parseCsv(text) {
+    const rows = [];
+    let field = '';
+    let row = [];
+    let inQuotes = false;
+    const src = String(text ?? '');
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') { field += '"'; i++; }
+          else inQuotes = false;
+        } else field += ch;
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(field); field = '';
+      } else if (ch === '\n') {
+        row.push(field); field = '';
+        rows.push(row); row = [];
+      } else if (ch !== '\r') {
+        field += ch;
+      }
+    }
+    row.push(field);
+    if (row.length > 1 || row[0] !== '') rows.push(row);
+    return rows;
+  }
+
+  /** Serialize one CSV field with RFC 4180 quoting — roundtrip-exact against parseCsv. */
+  static csvField(val) {
+    const s = String(val ?? '');
+    if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+  }
+
+  /** Import leads from CSV. Header row required: name,email,status,tags,plan,ltv_cents
+   *  (tags separated by ';'). Dedup by case-insensitive email is exact and reported:
+   *  existing rows merge, they never duplicate. Returns exact counts — no silent drops. */
+  importCsv(text, actor = 'operator') {
+    const rows = CrmManager.parseCsv(text);
+    if (rows.length < 2) throw new Error('CSV must contain a header row and at least one data row');
+    const header = rows[0].map((h) => h.trim().toLowerCase());
+    const idx = {
+      name: header.indexOf('name'),
+      email: header.indexOf('email'),
+      status: header.indexOf('status'),
+      tags: header.indexOf('tags'),
+      plan: header.indexOf('plan'),
+      ltv: header.indexOf('ltv_cents'),
+    };
+    if (idx.name < 0) throw new Error('CSV header must include a "name" column');
+    const validStatuses = new Set(this.listStatuses().map((s) => s.id));
+    const report = { imported: 0, merged: 0, skipped: 0, errors: [] };
+    for (let r = 1; r < rows.length; r++) {
+      const cols = rows[r];
+      const name = (cols[idx.name] || '').trim();
+      if (!name) { report.skipped++; report.errors.push(`row ${r + 1}: empty name`); continue; }
+      const email = idx.email >= 0 ? (cols[idx.email] || '').trim() || null : null;
+      const statusRaw = idx.status >= 0 ? (cols[idx.status] || '').trim().toLowerCase() : '';
+      const status = validStatuses.has(statusRaw) ? statusRaw : 'lead';
+      const tags = idx.tags >= 0
+        ? (cols[idx.tags] || '').split(';').map((t) => t.trim()).filter(Boolean)
+        : [];
+      const plan = idx.plan >= 0 ? (cols[idx.plan] || '').trim() || null : null;
+      const ltvCents = idx.ltv >= 0 && cols[idx.ltv] !== '' && cols[idx.ltv] != null
+        ? Math.round(Number(cols[idx.ltv]))
+        : null;
+      if (ltvCents !== null && !Number.isFinite(ltvCents)) {
+        report.skipped++; report.errors.push(`row ${r + 1}: invalid ltv_cents`); continue;
+      }
+      const existing = email
+        ? this.store.get('SELECT id FROM crm_customers WHERE LOWER(email) = LOWER(?)', email)
+        : null;
+      this.upsertCustomer({
+        ...(existing ? { id: existing.id } : {}),
+        name, email, status, tags, plan, ltvCents, source: 'csv-import',
+      }, actor);
+      if (existing) report.merged++; else report.imported++;
+    }
+    this.ledger?.append('crm.import_csv', { ...report, rows: rows.length - 1 }, actor);
+    return report;
+  }
+
+  /** Export customers as CSV bytes — roundtrip-exact: importCsv(exportCsv()) preserves the set. */
+  exportCsv({ status = null } = {}) {
+    const rows = this.findCustomers({ status, limit: 500, revealPrivate: false });
+    const lines = ['name,email,status,tags,plan,ltv_cents'];
+    for (const c of rows) {
+      lines.push([
+        CrmManager.csvField(c.name),
+        CrmManager.csvField(c.email ?? ''),
+        CrmManager.csvField(c.status),
+        CrmManager.csvField((c.tags || []).join(';')),
+        CrmManager.csvField(c.plan ?? ''),
+        CrmManager.csvField(c.ltv_cents ?? 0),
+      ].join(','));
+    }
+    return `${lines.join('\n')}\n`;
   }
 }

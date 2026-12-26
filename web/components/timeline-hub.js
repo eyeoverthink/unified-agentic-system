@@ -125,7 +125,7 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
           <div class="sky-col">
             <input id="tl-clip-ref" placeholder="media asset id or absolute file path" />
             <div class="sky-row">
-              <select id="tl-clip-track"><option value="video">video</option><option value="audio">audio</option></select>
+              <select id="tl-clip-track"><option value="video">video</option><option value="audio">audio</option><option value="overlay">overlay (PiP)</option><option value="title">title</option></select>
               <input id="tl-clip-pos" placeholder="position ms" style="width: 110px" />
               <input id="tl-clip-in" placeholder="in ms (0)" style="width: 90px" />
               <input id="tl-clip-out" placeholder="out ms (end)" style="width: 100px" />
@@ -133,6 +133,12 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
             <div class="sky-row">
               <input id="tl-clip-trans" placeholder="xfade ms (video)" style="width: 140px" />
               <input id="tl-clip-vol" placeholder="volume (audio, 1.0)" style="width: 150px" />
+              <input id="tl-clip-speed" placeholder="speed (video, 1.0)" style="width: 140px" />
+            </div>
+            <div class="sky-row">
+              <input id="tl-clip-ox" placeholder="overlay x px" style="width: 100px" />
+              <input id="tl-clip-oy" placeholder="overlay y px" style="width: 100px" />
+              <input id="tl-clip-text" placeholder="title text (title track)" style="width: 220px" />
               <button class="primary" data-action="add-clip" data-tl-busy>add clip</button>
             </div>
           </div>
@@ -149,7 +155,7 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
         <div class="panel wide">
           <h3>output</h3>
           <pre class="output" id="tl-output">${escapeHtml(ui.output)}</pre>
-          <p class="boundary" data-role="boundary">honest boundary: one video track + one audio track, fade transitions only — no effects, no keyframes, no speed ramps, no overlays, no live preview scrubbing. gaps are auto-filled with black+silence and shown in the layout. every render stores the exact ffmpeg argv and the compiler's duration math next to the probe measurement — the render is judged, not assumed.</p>
+          <p class="boundary" data-role="boundary">honest boundary: main video track with per-clip speed ramps, PiP overlay windows, drawtext titles, one audio mix track, fade transitions only — no effects beyond compositing, no keyframes, no live preview scrubbing, overlay audio does not mix. gaps are auto-filled with black+silence and shown in the layout. every render stores the exact ffmpeg argv and the compiler's duration math next to the probe measurement — the render is judged, not assumed.</p>
         </div>
       </div>`;
 
@@ -192,8 +198,15 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
           outMs: num('#tl-clip-out', null),
           transitionMs: num('#tl-clip-trans', 0),
           volume: num('#tl-clip-vol', 1.0),
+          speed: num('#tl-clip-speed', 1.0),
         };
-        if (!body.assetRef) { setOutput('asset reference required'); return; }
+        const ox = container.querySelector('#tl-clip-ox').value.trim();
+        const oy = container.querySelector('#tl-clip-oy').value.trim();
+        if (ox !== '') body.overlayX = Number(ox);
+        if (oy !== '') body.overlayY = Number(oy);
+        const titleText = container.querySelector('#tl-clip-text').value.trim();
+        if (titleText) body.titleText = titleText;
+        if (body.track !== 'title' && !body.assetRef) { setOutput('asset reference required'); return; }
         setBusy(true);
         await api(`/api/timelines/${ui.selected}/clips`, { method: 'POST', body: JSON.stringify(body) });
         ui.compile = null;

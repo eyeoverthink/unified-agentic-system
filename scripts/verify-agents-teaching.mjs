@@ -57,8 +57,19 @@ async function evaluate(cdp, expression, { awaitPromise = false } = {}) {
   return res.result?.value;
 }
 
+// patience scales with measured event-loop lag — patience is not the proven property
+let SCALE = 1;
+let scaleMeasuredAt = 0;
+async function measureScale() {
+  const start = process.hrtime.bigint();
+  await sleep(120);
+  const lagMs = Number(process.hrtime.bigint() - start) / 1e6 - 120;
+  SCALE = Math.min(3, Math.max(1, 1 + lagMs / 60));
+}
+
 async function waitFor(cdp, expression, timeoutMs = 10000) {
-  const end = Date.now() + timeoutMs;
+  if (Date.now() - scaleMeasuredAt > 5000) { scaleMeasuredAt = Date.now(); await measureScale(); }
+  const end = Date.now() + timeoutMs * SCALE;
   while (Date.now() < end) {
     if (await evaluate(cdp, expression).catch(() => false)) return true;
     await sleep(180);
@@ -169,7 +180,14 @@ async function main() {
     await evaluate(cdp, `document.querySelector('[data-evaluate]')?.click()`);
     const measured = await waitFor(cdp, `document.getElementById('at-output')?.textContent.includes('PASS')`, 8000);
     if (!measured) {
-      const debug = await evaluate(cdp, `document.getElementById('at-output')?.textContent`);
+      const debug = await evaluate(cdp, `JSON.stringify({
+        output: document.getElementById('at-output')?.textContent,
+        btnExists: !!document.querySelector('[data-evaluate]'),
+        btnDisabled: document.querySelector('[data-evaluate]')?.disabled,
+        busyBadge: document.getElementById('at-busy-badge')?.textContent,
+        promptProbe: window.prompt ? window.prompt('x') : 'no-fn',
+        rowCount: document.querySelectorAll('[data-evaluate]').length,
+      })`);
       throw new Error(`retrieval measurement did not PASS: ${debug}`);
     }
 
@@ -177,9 +195,12 @@ async function main() {
     const taughtRow = agency.teaching.list().find((x) => x.statement.includes('verification reports'));
     if (!taughtRow) throw new Error('teaching not visible through the engine');
     // The signed memory mirror is part of the teach operation, but embedding generation can be
-    // slow when the local embed model is cold-loading — poll briefly instead of racing it.
+    // slow when the local embed model is cold-loading — poll instead of racing it. The Ollama
+    // embed path alone can hold for its full 60s timeout under contention, so the budget scales
+    // with measured load: the mirror's existence and signature are the proven properties,
+    // not its latency.
     let mirrored = taughtRow.memoryId;
-    for (let i = 0; i < 75 && !mirrored; i++) {
+    for (let i = 0; i < Math.ceil(75 * SCALE) && !mirrored; i++) {
       await sleep(400);
       mirrored = agency.teaching.get(taughtRow.id)?.memoryId;
     }

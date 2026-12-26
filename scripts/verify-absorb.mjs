@@ -56,8 +56,19 @@ async function evaluate(cdp, expression, { awaitPromise = false } = {}) {
   return res.result?.value;
 }
 
+// patience scales with measured event-loop lag — patience is not the proven property
+let SCALE = 1;
+let scaleMeasuredAt = 0;
+async function measureScale() {
+  const start = process.hrtime.bigint();
+  await sleep(120);
+  const lagMs = Number(process.hrtime.bigint() - start) / 1e6 - 120;
+  SCALE = Math.min(3, Math.max(1, 1 + lagMs / 60));
+}
+
 async function waitFor(cdp, expression, timeoutMs = 10000) {
-  const end = Date.now() + timeoutMs;
+  if (Date.now() - scaleMeasuredAt > 5000) { scaleMeasuredAt = Date.now(); await measureScale(); }
+  const end = Date.now() + timeoutMs * SCALE;
   while (Date.now() < end) {
     if (await evaluate(cdp, expression).catch(() => false)) return true;
     await sleep(180);

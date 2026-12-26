@@ -1194,6 +1194,15 @@ export const MIGRATIONS = [
     actor TEXT NOT NULL
   );
   `,
+  // v29: NLE depth — overlay compositing, titles, speed ramps on timeline clips
+  `
+  ALTER TABLE timeline_clips ADD COLUMN speed REAL NOT NULL DEFAULT 1.0;
+  ALTER TABLE timeline_clips ADD COLUMN overlay_x INTEGER;
+  ALTER TABLE timeline_clips ADD COLUMN overlay_y INTEGER;
+  ALTER TABLE timeline_clips ADD COLUMN title_text TEXT;
+  ALTER TABLE timeline_clips ADD COLUMN title_size INTEGER NOT NULL DEFAULT 48;
+  ALTER TABLE timeline_clips ADD COLUMN title_color TEXT NOT NULL DEFAULT 'white';
+  `,
 ];
 
 export class Store {

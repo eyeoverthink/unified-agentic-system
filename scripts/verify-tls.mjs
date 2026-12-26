@@ -64,13 +64,34 @@ async function evaluate(cdp, expression) {
   return res.result?.value;
 }
 
+// patience scales with measured event-loop lag — patience is not the proven property
+let SCALE = 1;
+let scaleMeasuredAt = 0;
+async function measureScale() {
+  const start = process.hrtime.bigint();
+  await sleep(120);
+  const lagMs = Number(process.hrtime.bigint() - start) / 1e6 - 120;
+  SCALE = Math.min(3, Math.max(1, 1 + lagMs / 60));
+}
+
 async function waitFor(cdp, expression, timeoutMs = 15000) {
-  const end = Date.now() + timeoutMs;
+  if (Date.now() - scaleMeasuredAt > 5000) { scaleMeasuredAt = Date.now(); await measureScale(); }
+  const end = Date.now() + timeoutMs * SCALE;
   while (Date.now() < end) {
     if (await evaluate(cdp, expression).catch(() => false)) return true;
     await sleep(200);
   }
   return false;
+}
+
+// Output text appears BEFORE the acting busy cycle completes (refresh + setBusy(false) happen
+// after the output write) — clicking the next action in that window hits a still-disabled button
+// and silently no-ops, surfacing later as a timeout with the previous step's stale output. Button
+// state is the synchronization signal, not output text: wait for enabled, then click.
+async function clickWhenReady(cdp, selector, timeoutMs = 10000) {
+  const ready = await waitFor(cdp, `(document.querySelector(${JSON.stringify(selector)})?.disabled === false)`, timeoutMs);
+  if (!ready) throw new Error(`${selector} never became clickable — busy cycle never cleared`);
+  await evaluate(cdp, `document.querySelector(${JSON.stringify(selector)})?.click()`);
 }
 
 async function main() {
@@ -144,7 +165,7 @@ async function main() {
       document.getElementById('tls-cert-sans').value = 'localhost,127.0.0.1';
       return true;
     })()`);
-    await evaluate(cdp, `document.querySelector('#view-tls [data-action="issue"]').click()`);
+    await clickWhenReady(cdp, '#view-tls [data-action="issue"]');
     const issued = await waitFor(cdp, `document.getElementById('tls-output')?.textContent.includes('chain-verified')`, 15000);
     if (!issued) {
       const dbg = await evaluate(cdp, `document.getElementById('tls-output')?.textContent`);
@@ -171,10 +192,10 @@ async function main() {
       document.getElementById('tls-proxy-listen').value = '0';
       return true;
     })()`);
-    await evaluate(cdp, `document.querySelector('#view-tls [data-action="start"]').click()`);
+    await clickWhenReady(cdp, '#view-tls [data-action="start"]');
     const started = await waitFor(cdp, `document.getElementById('tls-output')?.textContent.includes('proxy listening on :')`, 10000);
     if (!started) {
-      const dbg = await evaluate(cdp, `document.getElementById('tls-output')?.textContent`);
+      const dbg = await evaluate(cdp, `JSON.stringify({ output: document.getElementById('tls-output')?.textContent, startDisabled: document.querySelector('#view-tls [data-action="start"]')?.disabled })`);
       throw new Error(`proxy start failed: ${dbg}`);
     }
     const listenPort = Number((await evaluate(cdp, `document.getElementById('tls-output').textContent.match(/listening on :(\\d+)/)?.[1] || 0`)));
@@ -236,7 +257,7 @@ async function main() {
     done('tls lifecycle in the signed ledger (ca.create, ca.issue, tls_proxy.start)');
 
     // stop through the UI — port verifiably closes
-    await evaluate(cdp, `document.querySelector('#tls-proxies [data-action="stop"]')?.click()`);
+    await clickWhenReady(cdp, '#tls-proxies [data-action="stop"]');
     const stopped = await waitFor(cdp, `document.getElementById('tls-output')?.textContent.includes('stopped')`, 8000);
     if (!stopped) throw new Error('proxy stop did not complete through UI');
     await sleep(400);

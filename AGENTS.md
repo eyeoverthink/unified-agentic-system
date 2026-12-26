@@ -20,6 +20,7 @@
 - Tool registration contract is `{ name, description, params, risk, run }` — `run` is mandatory, `params` is a JSON-schema object. Check `src/agents/manager-tools.js` for precedent before writing new tool files.
 - Migrations are append-only in `MIGRATIONS` in `src/storage/db.js`. Never edit an already-shipped migration; existing databases would never receive the corrected tables.
 - ffmpeg on Windows: use explicit font files (e.g. `C:/Windows/Fonts/arial.ttf`) for drawtext — fontconfig resolution fails. `-ss` before `-i` resets the output timeline, so `-to` measures from the seek point — translate end positions into computed durations.
+- UI busy-cycle race (caused repeated rotating matrix flakes): in the workbench components, action output text is written BEFORE the busy cycle completes (`refresh()` + `setBusy(false)` happen after). A verifier that keys on output text and immediately clicks the next action can hit a still-disabled button, which silently no-ops — the lane then fails later with the PREVIOUS step's stale output misread as the current step's error. Verifiers must synchronize on button state (`disabled === false`, see `clickWhenReady` in `scripts/verify-tls.mjs`) or on artifacts/row content that only exists post-cycle, never click blind after an output-text wait. Relatedly: assertions on output regions must clear or key off content unique to the step being proven — the same output element reused across steps makes passes vacuous (the vaughn-ide consent test passed on the first run's stale bytes for months).
 
 ## Honesty conventions
 

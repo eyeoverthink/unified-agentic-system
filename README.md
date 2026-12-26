@@ -215,7 +215,7 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 ### 19. Timeline Editing — byte-verified filter_complex compilation
 ![Timeline Editing](docs/screenshots/27-timeline-editing.png)
 
-**Timeline Editing** is the NLE surface: clips positioned on one video track (gaps auto-filled with black+silence and shown in the layout) plus one audio track mixed over the video audio with per-clip volume. Crossfade transitions chain real `xfade`/`acrossfade` pairs; overlapping video is refused with the reason, not blended. Verification is byte-level, not screenshot-level: the compiler's duration math is probe-checked on every render (2+2+1s with a 0.5s crossfade compiles to exactly 4500ms — ffprobe agrees exactly), and frames extracted from rendered output are byte-verified for correct content at exact positions, including the purple crossfade midpoint that proves real compositing. The exact ffmpeg argv is inspectable in the UI. Honest boundary visible: no effects, no keyframes, no overlays, no live scrubbing — fade is the only transition. The honest guide is [`docs/TIMELINE.md`](docs/TIMELINE.md).
+**Timeline Editing** is the NLE surface: clips positioned on the master video track (gaps auto-filled with black+silence and shown in the layout) plus one audio track mixed over the video audio with per-clip volume, plus milestone-28 depth — a PiP overlay track with positioned windows and exact enable-timing (pixel-proofed inside AND outside the window), drawtext titles rendered with a real font file (glyph pixels counted, not assumed), and per-clip speed ramps 0.25x-4x (probe-verified zero-delta: 4s at 2x is exactly 2000ms). Crossfade transitions chain real `xfade`/`acrossfade` pairs; overlapping video is refused with the reason, not blended. Verification is byte-level, not screenshot-level: the compiler's duration math is probe-checked on every render (2+2+1s with a 0.5s crossfade compiles to exactly 4500ms — ffprobe agrees exactly), and frames extracted from rendered output are byte-verified for correct content at exact positions, including the purple crossfade midpoint that proves real compositing. The exact ffmpeg argv is inspectable in the UI. Honest boundary visible: no effects beyond compositing, no keyframes, no live scrubbing, overlay audio does not mix — fade is the only transition. The honest guide is [`docs/TIMELINE.md`](docs/TIMELINE.md).
 
 ### 20. Music Production — exact PCM synthesis, byte-proven frequencies
 ![Music Production](docs/screenshots/28-music-production.png)
@@ -275,7 +275,7 @@ Live cryptographic verification surface showing real-time `ledger.verify()` stat
 The program's goal was the one-stop sovereign creation environment. What exists is real and verified (see the visual tour and the verification matrix below). What does **not** exist yet, in plain terms:
 
 - **Remote deployment and self-update**: the Deploy lane delivers measured, rollback-verified updates to local targets, and the mTLS transport (milestone 27) delivers byte-verified artifacts to a receiving instance over mutual TLS trusted only by the system's own CA — handshake refusal test-enforced, sha256 verification on every artifact, rollback byte-exact. Still unbuilt: internet exposure for the transport, a release pipeline for teams, an upstream watcher firing cycles automatically, and a supervisor that swaps this runtime's own running process.
-- **Full NLE editing**: the Timeline lane is real (one video track + one audio track, crossfades, byte-verified compilation), but there are no effects, keyframes, speed ramps, overlays/picture-in-picture, titles, color grading, or live preview scrubbing — and fade is the only transition. Music production exists as a composition lane (oscillator synthesis, byte-verified), but MIDI input, VST/plugins, sample libraries, effects racks and live recording do not.
+- **Full NLE editing**: the Timeline lane is real and deepened in milestone 28 — PiP overlays, drawtext titles, and exact speed ramps are byte-proven (pixel separation inside/outside overlay windows, font-rendered text pixels, zero-delta speed math probe-verified). Still missing: effects/filters beyond compositing, keyframes, color grading, live preview scrubbing — and fade is the only transition. Music production exists as a composition lane (oscillator synthesis, byte-verified), but MIDI input, VST/plugins, sample libraries, effects racks and live recording do not.
 - **CAD and circuit design**: the Fabrication Workbench analyzes meshes/G-code, generates parametric primitives, and slices them deterministically (planar, honestly scoped — no supports/retraction/brim/adaptive layers), but there is no CAD kernel (no booleans/sketches/constraints) and no circuit schematic/PCB editor anywhere.
 
 - **Music playback / Spotify login**: streaming-service playback is not built — provider sign-in exists for LLM providers only. Local composition and WAV rendering are real (section 20).
@@ -482,7 +482,7 @@ unified_agentic_system/
 │   ├── verify-desktop-input.mjs  # Explicitly opt-in real owned-window Windows input proof
 │   ├── verify-agents-teaching.mjs / verify-media.mjs / verify-weights.mjs / verify-feeds.mjs
 │   ├── verify-creations.mjs / verify-companion.mjs / verify-ouroboros.mjs / verify-deploy.mjs / verify-advisor.mjs / verify-studio.mjs / verify-editing.mjs / verify-hosting.mjs / verify-fabrication.mjs / verify-timeline.mjs / verify-music.mjs / verify-tls.mjs  # Lane smokes
-│   ├── verify-all.mjs            # Whole-program verification matrix (22 rows, serial)
+│   ├── verify-all.mjs            # Whole-program verification matrix (23 rows, serial)
 │   └── capture-screenshots.mjs   # Zero-dep headless Edge CDP screenshot tool
 ├── skills/                      # 17 SKILL.md files + 267-plugin catalog.json
 ├── src/
@@ -568,7 +568,7 @@ Results below are from the whole-program matrix run of the final verification pa
 | Verification | Result |
 | --- | --- |
 | `npm run verify:all` — whole-program matrix | **23 / 23 PASS** (all lanes + suite + selftest, one serial run) |
-| `node --test` full suite | **95 / 95 PASS** (0 fail, 0 skipped) |
+| `node --test` full suite | **102 / 102 PASS** (0 fail, 0 skipped) |
 | `node bin/uas.js selftest` | **11 / 11 PASS (`ALL_CLEAR`)** |
 | `node scripts/verify-rubric.js` | **21 / 21 `RUB-*` PASS** |
 | `verify:vaughn-ide` | **PASS** — authenticated UI, file tree, project-root mounting, multi-tab editor/session persistence, approval terminal, bounded consent, universal tool console, MCP, sidecar |
@@ -589,7 +589,7 @@ Results below are from the whole-program matrix run of the final verification pa
 | `verify:hosting` | **PASS** — register/start/probe/logs/stop through UI, real bytes over network, port-release verified, ledger lifecycle |
 | `verify:fabrication` | **PASS** — parametric STL with analytically-exact volume through UI, canvas bitmap readback proof, creation registration, G-code honest time labels |
 | `verify:mail` | **PASS** — byte-level SMTP/IMAP socket conversations, anti-relay 550 on the wire, credential hash-only persistence, port closure after stop |
-| `verify:timeline` | **PASS** — exact compile math (4500ms) probe-confirmed, frame colors byte-verified at exact positions incl. crossfade midpoint, overlap refusal visible |
+| `verify:timeline` | **PASS** — exact compile math (4500ms) probe-confirmed, frame colors byte-verified at exact positions incl. crossfade midpoint, overlap refusal visible; milestone-28 depth: PiP pixel-proven inside/outside the window, title glyph pixels counted, speed ramps probe-verified zero-delta both directions |
 | `verify:music` | **PASS** — exact compile sample math (92,610 samples), artifact byte structure, A440 measured from rendered PCM, byte-identical artifact serving, ledger exactness |
 | `verify:tls` | **PASS** — openssl x509 artifacts, independent chain verification, TLS 1.3 handshake byte proof, plaintext/untrusted-client rejection, port closure |
 | `node bin/uas.js bench` (local Ollama) | historical project baseline **7 / 8 PASS**; model benchmarking, not part of the lane matrix |

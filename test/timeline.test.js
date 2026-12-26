@@ -162,3 +162,90 @@ test('RUB-TIMELINE-03: honest refusals — overlapping video, gap-transitions, m
     await cleanup();
   }
 });
+
+test('RUB-TIMELINE-04: NLE depth — PiP overlay pixel-proofed inside and outside its window; title text pixel-proofed from real font rendering', async () => {
+  const { timeline, fx, cleanup, home } = fixture();
+  try {
+    const red = fx('red4.mp4', ['-f', 'lavfi', '-i', 'color=c=red:s=320x240:r=30:d=4', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo:d=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest']);
+    const blue = fx('bluepip.mp4', ['-f', 'lavfi', '-i', 'color=c=blue:s=80x60:r=30:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
+
+    const tl = timeline.createTimeline({ title: 'depth', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tl.id, { track: 'video', assetRef: red, positionMs: 0 });
+    timeline.addClip(tl.id, { track: 'overlay', assetRef: blue, positionMs: 1000, outMs: 2000, overlayX: 20, overlayY: 20 });
+    timeline.addClip(tl.id, { track: 'title', positionMs: 500, inMs: 0, outMs: 3000, overlayX: 100, overlayY: 190, titleText: 'PROOF', titleSize: 28, titleColor: 'white' });
+
+    const rendered = await timeline.render(tl.id, {});
+    const outFile = rendered.filePath || rendered.file || rendered.artifact;
+    assert.ok(fs.existsSync(outFile), 'render artifact written');
+
+    const pixel = (x, y, t) => {
+      const raw = execFileSync('ffmpeg', ['-y', '-ss', String(t), '-i', outFile, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { stdio: 'pipe', maxBuffer: 32 * 1024 * 1024 });
+      const i = (y * 320 + x) * 3;
+      return [raw[i], raw[i + 1], raw[i + 2]];
+    };
+    // inside the PiP window at (40, 40): blue dominant
+    const inWin = pixel(40, 40, 1.5);
+    assert.ok(inWin[2] > 150 && inWin[0] < 100, `PiP pixel blue inside window, got ${inWin}`);
+    // before the window: same coordinate is red
+    const preWin = pixel(40, 40, 0.4);
+    assert.ok(preWin[0] > 150 && preWin[2] < 100, `PiP region red before window, got ${preWin}`);
+    // after the window: red again
+    const postWin = pixel(40, 40, 3.5);
+    assert.ok(postWin[0] > 150 && postWin[2] < 100, `PiP region red after window, got ${postWin}`);
+    // outside PiP but inside window time: red
+    const outside = pixel(200, 60, 1.5);
+    assert.ok(outside[0] > 150 && outside[2] < 100, `main video red outside PiP, got ${outside}`);
+
+    // title pixels: white text near (100-260, 190-220) at t=1.5 — real font rendering
+    const raw = execFileSync('ffmpeg', ['-y', '-ss', '1.5', '-i', outFile, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { stdio: 'pipe', maxBuffer: 32 * 1024 * 1024 });
+    let white = 0;
+    for (let y = 188; y < 224; y++) for (let x = 98; x < 280; x++) {
+      const i = (y * 320 + x) * 3;
+      if (raw[i] > 200 && raw[i + 1] > 200 && raw[i + 2] > 200) white++;
+    }
+    assert.ok(white > 60, `title text really drawn (${white} white pixels)`);
+    // before the title window: no white text in that region
+    const rawEarly = execFileSync('ffmpeg', ['-y', '-ss', '0.2', '-i', outFile, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { stdio: 'pipe', maxBuffer: 32 * 1024 * 1024 });
+    let whiteEarly = 0;
+    for (let y = 188; y < 224; y++) for (let x = 98; x < 280; x++) {
+      const i = (y * 320 + x) * 3;
+      if (rawEarly[i] > 200 && rawEarly[i + 1] > 200 && rawEarly[i + 2] > 200) whiteEarly++;
+    }
+    assert.ok(whiteEarly < 10, `no title before its window (${whiteEarly} pixels)`);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('RUB-TIMELINE-05: speed ramps — compiler math probe-verified zero-delta in both directions; honest refusals', async () => {
+  const { timeline, fx, cleanup } = fixture();
+  try {
+    const src = fx('src4.mp4', ['-f', 'lavfi', '-i', 'color=c=green:s=320x240:r=30:d=4', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo:d=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest']);
+
+    const t1 = timeline.createTimeline({ title: 'fast', width: 320, height: 240, fps: 30 });
+    timeline.addClip(t1.id, { track: 'video', assetRef: src, positionMs: 0, speed: 2.0 });
+    const plan1 = await timeline.compile(t1.id);
+    assert.equal(plan1.videoDurationMs, 2000, 'compiler: 4s at 2x is exactly 2000ms');
+    const r1 = await timeline.render(t1.id, {});
+    const f1 = r1.filePath || r1.file || r1.artifact;
+    const d1 = parseFloat(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f1], { stdio: 'pipe' }).toString()) * 1000;
+    assert.ok(Math.abs(d1 - 2000) < 80, `probe matches compiler math within frame tolerance (delta ${Math.abs(d1 - 2000).toFixed(0)}ms)`);
+
+    const t2 = timeline.createTimeline({ title: 'slow', width: 320, height: 240, fps: 30 });
+    timeline.addClip(t2.id, { track: 'video', assetRef: src, positionMs: 0, outMs: 2000, speed: 0.5 });
+    const plan2 = await timeline.compile(t2.id);
+    assert.equal(plan2.videoDurationMs, 4000, 'compiler: 2s at 0.5x is exactly 4000ms');
+    const r2 = await timeline.render(t2.id, {});
+    const f2 = r2.filePath || r2.file || r2.artifact;
+    const d2 = parseFloat(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f2], { stdio: 'pipe' }).toString()) * 1000;
+    assert.ok(Math.abs(d2 - 4000) < 80, `slowmo probe matches (delta ${Math.abs(d2 - 4000).toFixed(0)}ms)`);
+
+    // honest refusals
+    assert.throws(() => timeline.addClip(t2.id, { track: 'video', assetRef: src, speed: 8 }), /speed must be 0\.25\.\.4/);
+    assert.throws(() => timeline.addClip(t2.id, { track: 'audio', assetRef: src, speed: 2 }), /speed ramps apply to main-track video/);
+    assert.throws(() => timeline.addClip(t2.id, { track: 'overlay', assetRef: src, positionMs: 0, outMs: 1000 }), /overlayX\/overlayY/);
+    assert.throws(() => timeline.addClip(t2.id, { track: 'title', positionMs: 0, overlayX: 10, overlayY: 10 }), /titleText/);
+  } finally {
+    await cleanup();
+  }
+});

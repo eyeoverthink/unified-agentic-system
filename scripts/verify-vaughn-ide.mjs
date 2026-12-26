@@ -71,7 +71,9 @@ async function measureScale() {
   SCALE = Math.min(3, Math.max(1, 1 + lagMs / 60));
 }
 
+let scaleMeasuredAt = 0;
 async function waitFor(cdp, expression, timeoutMs = 10000) {
+  if (Date.now() - scaleMeasuredAt > 5000) { scaleMeasuredAt = Date.now(); await measureScale(); }
   const end = Date.now() + timeoutMs * SCALE;
   while (Date.now() < end) {
     if (await evaluate(cdp, expression).catch(() => false)) return true;
@@ -191,10 +193,12 @@ async function main() {
     await evaluate(cdp, `document.querySelector('.ide-panel-tab[data-panel="consent"]')?.click()`);
     const consentVisible = await waitFor(cdp, `document.querySelector('#ide-panel-body')?.textContent.includes('Approval tiers')`);
     if (!consentVisible) throw new Error('consent panel did not render');
-    await evaluate(cdp, `document.querySelector('#ide-consent-exec')?.click()`);
+    // operator-flow honesty: the grant must cover exactly the command being verified — type the prefix first, then grant
+    await evaluate(cdp, `document.querySelector('#ide-consent-commands').value='node --version'; document.querySelector('#ide-consent-exec')?.click()`);
     const consentGranted = await waitFor(cdp, `document.querySelector('#ide-panel-body')?.textContent.includes('exec') && document.querySelector('#ide-panel-body')?.textContent.includes('active')`, 10000);
     if (!consentGranted) throw new Error('bounded exec consent grant did not appear');
-    await evaluate(cdp, `window.confirm = () => false; document.querySelector('#ide-terminal-input').value='node --version'; document.querySelector('#ide-terminal-run')?.click()`);
+    // clear the stale first-run output — otherwise this waitFor can pass on bytes the first execution produced
+    await evaluate(cdp, `window.confirm = () => false; document.querySelector('#ide-terminal-output').textContent=''; document.querySelector('#ide-terminal-input').value='node --version'; document.querySelector('#ide-terminal-run')?.click()`);
     const consentTerminalRan = await waitFor(cdp, `document.querySelector('#ide-terminal-output')?.textContent.includes('exitCode') && document.querySelector('#ide-terminal-output')?.textContent.includes('stdout')`, 15000);
     if (!consentTerminalRan) throw new Error('bounded consent did not cover the repeated verification command');
 

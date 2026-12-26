@@ -42,10 +42,13 @@ Most "video editor" verification is screenshot-level. This lane is byte-level:
 
 ## Honest boundary — what this is not
 
-- **Not a full NLE.** No effects/filters on clips, no keyframes, no speed ramps, no
-  titles/graphics, no color grading.
-- **No overlays.** One video track only — no picture-in-picture, no multi-layer
-  compositing. Overlapping video positions are refused, not blended.
+- **Not a full NLE.** No effects/filters on clips beyond compositing, no keyframes,
+  no color grading. (Speed ramps, drawtext titles, and one PiP overlay track DO exist
+  since milestone 28 — see the depth section below.)
+- **One master video track plus one overlay track.** PiP overlay compositing exists
+  (positioned windows, exact timing, video or still image sources) — but there is no
+  arbitrary multi-layer compositing, and overlay audio does not mix. Overlapping
+  positions on the master track are refused, not blended.
 - **No live preview scrubbing.** The track visualization is the compiler's own output
   (proportional blocks at true positions, gaps shown as hatched black segments), not a
   playback surface. Preview means rendering.
@@ -78,3 +81,21 @@ Real-browser flow plus server-side byte proof: UI creation, UI clip adds, exact 
 math visible, render through the UI, then frame extraction against the rendered mp4
 verifying colors at exact positions including the crossfade midpoint, independent
 ffprobe duration confirmation, honest-refusal visibility, and signed-ledger lifecycle.
+
+## NLE depth (milestone 28): PiP overlays, titles, speed ramps
+
+The depth extension is real compositing, byte-proven:
+
+- **PiP overlay track**: positioned windows (`overlayX`/`overlayY`) compositing video or still
+  images over the master track with exact `enable=between(t,start,end)` timing. Pixel proof:
+  blue overlay at (20,20) probes blue inside the window and red before/after it — the window
+  timing is exact, not approximate. Overlay audio does not mix — stated in the boundary.
+- **Title track**: drawtext with a real font file (Arial/DejaVu fallback chain, the studio
+  lane's proven substrate), honest escaping, pixel-proofed by counting white glyph pixels in
+  the text region — present inside the window, absent before it.
+- **Speed ramps**: per-main-track-clip 0.25x-4x. Video timestamps divide exactly; audio chains
+  atempo stages (the documented ffmpeg form for out-of-range factors). Compiler math is
+  probe-verified zero-delta: 4s at 2x renders exactly 2000ms; 2s at 0.5x exactly 4000ms.
+
+**Still honestly missing** (visible in the UI boundary): effects/filters beyond compositing,
+keyframes, live preview scrubbing; fade remains the only transition.

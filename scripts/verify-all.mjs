@@ -30,6 +30,17 @@ const LANES = [
   { id: 'tls', script: 'scripts/verify-tls.mjs', lane: 'TLS termination: real x509 CA + byte-verified TLS proxy proofs' },
 ];
 
+// the kill-cap catches hangs, not slowness — patience scales with measured event-loop
+// lag exactly like the lane verifiers, clamped [1, 2.5]. a genuinely hung subprocess is
+// still killed; a merely contended one is not misjudged.
+let LOAD_SCALE = 1;
+async function measureLoadScale() {
+  const start = process.hrtime.bigint();
+  await new Promise((r) => setTimeout(r, 120));
+  const lagMs = Number(process.hrtime.bigint() - start) / 1e6 - 120;
+  LOAD_SCALE = Math.min(2.5, Math.max(1, 1 + lagMs / 100));
+}
+
 function run(command, args) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -39,7 +50,7 @@ function run(command, args) {
     child.stderr.on('data', (d) => { tail = (tail + d).slice(-4000); });
     const timer = setTimeout(() => {
       try { child.kill(); } catch { /* ignore */ }
-    }, 8 * 60 * 1000);
+    }, Math.round(8 * 60 * 1000 * LOAD_SCALE));
     child.on('close', (code) => {
       clearTimeout(timer);
       resolve({ code, durationMs: Date.now() - started, tail });
@@ -48,11 +59,13 @@ function run(command, args) {
 }
 
 async function main() {
+  await measureLoadScale();
   console.log('verify-all: the desktop-input lane injects real OS input inside owned test windows.');
   console.log('verify-all: invoking this matrix is the operator acknowledgment — do not touch mouse/keyboard while it runs.\n');
   const rows = [];
   for (const lane of LANES) {
     process.stdout.write(`running ${lane.id}… `);
+    await measureLoadScale(); // re-measure per lane — load measured at matrix start goes stale within minutes
     const res = await run(process.execPath, [lane.script, ...(lane.args || [])]);
     const ok = res.code === 0;
     rows.push({ ...lane, ok, durationMs: res.durationMs, tail: ok ? '' : res.tail.slice(-600) });
@@ -64,6 +77,7 @@ async function main() {
   // which saturates the machine and produces rotating load flakes in time-budgeted lanes
   // (sandboxed skill execution, PowerShell bridge startups). The suite is designed for
   // serial file execution — concurrency=1 is the honest, deterministic configuration.
+  await measureLoadScale();
   const suite = await run(process.execPath, ['--test', '--test-concurrency=1']);
   rows.push({ id: 'test-suite', lane: 'full node --test suite', ok: suite.code === 0, durationMs: suite.durationMs, tail: suite.code === 0 ? '' : suite.tail.slice(-600) });
   process.stdout.write(`${suite.code === 0 ? 'PASS' : 'FAIL'} (${(suite.durationMs / 1000).toFixed(1)}s)\n`);

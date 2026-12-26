@@ -119,9 +119,20 @@ function readState() {
   try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return null; }
 }
 
+// patience scales with measured event-loop lag — patience is not the proven property
+let SCALE = 1;
+let scaleMeasuredAt = 0;
+async function measureScale() {
+  const start = process.hrtime.bigint();
+  await delay(120);
+  const lagMs = Number(process.hrtime.bigint() - start) / 1e6 - 120;
+  SCALE = Math.min(3, Math.max(1, 1 + lagMs / 60));
+}
+
 async function waitFor(predicate, label, timeoutMs = 8000) {
+  if (Date.now() - scaleMeasuredAt > 5000) { scaleMeasuredAt = Date.now(); await measureScale(); }
   const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
+  while (Date.now() - start < timeoutMs * SCALE) {
     const state = readState();
     if (state && predicate(state)) return state;
     await delay(120);

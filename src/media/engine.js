@@ -4,6 +4,7 @@
 import { newId, nowIso, sha256, truncate } from '../core/util.js';
 import { validateComfyGraph } from './comfyui.js';
 import { compileTxt2Img, verifyAgainstInventory } from './txt2img.js';
+import { compileImg2Img } from './img2img.js';
 
 export class MediaEngine {
   constructor({ store, assets, comfyui, ledger = null, bus = null }) {
@@ -123,6 +124,48 @@ export class MediaEngine {
     });
     const submission = await this.generate({ graphId: saved.graph.id, actor });
     return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id };
+  }
+
+  /**
+   * img2img intent-first generation (milestone 76): a registry asset plus intent becomes
+   * a variation. The artifact bytes are integrity-verified on read, uploaded to the server
+   * under a content-addressed name (same bytes, same name — idempotent, dedupe-friendly),
+   * compiled into the canonical img2img graph, inventory-verified, versioned, submitted.
+   * Provenance is explicit end-to-end: the graph notes carry the source asset id, and the
+   * source identity is inside the compiled graph itself via the content-addressed filename.
+   */
+  async generateImg2Img({ assetId, prompt, negative, checkpoint, denoise, steps, cfg, seed, sampler, scheduler, actor = 'operator' } = {}) {
+    if (!assetId) throw new Error('assetId is required — img2img creates from an existing asset, never from nothing');
+    const { asset, buf } = this.assets.readArtifact(assetId); // throws on missing/integrity failure — honest refusal
+    if (asset.kind !== 'image') throw new Error(`asset ${assetId} is ${asset.kind || 'untyped'}, not an image — img2img source must be image bytes`);
+    const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[asset.mime];
+    if (!ext) throw new Error(`asset mime ${asset.mime} unsupported — img2img sources are png/jpeg/webp, verified formats only; svg/gif/bmp honestly refused`);
+    const sourceName = `uas-src-${sha256(buf).slice(0, 24)}.${ext}`;
+    const compiled = compileImg2Img({ prompt, negative, checkpoint, sourceImage: sourceName, denoise, steps, cfg, seed, sampler, scheduler });
+    // inventory verification when the server is reachable — honest early refusal over guaranteed-wrong submission
+    let inventory = null;
+    let info = null;
+    try {
+      info = await this.comfyui.objectInfo();
+      inventory = verifyAgainstInventory({ sampler: compiled.summary.sampler, scheduler: compiled.summary.scheduler, checkpoint: compiled.summary.checkpoint }, info);
+      if (!inventory.ok) {
+        throw new Error(`server inventory refusal: ${inventory.problems.join('; ')}`);
+      }
+    } catch (e) {
+      if (e.message.startsWith('server inventory refusal')) throw e;
+      inventory = { ok: null, problems: [], note: 'server unreachable — inventory unverified; submission error will surface exactly' };
+    }
+    // upload the source — content-addressed, so re-uploads of identical bytes are idempotent
+    const upload = await this.comfyui.uploadImage({ name: sourceName, bytes: buf });
+    if (!upload?.name) throw new Error('upload response malformed — server did not confirm the source image name');
+    const saved = this.saveGraph({
+      name: `img2img d${compiled.summary.denoise} ${compiled.summary.checkpoint}`,
+      graph: compiled.graph,
+      notes: `compiled from intent+asset — source asset ${assetId} (${asset.sha256.slice(0, 12)}…), denoise ${compiled.summary.denoise}, seed ${compiled.summary.seed}, ${compiled.summary.steps} steps`,
+      actor,
+    });
+    const submission = await this.generate({ graphId: saved.graph.id, actor });
+    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id, sourceAssetId: assetId, uploadedAs: upload.name };
   }
 
   /**
@@ -262,7 +305,7 @@ export class MediaEngine {
     return {
       assets: 'hashed media registry: image/audio/video/model3d/document kinds, dependency-free image dimensions, dedupe by sha256, 200 MB cap',
       graphs: 'versioned ComfyUI API-format workflow storage with structural validation and lineage (parent versions)',
-      generation: 'submit validated workflows to a user-owned ComfyUI server; durable jobs; collect outputs as provenance-linked assets',
+      generation: 'submit validated workflows to a user-owned ComfyUI server; durable jobs; collect outputs as provenance-linked assets; intent-first txt2img + img2img compilation exact (byte-reproducible canonical graphs, inventory-verified, content-addressed source upload, provenance chained across generations)',
       server: this.comfyui?.baseUrl || 'not configured',
       boundary: 'media files are data — never executed or rendered server-side; generation execution belongs to the owner-configured ComfyUI server',
       notYet: 'no editing timeline, no ffmpeg processing, no audio synthesis of our own, no websocket live progress, no model downloading',

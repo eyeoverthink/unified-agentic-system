@@ -84,7 +84,7 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
       category: 'media',
       risk: 'approval',
       timeoutMs: 60000,
-      description: 'Generate an image from a text prompt — compiles the canonical txt2img workflow exactly (pure function of the parameters, byte-reproducible), verifies checkpoint/sampler against the server inventory honestly (never substitutes), saves the graph version, submits. Pixels are deterministic given a fixed seed — measured byte-identical. img2img/inpainting/lora/upscaling honestly absent.',
+      description: 'Generate an image from a text prompt — compiles the canonical txt2img workflow exactly (pure function of the parameters, byte-reproducible), verifies checkpoint/sampler against the server inventory honestly (never substitutes), saves the graph version, submits. Pixels are deterministic given a fixed seed — measured byte-identical. inpainting/lora/upscaling honestly absent; variations of existing images belong to media_generate_img2img.',
       params: {
         type: 'object',
         required: ['prompt', 'checkpoint'],
@@ -104,6 +104,34 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
       run: async (params, ctx) => {
         const out = await media.generateImage({ ...params, actor: ctx.agentId || 'operator' });
         return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId };
+      },
+    });
+
+    registry.register({
+      name: 'media_generate_img2img',
+      category: 'media',
+      risk: 'approval',
+      timeoutMs: 60000,
+      description: 'Generate a variation of an existing registry image — the asset bytes upload content-addressed, compile into the canonical img2img workflow exactly (pure function, byte-reproducible), inventory-verified honestly. Output dimensions follow the source image exactly — there are no width/height parameters, honestly. denoise is the creative control: low preserves structure, high reimagines, 1 is full regeneration. Provenance chains input asset -> graph -> job -> output asset. inpainting/lora/upscaling honestly absent.',
+      params: {
+        type: 'object',
+        required: ['assetId', 'prompt', 'checkpoint'],
+        properties: {
+          assetId: { type: 'string', description: 'registry asset id — png/jpeg/webp images only, integrity-verified on read' },
+          prompt: { type: 'string', minLength: 1, description: 'what the variation should become — generation intent' },
+          negative: { type: 'string', description: 'negative prompt — what to avoid' },
+          checkpoint: { type: 'string', description: 'model file — inventory names come from comfyui_nodes; never substituted silently' },
+          denoise: { type: 'number', description: '0.01-1.0 — low preserves source structure, high reimagines; default 0.75' },
+          steps: { type: 'integer', description: '1-150' },
+          cfg: { type: 'number', description: '0-30' },
+          seed: { type: 'integer', description: 'fixed seeds are the reproducibility contract — same seed same pixels' },
+          sampler: { type: 'string' },
+          scheduler: { type: 'string' },
+        },
+      },
+      run: async (params, ctx) => {
+        const out = await media.generateImg2Img({ ...params, actor: ctx.agentId || 'operator' });
+        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId, sourceAssetId: out.sourceAssetId, uploadedAs: out.uploadedAs };
       },
     });
 

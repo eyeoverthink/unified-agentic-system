@@ -32,6 +32,7 @@ const VALID_GRAPH = {
 
 async function startFakeComfy() {
   const jobs = new Map();
+  const uploads = new Map();
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     if (u.pathname === '/system_stats') {
@@ -74,6 +75,17 @@ async function startFakeComfy() {
     } else if (u.pathname === '/view') {
       res.writeHead(200, { 'content-type': 'image/png' });
       res.end(makePng(512, 512));
+    } else if (u.pathname === '/upload/image' && req.method === 'POST') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks);
+        const match = /filename="([^"]+)"/.exec(body.toString('latin1'));
+        const name = match ? match[1] : 'unnamed.png';
+        uploads.set(name, body.length);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ name, subfolder: '', type: 'input' }));
+      });
     } else {
       res.writeHead(404); res.end('missing');
     }
@@ -85,6 +97,7 @@ async function startFakeComfy() {
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     jobs,
+    uploads,
     close: () => new Promise((resolve) => {
       server.closeAllConnections?.();
       server.closeIdleConnections?.();
@@ -348,6 +361,112 @@ test('RUB-MEDIA-04: txt2img compiler — canonical graph exact, pure-function re
         /inventory refusal/
       );
       assert.equal(media.listJobs().length, jobsBefore, 'refusal created no job rows — fail-closed');
+    } finally {
+      await ctx.cleanup();
+      await fake.close();
+    }
+  }
+});
+
+test('RUB-MEDIA-05: img2img compiler — canonical graph exact, source content-addressed, upload wire real, provenance chained, honest validation', async () => {
+  const { compileImg2Img } = await import('../src/media/img2img.js');
+
+  // 1. the compiled graph is exactly the canonical minimal img2img structure —
+  //    the source image IS the latent; dimensions honestly absent
+  {
+    const { graph, summary } = compileImg2Img({ prompt: 'make it night', negative: 'day', checkpoint: 'model.safetensors', sourceImage: 'uas-src-abc123.png', denoise: 0.6, steps: 24, cfg: 6.5, seed: 99, sampler: 'euler', scheduler: 'karras' });
+    assert.deepEqual(Object.keys(graph).sort(), ['10', '3', '4', '5', '6', '7', '8', '9'], 'exactly eight canonical nodes');
+    assert.equal(graph['5'].class_type, 'LoadImage');
+    assert.equal(graph['5'].inputs.image, 'uas-src-abc123.png', 'content-addressed source inside the graph — input identity is part of the compiled artifact');
+    assert.deepEqual(Object.keys(graph['5'].inputs), ['image'], 'LoadImage API shape exact — no phantom inputs');
+    assert.equal(graph['10'].class_type, 'VAEEncode');
+    assert.deepEqual(graph['10'].inputs.pixels, ['5', 0], 'encoder consumes the loaded source exactly');
+    assert.deepEqual(graph['10'].inputs.vae, ['4', 2]);
+    assert.deepEqual(graph['3'].inputs.latent_image, ['10', 0], 'sampler consumes the encoded source latent — never an empty latent');
+    assert.equal(graph['3'].inputs.denoise, 0.6, 'denoise explicit in the graph');
+    assert.equal(graph['3'].inputs.seed, 99);
+    assert.equal(graph['4'].class_type, 'CheckpointLoaderSimple');
+    assert.deepEqual(graph['8'].inputs.samples, ['3', 0]);
+    assert.deepEqual(graph['9'].inputs.images, ['8', 0]);
+    assert.ok(!('width' in graph['3'].inputs) && !Object.values(graph).some((n) => n.class_type === 'EmptyLatentImage'), 'no width/height anywhere — output geometry follows the source honestly');
+    assert.match(summary.dimensions, /source-image geometry/, 'summary discloses the dimensions truth');
+    const validation = validateComfyGraph(graph);
+    assert.ok(validation.ok, `compiled img2img graph validates clean: ${validation.problems.join('; ')}`);
+    assert.equal(validation.stats.nodes, 8);
+  }
+
+  // 2. pure-function reproducibility + source identity in the hash domain
+  {
+    const a = compileImg2Img({ prompt: 'x', checkpoint: 'm', sourceImage: 'uas-src-aaa.png', seed: 7 });
+    const b = compileImg2Img({ prompt: 'x', checkpoint: 'm', sourceImage: 'uas-src-aaa.png', seed: 7 });
+    assert.equal(JSON.stringify(a.graph), JSON.stringify(b.graph), 'compiled graph byte-reproducible');
+    const c = compileImg2Img({ prompt: 'x', checkpoint: 'm', sourceImage: 'uas-src-bbb.png', seed: 7 });
+    assert.notEqual(JSON.stringify(a.graph), JSON.stringify(c.graph), 'different source different graph — input identity never normalized away');
+  }
+
+  // 3. honest validation — denoise bounds, source name shape, all classes refused exactly
+  {
+    assert.throws(() => compileImg2Img({ checkpoint: 'm', sourceImage: 's.png' }), /prompt is required/);
+    assert.throws(() => compileImg2Img({ prompt: 'x', checkpoint: 'm' }), /sourceImage/);
+    assert.throws(() => compileImg2Img({ prompt: 'x', checkpoint: 'm', sourceImage: 's.png', denoise: 0 }), /denoise/, 'zero denoise refused — that would be a copy, not a creation');
+    assert.throws(() => compileImg2Img({ prompt: 'x', checkpoint: 'm', sourceImage: 's.png', denoise: 1.01 }), /denoise/);
+    assert.throws(() => compileImg2Img({ prompt: 'x', checkpoint: 'm', sourceImage: '../evil.png' }), /sourceImage/, 'path traversal refused in source name');
+    assert.throws(() => compileImg2Img({ prompt: 'x', checkpoint: 'm', sourceImage: 's.png', seed: -1 }), /seed/);
+    // denoise exactly 1 is VALID — honestly full regeneration, disclosed not hidden
+    const full = compileImg2Img({ prompt: 'x', checkpoint: 'm', sourceImage: 's.png', denoise: 1 });
+    assert.equal(full.graph['3'].inputs.denoise, 1);
+  }
+
+  // 4. engine lifecycle — asset bytes upload content-addressed, compile+version+submit,
+  //    provenance chains input asset into the graph notes, upload hits the server wire
+  {
+    const fake = await startFakeComfy();
+    const ctx = await createTestAgency({
+      overrides: { media: { comfyuiUrl: fake.url } },
+    });
+    try {
+      const media = ctx.agency.media;
+      const assets = ctx.agency.mediaAssets;
+      // register a real source image through the real registry path
+      const srcPng = makePng(320, 240);
+      const { asset: srcAsset } = assets.register(srcPng, { mime: 'image/png', title: 'variation-source', source: 'imported', actor: 'test' });
+      assert.equal(srcAsset.width, 320, 'source dimensions extracted dependency-free');
+
+      const out = await media.generateImg2Img({ assetId: srcAsset.id, prompt: 'make it night', checkpoint: 'realistic-test.safetensors', denoise: 0.6, seed: 42, steps: 8, actor: 'test' });
+      assert.ok(out.job.id, 'job created through the real lifecycle');
+      assert.equal(out.sourceAssetId, srcAsset.id, 'source asset id disclosed in the result');
+      // content-addressed upload: name derives from the artifact sha256 exactly
+      const expectedName = `uas-src-${srcAsset.sha256.slice(0, 24)}.png`;
+      assert.equal(out.uploadedAs, expectedName, 'upload name content-addressed — same bytes same name, idempotent');
+      assert.ok(fake.uploads.has(expectedName), 'upload hit the server wire with the exact content-addressed name');
+      // the compiled graph carries the source identity — provenance inside the artifact itself
+      const graphRow = media.graphWithSource(out.graphId);
+      assert.equal(graphRow.graph['5'].inputs.image, expectedName, 'compiled graph references the content-addressed upload exactly');
+      assert.ok(graphRow.notes.includes(srcAsset.id), 'graph notes chain the source asset id');
+      assert.equal(graphRow.graph['3'].inputs.denoise, 0.6);
+      // repeat intent dedupes exactly
+      const again = await media.generateImg2Img({ assetId: srcAsset.id, prompt: 'make it night', checkpoint: 'realistic-test.safetensors', denoise: 0.6, seed: 42, steps: 8, actor: 'test' });
+      assert.equal(again.graphId, out.graphId, 'identical intent+source reuses the exact same graph version');
+
+      // 5. honest refusals — non-image asset, missing asset, bad checkpoint
+      const { asset: docAsset } = assets.register(Buffer.from('not an image'), { mime: 'text/plain', title: 'doc', source: 'imported', actor: 'test' });
+      await assert.rejects(
+        () => media.generateImg2Img({ assetId: docAsset.id, prompt: 'x', checkpoint: 'realistic-test.safetensors', actor: 'test' }),
+        /not an image/,
+        'non-image asset refused honestly',
+      );
+      await assert.rejects(
+        () => media.generateImg2Img({ assetId: 'med_missing', prompt: 'x', checkpoint: 'realistic-test.safetensors', actor: 'test' }),
+        /not found/,
+        'missing asset refused honestly',
+      );
+      const uploadsBefore = fake.uploads.size;
+      await assert.rejects(
+        () => media.generateImg2Img({ assetId: srcAsset.id, prompt: 'x', checkpoint: 'nonexistent.safetensors', actor: 'test' }),
+        /inventory refusal/,
+        'unknown checkpoint refused BEFORE upload — no orphaned server state',
+      );
+      assert.equal(fake.uploads.size, uploadsBefore, 'inventory refusal happens before upload — fail-closed ordering exact');
     } finally {
       await ctx.cleanup();
       await fake.close();

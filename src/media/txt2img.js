@@ -15,8 +15,10 @@
 //   against the server's own inventory when available (never invented).
 //   CHECKPOINT: the caller names the model — the compiler never silently substitutes.
 //   Unknown checkpoints fail at submission with the server's own error, surfaced exactly.
-//   NOT INCLUDED (honest absences): img2img, inpainting, controlnet, loras, upscaling —
+//   NOT INCLUDED (honest absences): inpainting, controlnet, loras, upscaling —
 //   each is a deliberate graph extension, future work, never faked here.
+//   img2img lives in its own exact compiler (img2img.js, milestone 76) — the source-image
+//   latent changes the canonical structure enough to deserve its own pure function.
 
 export const TXT2IMG_LIMITS = Object.freeze({
   minDim: 64,

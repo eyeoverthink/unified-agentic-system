@@ -15,6 +15,8 @@ Media Hub is the foundation of the creation lane: a hashed media asset registry,
 | Graph version lineage (parent → child, sha256 dedupe) | Real | RUB-MEDIA-02 |
 | ComfyUI bridge: ping, queue, node/model inventory, prompt submit, history poll, artifact fetch | Real | RUB-MEDIA-02 end-to-end |
 | Intent-first generation: prompt compiled to canonical txt2img workflow — pure function of parameters, byte-reproducible | Real | RUB-MEDIA-04 + verify-media UI proof |
+| img2img: registry asset + intent compiles to canonical img2img workflow — source content-addressed, upload real, dimensions follow source honestly | Real | RUB-MEDIA-05 + verify-media UI proof |
+| Creative loop: generated outputs feed back as img2img inputs, provenance chained across generations | Real | `verify:media --live` crown |
 | Inventory verification: checkpoint/sampler checked against the server's own inventory, refusal honest, never substituted | Real | RUB-MEDIA-04 + UI refusal proof |
 | Live real generation: pixels dimension-exact, non-blank, byte-identical across same-seed generations | Real | `verify:media --live` crown |
 | Generation job lifecycle: submit → collect → provenance-linked asset in the registry | Real | RUB-MEDIA-02 + browser smoke |
@@ -33,7 +35,16 @@ The browser smoke uses a controlled fake ComfyUI server owned by the test for th
 
 ## Create from prompt (milestone 75)
 
-The intent-first surface: a prompt, a model from the server inventory, and honest parameters — the IDE compiles the canonical txt2img workflow as a pure function of the inputs. What you compile is exactly what executes: checkpoint loader, dual CLIP encoders, empty latent, sampler, decode, save — no hidden nodes, no silent quality fixes. Honestly absent: img2img, inpainting, controlnet, loras, upscaling — each is deliberate future graph work, never faked. Timing honesty: a cold model load takes minutes on the local GPU; warm generation is seconds (measured ~2s for 512x512/8-step on the GTX 1660 Ti).
+The intent-first surface: a prompt, a model from the server inventory, and honest parameters — the IDE compiles the canonical workflow as a pure function of the inputs. What you compile is exactly what executes: checkpoint loader, dual CLIP encoders, latent, sampler, decode, save — no hidden nodes, no silent quality fixes. Honestly absent: inpainting, controlnet, loras, upscaling — each is deliberate future graph work, never faked. Timing honesty: a cold model load takes minutes on the local GPU; warm generation is seconds (measured ~2s for 512x512/8-step on the GTX 1660 Ti).
+
+## Vary an asset — img2img (milestone 76)
+
+The creative loop closes: any png/jpeg/webp image in the registry (imported OR previously generated) plus intent becomes a variation. The artifact bytes are integrity-verified on read, uploaded to the server under a **content-addressed name** (`uas-src-<sha256>` — same bytes, same name, idempotent), and compiled into the canonical img2img graph: the source image becomes the latent through VAEEncode. Honest constraints:
+
+- **Dimensions follow the source exactly** — img2img has no width/height parameters, and the UI hides them in this mode rather than pretending they apply.
+- **denoise is the creative control**: low values preserve source structure, high values reimagine, exactly 1 is honestly full regeneration — disclosed, never hidden.
+- **Provenance chains across generations**: the compiled graph carries the source identity inside itself (the content-addressed filename), the graph notes chain the source asset id, and the output asset links job and graph — a generated image feeding back as input is fully traceable in the signed ledger.
+- Inventory refusal happens **before upload** — a bad checkpoint never leaves orphaned files on the server.
 
 ## This machine's real ComfyUI server (observed 2025-12-25)
 

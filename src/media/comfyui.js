@@ -121,6 +121,22 @@ export class ComfyUiClient {
     return this.#get(`/view?${q}`, { raw: true, timeoutMs: 60000 });
   }
 
+  /**
+   * Upload an image into the server's input directory (POST /upload/image, multipart).
+   * Returns the server's { name, subfolder, type } — the name is what LoadImage references.
+   * overwrite defaults true: content-addressed names make overwrite idempotent, never destructive.
+   */
+  async uploadImage({ name, bytes, overwrite = true, timeoutMs = 60000 }) {
+    if (typeof name !== 'string' || !/^[\w.-]{1,128}$/.test(name)) throw new ComfyUiError('upload name must be a simple path-safe filename');
+    if (!Buffer.isBuffer(bytes) || !bytes.length) throw new ComfyUiError('upload bytes must be a non-empty buffer');
+    const form = new FormData();
+    form.append('image', new Blob([bytes]), name);
+    if (overwrite) form.append('overwrite', 'true');
+    const res = await fetch(this.#url('/upload/image'), { method: 'POST', body: form, signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new ComfyUiError(`ComfyUI POST /upload/image → HTTP ${res.status}`, { status: res.status, body: await res.text().then((t) => t.slice(0, 400)).catch(() => null) });
+    return res.json();
+  }
+
   interrupt() { return this.#post('/interrupt', {}); }
 
   capabilities() {

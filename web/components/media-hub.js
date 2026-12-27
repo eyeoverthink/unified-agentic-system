@@ -104,6 +104,17 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
         </div>
       </div>
     `).join('');
+
+    // keep the img2img source picker in sync — png/jpeg/webp images only, exactly what the engine accepts
+    const picker = container.querySelector('#mh-i2i-asset');
+    if (picker) {
+      const prev = picker.value;
+      const eligible = ui.assets.filter((a) => a.kind === 'image' && ['image/png', 'image/jpeg', 'image/webp'].includes(a.mime));
+      picker.innerHTML = eligible.length
+        ? eligible.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml((a.title || a.id).slice(0, 40))}${a.width ? ` (${a.width}×${a.height})` : ''}</option>`).join('')
+        : '<option value="">no eligible image assets — import or generate one first</option>';
+      if (eligible.some((a) => a.id === prev)) picker.value = prev;
+    }
   }
 
   function renderGraphs() {
@@ -248,14 +259,20 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
             <label>Prompt <input id="mh-prompt" placeholder="a fox made of aurora light, cinematic" data-mh-busy style="width:100%"></label>
             <label>Negative <input id="mh-negative" placeholder="blurry, watermark" data-mh-busy style="width:100%"></label>
             <div class="at-row-actions" style="margin-top:6px;flex-wrap:wrap">
+              <label>mode <select id="mh-gen-mode" data-mh-busy>
+                <option value="txt2img">txt2img — create from intent</option>
+                <option value="img2img">img2img — vary an asset</option>
+              </select></label>
               <label>model <input id="mh-checkpoint" placeholder="pick from inventory" data-mh-busy style="width:220px"></label>
-              <label>w <input id="mh-width" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px" title="multiple of 8 — latent geometry"></label>
-              <label>h <input id="mh-height" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px"></label>
+              <label class="mh-t2i-only">w <input id="mh-width" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px" title="multiple of 8 — latent geometry"></label>
+              <label class="mh-t2i-only">h <input id="mh-height" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px"></label>
+              <label class="mh-i2i-only" style="display:none">source asset <select id="mh-i2i-asset" data-mh-busy style="max-width:200px"></select></label>
+              <label class="mh-i2i-only" style="display:none" title="low preserves structure, high reimagines, 1 is honestly full regeneration">denoise <input id="mh-denoise" type="number" value="0.75" step="0.05" min="0.01" max="1" data-mh-busy style="width:64px"></label>
               <label>steps <input id="mh-steps" type="number" value="20" min="1" max="150" data-mh-busy style="width:64px"></label>
               <label>seed <input id="mh-seed" type="number" value="0" min="0" data-mh-busy style="width:90px" title="fixed seed = reproducible pixels exactly"></label>
               <button data-mh-busy id="mh-generate-image-btn">Generate</button>
             </div>
-            <p class="at-note">Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. img2img/inpainting/lora/upscaling are honestly absent.</p>
+            <p class="at-note" id="mh-gen-note">Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. inpainting/lora/upscaling are honestly absent.</p>
           </section>
 
           <section class="sky-panel">
@@ -304,25 +321,48 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
     container.querySelector('#mh-save-graph-btn')?.addEventListener('click', () => validateGraph(true));
     container.querySelector('#mh-nodes-btn')?.addEventListener('click', checkNodes);
     container.querySelector('#mh-import-btn')?.addEventListener('click', importFile);
+    const syncGenMode = () => {
+      const mode = container.querySelector('#mh-gen-mode')?.value || 'txt2img';
+      for (const el of container.querySelectorAll('.mh-t2i-only')) el.style.display = mode === 'txt2img' ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-i2i-only')) el.style.display = mode === 'img2img' ? '' : 'none';
+      const note = container.querySelector('#mh-gen-note');
+      if (note) {
+        note.textContent = mode === 'img2img'
+          ? 'img2img: the source asset bytes upload content-addressed and become the latent — output dimensions follow the source exactly (no width/height, honestly). denoise is the creative control: low preserves structure, high reimagines, 1 is honestly full regeneration. Provenance chains input asset → graph → job → output.'
+          : 'Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. inpainting/lora/upscaling are honestly absent.';
+      }
+    };
+    container.querySelector('#mh-gen-mode')?.addEventListener('change', syncGenMode);
+    syncGenMode();
     container.querySelector('#mh-generate-image-btn')?.addEventListener('click', async () => {
       const num = (sel, fallback) => {
         const v = Number(container.querySelector(sel)?.value);
         return Number.isFinite(v) && v !== 0 ? v : fallback;
       };
+      const mode = container.querySelector('#mh-gen-mode')?.value || 'txt2img';
       const payload = {
         prompt: container.querySelector('#mh-prompt')?.value?.trim(),
         negative: container.querySelector('#mh-negative')?.value?.trim() || undefined,
         checkpoint: container.querySelector('#mh-checkpoint')?.value?.trim(),
-        width: num('#mh-width', 512), height: num('#mh-height', 512),
         steps: num('#mh-steps', 20), seed: num('#mh-seed', 0),
       };
+      let endpoint = '/api/media/generate-image';
+      if (mode === 'img2img') {
+        payload.assetId = container.querySelector('#mh-i2i-asset')?.value;
+        payload.denoise = num('#mh-denoise', 0.75);
+        endpoint = '/api/media/generate-img2img';
+      } else {
+        payload.width = num('#mh-width', 512);
+        payload.height = num('#mh-height', 512);
+      }
       if (!payload.prompt) { setOutput('a prompt is required — generation without intent is meaningless'); return; }
       if (!payload.checkpoint) { setOutput('pick a model — Inventory server models lists exactly what the server has; never substituted'); return; }
+      if (mode === 'img2img' && !payload.assetId) { setOutput('pick a source asset — img2img creates from an existing image, never from nothing'); return; }
       setBusy(true);
-      setOutput('compiling canonical txt2img workflow exactly, inventory-verifying, submitting…');
+      setOutput(`compiling canonical ${mode} workflow exactly, inventory-verifying, submitting…`);
       try {
-        const res = await api('/api/media/generate-image', { method: 'POST', body: JSON.stringify(payload) });
-        setOutput({ submitted: res.job?.id, promptId: res.job?.promptId, compiled: res.compiled, note: 'warm generation is seconds; a cold model load can take minutes — refresh jobs below and collect when done' });
+        const res = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+        setOutput({ submitted: res.job?.id, promptId: res.job?.promptId, compiled: res.compiled, sourceAsset: res.sourceAssetId || undefined, note: 'warm generation is seconds; a cold model load can take minutes — refresh jobs below and collect when done' });
         await refresh();
       } catch (e) { setOutput(`generate failed: ${e.message}`); }
       setBusy(false);

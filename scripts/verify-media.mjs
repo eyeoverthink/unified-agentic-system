@@ -129,6 +129,15 @@ async function startFakeComfy() {
     } else if (u.pathname === '/view') {
       res.writeHead(200, { 'content-type': 'image/png' });
       res.end(makePng(512, 512));
+    } else if (u.pathname === '/upload/image' && req.method === 'POST') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks);
+        const match = /filename="([^"]+)"/.exec(body.toString('latin1'));
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ name: match ? match[1] : 'unnamed.png', subfolder: '', type: 'input' }));
+      });
     } else {
       res.writeHead(404); res.end('missing');
     }
@@ -269,6 +278,44 @@ async function main() {
     if (agency.media.listJobs({}).length !== jobsBeforeRefusal) throw new Error('refused generation created job rows — fail-open');
     await evaluate(cdp, `(() => { document.getElementById('mh-checkpoint').value = 'verify-xl.safetensors'; return true; })()`);
 
+    // 4d. img2img through the UI — the milestone-76 creative loop: pick the imported asset,
+    //     switch mode, generate. Upload content-addressed, compile exact, provenance chained.
+    const importedAsset = agency.mediaAssets.list({ source: 'imported' })[0];
+    if (!importedAsset) throw new Error('imported asset missing for the img2img proof');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'img2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    const pickerReady = await waitFor(cdp, `document.getElementById('mh-i2i-asset')?.value?.length > 0`, 6000);
+    if (!pickerReady) throw new Error('img2img asset picker did not populate with the imported image');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-prompt').value = 'same circle, midnight palette';
+      document.getElementById('mh-denoise').value = '0.6';
+      document.getElementById('mh-generate-image-btn').click();
+      return true;
+    })()`);
+    const i2iSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('sourceAsset')`, 8000);
+    if (!i2iSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`img2img generation did not compile+upload+submit through the UI: ${debug}`);
+    }
+    // server-side: the compiled img2img graph is exact — LoadImage references the content-addressed upload
+    const i2iGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('img2img'));
+    if (!i2iGraphs.length) throw new Error('compiled img2img graph version missing');
+    const i2iRow = agency.media.graphWithSource(i2iGraphs[0].id);
+    if (i2iRow.graph['5']?.class_type !== 'LoadImage') throw new Error('img2img graph lacks the LoadImage source node');
+    if (!/^uas-src-[0-9a-f]{24}\.png$/.test(i2iRow.graph['5']?.inputs?.image || '')) throw new Error('LoadImage reference not content-addressed — provenance broken at compile time');
+    if (i2iRow.graph['3']?.inputs?.denoise !== 0.6) throw new Error('denoise not exact in the compiled graph');
+    if (!i2iRow.notes.includes(importedAsset.id)) throw new Error('graph notes do not chain the source asset id — provenance gap');
+    if (i2iRow.graph['3']?.inputs?.latent_image?.[0] !== '10') throw new Error('sampler does not consume the encoded source latent');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
+
     // 5. Generate through the UI against the fake server, then collect.
     await evaluate(cdp, `document.querySelector('[data-generate]')?.click()`);
     const submitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('submitted')`, 8000);
@@ -306,6 +353,7 @@ async function main() {
       'generation submission against the controlled server through the UI',
       'intent-first generation through the UI — prompt compiled to canonical workflow exactly, versioned, inventory-verified, submitted',
       'inventory refusal honest through the UI — unknown checkpoint refused, zero job rows created',
+      'img2img through the UI — registry asset content-addressed upload, canonical graph exact, provenance chained into graph notes',
       'output collection as provenance-linked generated asset visible in the gallery',
       'asset -> job -> graph provenance chain and integrity-verified artifact bytes',
       'media lifecycle events in the signed ledger',
@@ -397,6 +445,38 @@ async function main() {
       verified.push(`LIVE real generation through the IDE engine — real pixels from the real server (${checkpoint}), dimensions exact, non-blank, sha256-verified`);
       verified.push(`LIVE pixel determinism — same seed byte-identical pixels across independent generations${fullMatch ? ', full file identical' : ' (IDAT-level)'}`);
       verified.push('LIVE provenance chain — real generated assets linked asset->job->graph in the registry');
+
+      // the milestone-76 crown: THE CREATIVE LOOP CLOSES LIVE — the txt2img output feeds back
+      // as the img2img source: real upload of the exact artifact bytes, compile, generate,
+      // and the variation is dimension-exact against its source while being genuinely new pixels.
+      const loopJob = await liveEngine.generateImg2Img({
+        assetId: assetA.assetId,
+        prompt: 'the same red circle, now glowing neon on a black background, flat vector style',
+        negative: 'blurry, text', checkpoint,
+        denoise: 0.7, steps: 8, seed: 4242, actor: 'verify-live',
+      });
+      const loopDeadline = Date.now() + 480000;
+      let loopAssets = null;
+      while (Date.now() < loopDeadline) {
+        await sleep(3000);
+        const res = await liveEngine.collect(loopJob.job.id, { actor: 'verify-live' }).catch(() => null);
+        if (res?.assets?.length) { loopAssets = res.assets; break; }
+        if (res?.failed) throw new Error(`live img2img failed on the real server: ${res.job?.error || 'unknown'}`);
+      }
+      if (!loopAssets) throw new Error('live img2img did not finish within the honest timeout');
+      const loopAsset = loopAssets[0];
+      const { buf: loopBuf } = liveAssets.readArtifact(loopAsset.assetId);
+      if (loopBuf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error('img2img output is not a real PNG');
+      if (loopBuf.readUInt32BE(16) !== 512 || loopBuf.readUInt32BE(20) !== 512) throw new Error(`img2img dimensions ${loopBuf.readUInt32BE(16)}x${loopBuf.readUInt32BE(20)} — must follow the 512x512 source exactly`);
+      if (loopBuf.length < 20000) throw new Error('img2img output suspiciously small — blank variation is not creation');
+      if (idatSha(loopBuf) === idatA) throw new Error('img2img output pixels identical to source — denoise 0.7 produced no variation, generation vacuous');
+      if (!loopJob.uploadedAs?.startsWith('uas-src-')) throw new Error('source upload not content-addressed');
+      live.creativeLoop = {
+        sourceAsset: assetA.assetId, variationAsset: loopAsset.assetId,
+        uploadedAs: loopJob.uploadedAs, denoise: 0.7,
+        dimensionsFollowSource: true, pixelsGenuinelyNew: true,
+      };
+      verified.push('LIVE creative loop closed — txt2img output fed back as img2img source: content-addressed upload real, variation dimension-exact against source, pixels genuinely new, provenance chained across generations');
       try { fs.rmSync(liveHome, { recursive: true, force: true }); } catch { /* ignore */ }
     }
 

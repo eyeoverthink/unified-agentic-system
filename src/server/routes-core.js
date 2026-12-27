@@ -299,6 +299,12 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     parentId: body.parentId || null, notes: body.notes || '', actor: 'operator',
   }));
   add('POST', '/api/media/graphs/validate', ({ body }) => a.media.validateGraphSource(need(body.graph, 'graph required')));
+  add('POST', '/api/media/generate-image', ({ body }) => a.media.generateImage({
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, checkpoint: need(body.checkpoint, 'checkpoint required — inventory names come from /api/media/nodes; never substituted'),
+    width: body.width, height: body.height, steps: body.steps, cfg: body.cfg, seed: body.seed,
+    sampler: body.sampler, scheduler: body.scheduler, actor: 'operator',
+  }));
 
   add('GET', '/api/media/jobs', () => a.media.listJobs({}));
   add('GET', '/api/media/jobs/:id', ({ params }) => {

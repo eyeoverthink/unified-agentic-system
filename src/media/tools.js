@@ -80,6 +80,34 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
     });
 
     registry.register({
+      name: 'media_generate_image',
+      category: 'media',
+      risk: 'approval',
+      timeoutMs: 60000,
+      description: 'Generate an image from a text prompt — compiles the canonical txt2img workflow exactly (pure function of the parameters, byte-reproducible), verifies checkpoint/sampler against the server inventory honestly (never substitutes), saves the graph version, submits. Pixels are deterministic given a fixed seed — measured byte-identical. img2img/inpainting/lora/upscaling honestly absent.',
+      params: {
+        type: 'object',
+        required: ['prompt', 'checkpoint'],
+        properties: {
+          prompt: { type: 'string', minLength: 1, description: 'what to create — generation intent' },
+          negative: { type: 'string', description: 'negative prompt — what to avoid' },
+          checkpoint: { type: 'string', description: 'model file — inventory names come from comfyui_nodes; never substituted silently' },
+          width: { type: 'integer', description: 'multiple of 8, 64-2048 — latent geometry constraint' },
+          height: { type: 'integer', description: 'multiple of 8, 64-2048' },
+          steps: { type: 'integer', description: '1-150' },
+          cfg: { type: 'number', description: '0-30' },
+          seed: { type: 'integer', description: 'fixed seeds are the reproducibility contract — same seed same pixels' },
+          sampler: { type: 'string' },
+          scheduler: { type: 'string' },
+        },
+      },
+      run: async (params, ctx) => {
+        const out = await media.generateImage({ ...params, actor: ctx.agentId || 'operator' });
+        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId };
+      },
+    });
+
+    registry.register({
       name: 'media_job',
       category: 'media',
       timeoutMs: 120000,

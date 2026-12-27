@@ -3,6 +3,7 @@
 // provenance linking asset -> job -> graph version.
 import { newId, nowIso, sha256, truncate } from '../core/util.js';
 import { validateComfyGraph } from './comfyui.js';
+import { compileTxt2Img, verifyAgainstInventory } from './txt2img.js';
 
 export class MediaEngine {
   constructor({ store, assets, comfyui, ledger = null, bus = null }) {
@@ -90,6 +91,38 @@ export class MediaEngine {
 
   listJobs({ limit = 40 } = {}) {
     return this.store.all('SELECT * FROM media_jobs ORDER BY created DESC LIMIT ?', Math.min(200, limit | 0)).map((r) => this.#jobRow(r));
+  }
+
+  /**
+   * intent-first generation (milestone 75): compile a prompt into the canonical txt2img
+   * workflow exactly, verify capabilities against the server's own inventory when reachable
+   * (never invent — the server is the final authority), save the compiled graph as a
+   * versioned row (sha256-deduped — repeat intents reuse the lineage), and submit.
+   * The compiled graph is a pure function of the parameters: reproducible byte-for-byte.
+   */
+  async generateImage({ prompt, negative, checkpoint, width, height, steps, cfg, seed, sampler, scheduler, actor = 'operator' } = {}) {
+    const compiled = compileTxt2Img({ prompt, negative, checkpoint, width, height, steps, cfg, seed, sampler, scheduler });
+    // inventory verification when the server is reachable — honest early refusal over guaranteed-wrong submission
+    let inventory = null;
+    try {
+      const info = await this.comfyui.objectInfo();
+      inventory = verifyAgainstInventory({ sampler: compiled.summary.sampler, scheduler: compiled.summary.scheduler, checkpoint: compiled.summary.checkpoint }, info);
+      if (!inventory.ok) {
+        throw new Error(`server inventory refusal: ${inventory.problems.join('; ')}`);
+      }
+    } catch (e) {
+      if (e.message.startsWith('server inventory refusal')) throw e;
+      // unreachable server — the submit path surfaces its own exact error; never invent inventory
+      inventory = { ok: null, problems: [], note: 'server unreachable — inventory unverified; submission error will surface exactly' };
+    }
+    const saved = this.saveGraph({
+      name: `txt2img ${compiled.summary.width}x${compiled.summary.height} ${compiled.summary.checkpoint}`,
+      graph: compiled.graph,
+      notes: `compiled from intent — seed ${compiled.summary.seed}, ${compiled.summary.steps} steps, cfg ${compiled.summary.cfg}`,
+      actor,
+    });
+    const submission = await this.generate({ graphId: saved.graph.id, actor });
+    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id };
   }
 
   /**

@@ -235,3 +235,122 @@ test('RUB-MEDIA-03: remote host refusal, loopback default, client error surfacin
   assert.equal(ping.ok, false);
   assert.ok(ping.error.length > 4);
 });
+
+
+test('RUB-MEDIA-04: txt2img compiler — canonical graph exact, pure-function reproducibility, honest validation, inventory verification never invents', async () => {
+  const { compileTxt2Img, verifyAgainstInventory } = await import('../src/media/txt2img.js');
+  const { validateComfyGraph } = await import('../src/media/comfyui.js');
+
+  // 1. the compiled graph is exactly the canonical minimal txt2img structure —
+  //    every node, every link, every input accounted for, nothing hidden
+  {
+    const { graph } = compileTxt2Img({ prompt: 'a red circle', negative: 'blurry', checkpoint: 'model.safetensors', width: 512, height: 768, steps: 24, cfg: 6.5, seed: 99, sampler: 'euler', scheduler: 'karras' });
+    assert.deepEqual(Object.keys(graph).sort(), ['3', '4', '5', '6', '7', '8', '9'], 'exactly seven canonical nodes');
+    assert.equal(graph['4'].class_type, 'CheckpointLoaderSimple');
+    assert.equal(graph['4'].inputs.ckpt_name, 'model.safetensors');
+    assert.equal(graph['3'].class_type, 'KSampler');
+    assert.deepEqual(graph['3'].inputs.model, ['4', 0], 'sampler links the checkpoint model output exactly');
+    assert.deepEqual(graph['3'].inputs.positive, ['6', 0]);
+    assert.deepEqual(graph['3'].inputs.negative, ['7', 0]);
+    assert.deepEqual(graph['3'].inputs.latent_image, ['5', 0]);
+    assert.equal(graph['3'].inputs.seed, 99);
+    assert.equal(graph['3'].inputs.steps, 24);
+    assert.equal(graph['3'].inputs.cfg, 6.5);
+    assert.equal(graph['3'].inputs.denoise, 1);
+    assert.equal(graph['6'].inputs.text, 'a red circle');
+    assert.equal(graph['7'].inputs.text, 'blurry');
+    assert.deepEqual(graph['6'].inputs.clip, ['4', 1], 'both encoders share the checkpoint clip output exactly');
+    assert.deepEqual(graph['7'].inputs.clip, ['4', 1]);
+    assert.equal(graph['5'].inputs.width, 512);
+    assert.equal(graph['5'].inputs.height, 768);
+    assert.equal(graph['5'].inputs.batch_size, 1);
+    assert.deepEqual(graph['8'].inputs.samples, ['3', 0], 'decode consumes the sampler output exactly');
+    assert.deepEqual(graph['8'].inputs.vae, ['4', 2]);
+    assert.deepEqual(graph['9'].inputs.images, ['8', 0]);
+    // and the canonical graph passes the lane's own structural validation exactly
+    const validation = validateComfyGraph(graph);
+    assert.ok(validation.ok, `compiled graph validates clean: ${validation.problems.join('; ')}`);
+    assert.equal(validation.stats.nodes, 7);
+    assert.equal(validation.stats.outputNodes, 1);
+  }
+
+  // 2. pure-function reproducibility — same inputs byte-identical JSON, the reproducibility contract
+  {
+    const a = compileTxt2Img({ prompt: 'x', checkpoint: 'm', seed: 7 });
+    const b = compileTxt2Img({ prompt: 'x', checkpoint: 'm', seed: 7 });
+    assert.equal(JSON.stringify(a.graph), JSON.stringify(b.graph), 'compiled graph byte-reproducible');
+    const c = compileTxt2Img({ prompt: 'x', checkpoint: 'm', seed: 8 });
+    assert.notEqual(JSON.stringify(a.graph), JSON.stringify(c.graph), 'different seed different graph — no hidden normalization');
+  }
+
+  // 3. honest validation — every parameter class refused exactly
+  {
+    assert.throws(() => compileTxt2Img({ checkpoint: 'm' }), /prompt is required/, 'missing prompt refused');
+    assert.throws(() => compileTxt2Img({ prompt: '  ', checkpoint: 'm' }), /prompt is required/, 'blank prompt refused');
+    assert.throws(() => compileTxt2Img({ prompt: 'x' }), /checkpoint is required/, 'missing checkpoint refused — never substituted');
+    assert.throws(() => compileTxt2Img({ prompt: 'x', checkpoint: 'm', width: 513 }), /multiple of 8/, 'non-latent-aligned width refused with the honest reason');
+    assert.throws(() => compileTxt2Img({ prompt: 'x', checkpoint: 'm', width: 32 }), /integer in \[64, 2048\]/, 'undersize width refused');
+    assert.throws(() => compileTxt2Img({ prompt: 'x', checkpoint: 'm', steps: 0 }), /steps/, 'zero steps refused');
+    assert.throws(() => compileTxt2Img({ prompt: 'x', checkpoint: 'm', cfg: 31 }), /cfg/, 'cfg overflow refused');
+    assert.throws(() => compileTxt2Img({ prompt: 'x', checkpoint: 'm', seed: -1 }), /seed/, 'negative seed refused');
+    assert.throws(() => compileTxt2Img({ prompt: 'x', checkpoint: 'm', filenamePrefix: 'a/b' }), /filenamePrefix/, 'path-unsafe prefix refused');
+  }
+
+  // 4. inventory verification — never invents capabilities, exact refusals
+  {
+    const inventory = {
+      KSampler: { input: { required: { sampler_name: [['euler', 'heun']], scheduler: [['normal', 'karras']] } } },
+      CheckpointLoaderSimple: { input: { required: { ckpt_name: [['a.safetensors', 'b.safetensors']] } } },
+    };
+    const good = verifyAgainstInventory({ sampler: 'euler', scheduler: 'karras', checkpoint: 'a.safetensors' }, inventory);
+    assert.ok(good.ok, 'in-inventory params pass');
+    const badSampler = verifyAgainstInventory({ sampler: 'ddim_fake', scheduler: 'normal', checkpoint: 'a.safetensors' }, inventory);
+    assert.ok(!badSampler.ok && badSampler.problems[0].includes('ddim_fake'), 'invented sampler refused against inventory');
+    const badCkpt = verifyAgainstInventory({ sampler: 'euler', scheduler: 'normal', checkpoint: 'missing.safetensors' }, inventory);
+    assert.ok(!badCkpt.ok && badCkpt.problems[0].includes('no substitution'), 'unknown checkpoint refused — substitution explicitly disclaimed');
+    const absent = verifyAgainstInventory({ sampler: 'euler', scheduler: 'normal', checkpoint: 'anything' }, null);
+    assert.ok(absent.ok, 'no inventory means no invention — server error surfaces at submit, honestly deferred');
+  }
+
+  // 5. engine integration — generateImage compiles, versions, and submits through the real lifecycle.
+  //    fake-harness here (the established pattern); the live-server pixel proof lives in the verifier.
+  {
+    const fake = await startFakeComfy();
+    const ctx = await createTestAgency({
+      overrides: { media: { comfyuiUrl: fake.url } },
+    });
+    try {
+      const media = ctx.agency.media;
+      const out = await media.generateImage({ prompt: 'a test circle', checkpoint: 'realistic-test.safetensors', seed: 42, steps: 8, actor: 'test' });
+      assert.ok(out.job.id, 'job created through the real lifecycle');
+      assert.equal(out.job.status, 'running', 'submission reached running state');
+      assert.equal(out.compiled.seed, 42, 'compiled summary honestly round-trips parameters');
+      assert.equal(out.compiled.steps, 8);
+      assert.ok(out.inventory.ok, 'inventory verification passed — in-inventory checkpoint accepted');
+      assert.ok(out.graphId, 'compiled graph versioned for provenance');
+      const savedGraph = media.graph(out.graphId);
+      assert.equal(savedGraph.sha256.length, 64, 'graph version content-hashed');
+      assert.equal(savedGraph.status, 'validated', 'compiled graph passes structural validation in the versioning flow');
+
+      // repeat intent dedupes the graph version exactly — reproducibility visible in the lineage
+      const again = await media.generateImage({ prompt: 'a test circle', checkpoint: 'realistic-test.safetensors', seed: 42, steps: 8, actor: 'test' });
+      assert.equal(again.graphId, out.graphId, 'identical intent reuses the exact same graph version — sha256 dedupe');
+
+      // inventory refusal is honest and early — never a guaranteed-wrong submission
+      await assert.rejects(
+        () => media.generateImage({ prompt: 'x', checkpoint: 'nonexistent.safetensors', actor: 'test' }),
+        /inventory refusal/,
+        'unknown checkpoint refused before submission',
+      );
+      const jobsBefore = media.listJobs().length;
+      await assert.rejects(
+        () => media.generateImage({ prompt: 'x', checkpoint: 'nonexistent.safetensors', actor: 'test' }),
+        /inventory refusal/
+      );
+      assert.equal(media.listJobs().length, jobsBefore, 'refusal created no job rows — fail-closed');
+    } finally {
+      await ctx.cleanup();
+      await fake.close();
+    }
+  }
+});

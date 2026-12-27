@@ -14,6 +14,9 @@ Media Hub is the foundation of the creation lane: a hashed media asset registry,
 | Workflow graph structural validation (node count, link integrity, output node, JSON depth/size bounds) | Real | RUB-MEDIA-02 |
 | Graph version lineage (parent → child, sha256 dedupe) | Real | RUB-MEDIA-02 |
 | ComfyUI bridge: ping, queue, node/model inventory, prompt submit, history poll, artifact fetch | Real | RUB-MEDIA-02 end-to-end |
+| Intent-first generation: prompt compiled to canonical txt2img workflow — pure function of parameters, byte-reproducible | Real | RUB-MEDIA-04 + verify-media UI proof |
+| Inventory verification: checkpoint/sampler checked against the server's own inventory, refusal honest, never substituted | Real | RUB-MEDIA-04 + UI refusal proof |
+| Live real generation: pixels dimension-exact, non-blank, byte-identical across same-seed generations | Real | `verify:media --live` crown |
 | Generation job lifecycle: submit → collect → provenance-linked asset in the registry | Real | RUB-MEDIA-02 + browser smoke |
 | Loopback-only default; remote ComfyUI hosts refused unless explicitly enabled | Real | RUB-MEDIA-03 |
 | Client error surfacing (server errors reach the operator, not swallowed) | Real | RUB-MEDIA-03 |
@@ -26,7 +29,11 @@ Verification command:
 npm run verify:media
 ```
 
-The browser smoke uses a controlled fake ComfyUI server owned by the test, because real generation depends on Vaughn's models and GPU. The bridge, validation, job lifecycle, provenance chain, and UI are the real production code paths. `--live` additionally confirms connectivity to the real server at `127.0.0.1:8188` without submitting generation.
+The browser smoke uses a controlled fake ComfyUI server owned by the test for the wire-shape proofs. `--live` runs the milestone-75 crown against the real server at `127.0.0.1:8188`: real generation through the IDE's own compile-submit-collect path, with pixel-level verification — dimensions exact against the compiled parameters, non-blank output, and byte-identical pixels across two independent same-seed generations (the reproducibility contract: fixed seed, same pixels — measured at IDAT level; full-file bytes identical when the embedded workflow is identical).
+
+## Create from prompt (milestone 75)
+
+The intent-first surface: a prompt, a model from the server inventory, and honest parameters — the IDE compiles the canonical txt2img workflow as a pure function of the inputs. What you compile is exactly what executes: checkpoint loader, dual CLIP encoders, empty latent, sampler, decode, save — no hidden nodes, no silent quality fixes. Honestly absent: img2img, inpainting, controlnet, loras, upscaling — each is deliberate future graph work, never faked. Timing honesty: a cold model load takes minutes on the local GPU; warm generation is seconds (measured ~2s for 512x512/8-step on the GTX 1660 Ti).
 
 ## This machine's real ComfyUI server (observed 2025-12-25)
 

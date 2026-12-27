@@ -244,6 +244,21 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
 
         <div class="at-grid">
           <section class="sky-panel">
+            <h3>Create from prompt</h3>
+            <label>Prompt <input id="mh-prompt" placeholder="a fox made of aurora light, cinematic" data-mh-busy style="width:100%"></label>
+            <label>Negative <input id="mh-negative" placeholder="blurry, watermark" data-mh-busy style="width:100%"></label>
+            <div class="at-row-actions" style="margin-top:6px;flex-wrap:wrap">
+              <label>model <input id="mh-checkpoint" placeholder="pick from inventory" data-mh-busy style="width:220px"></label>
+              <label>w <input id="mh-width" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px" title="multiple of 8 — latent geometry"></label>
+              <label>h <input id="mh-height" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px"></label>
+              <label>steps <input id="mh-steps" type="number" value="20" min="1" max="150" data-mh-busy style="width:64px"></label>
+              <label>seed <input id="mh-seed" type="number" value="0" min="0" data-mh-busy style="width:90px" title="fixed seed = reproducible pixels exactly"></label>
+              <button data-mh-busy id="mh-generate-image-btn">Generate</button>
+            </div>
+            <p class="at-note">Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. img2img/inpainting/lora/upscaling are honestly absent.</p>
+          </section>
+
+          <section class="sky-panel">
             <h3>Workflow graph studio</h3>
             <label>Graph name <input id="mh-graph-name" value="starter txt2img" data-mh-busy></label>
             <input type="hidden" id="mh-graph-parent" value="">
@@ -289,6 +304,29 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
     container.querySelector('#mh-save-graph-btn')?.addEventListener('click', () => validateGraph(true));
     container.querySelector('#mh-nodes-btn')?.addEventListener('click', checkNodes);
     container.querySelector('#mh-import-btn')?.addEventListener('click', importFile);
+    container.querySelector('#mh-generate-image-btn')?.addEventListener('click', async () => {
+      const num = (sel, fallback) => {
+        const v = Number(container.querySelector(sel)?.value);
+        return Number.isFinite(v) && v !== 0 ? v : fallback;
+      };
+      const payload = {
+        prompt: container.querySelector('#mh-prompt')?.value?.trim(),
+        negative: container.querySelector('#mh-negative')?.value?.trim() || undefined,
+        checkpoint: container.querySelector('#mh-checkpoint')?.value?.trim(),
+        width: num('#mh-width', 512), height: num('#mh-height', 512),
+        steps: num('#mh-steps', 20), seed: num('#mh-seed', 0),
+      };
+      if (!payload.prompt) { setOutput('a prompt is required — generation without intent is meaningless'); return; }
+      if (!payload.checkpoint) { setOutput('pick a model — Inventory server models lists exactly what the server has; never substituted'); return; }
+      setBusy(true);
+      setOutput('compiling canonical txt2img workflow exactly, inventory-verifying, submitting…');
+      try {
+        const res = await api('/api/media/generate-image', { method: 'POST', body: JSON.stringify(payload) });
+        setOutput({ submitted: res.job?.id, promptId: res.job?.promptId, compiled: res.compiled, note: 'warm generation is seconds; a cold model load can take minutes — refresh jobs below and collect when done' });
+        await refresh();
+      } catch (e) { setOutput(`generate failed: ${e.message}`); }
+      setBusy(false);
+    });
     container.querySelector('#mh-starter-btn')?.addEventListener('click', () => {
       container.querySelector('#mh-graph-json').value = STARTER_GRAPH;
       container.querySelector('#mh-graph-parent').value = '';

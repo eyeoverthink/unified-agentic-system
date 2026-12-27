@@ -107,13 +107,19 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
 
     // keep the img2img source picker in sync — png/jpeg/webp images only, exactly what the engine accepts
     const picker = container.querySelector('#mh-i2i-asset');
+    const endPicker = container.querySelector('#mh-flf-end-asset');
     if (picker) {
       const prev = picker.value;
+      const endPrev = endPicker?.value;
       const eligible = ui.assets.filter((a) => a.kind === 'image' && ['image/png', 'image/jpeg', 'image/webp'].includes(a.mime));
       picker.innerHTML = eligible.length
         ? eligible.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml((a.title || a.id).slice(0, 40))}${a.width ? ` (${a.width}×${a.height})` : ''}</option>`).join('')
         : '<option value="">no eligible image assets — import or generate one first</option>';
       if (eligible.some((a) => a.id === prev)) picker.value = prev;
+      if (endPicker) {
+        endPicker.innerHTML = picker.innerHTML;
+        if (eligible.some((a) => a.id === endPrev)) endPicker.value = endPrev;
+      }
     }
 
     // keep the video soundtrack picker in sync — audio assets only, exactly what the muxer accepts
@@ -276,12 +282,14 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
                 <option value="music">music — compose from tags</option>
                 <option value="video">video — motion from intent</option>
                 <option value="img2video">img2video — animate an asset</option>
+                <option value="flfvideo">flf video — direct motion between keyframes</option>
                 <option value="img2model">img2model — solidify an asset</option>
               </select></label>
               <label class="mh-img-only">model <input id="mh-checkpoint" placeholder="pick from inventory" data-mh-busy style="width:220px"></label>
               <label class="mh-t2i-only">w <input id="mh-width" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px" title="multiple of 8 — latent geometry"></label>
               <label class="mh-t2i-only">h <input id="mh-height" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px"></label>
               <label class="mh-asset-only" style="display:none">source asset <select id="mh-i2i-asset" data-mh-busy style="max-width:200px"></select></label>
+              <label class="mh-flf-only" style="display:none">end frame <select id="mh-flf-end-asset" data-mh-busy style="max-width:200px"></select></label>
               <label class="mh-i2i-only" style="display:none" title="low preserves structure, high reimagines, 1 is honestly full regeneration">denoise <input id="mh-denoise" type="number" value="0.75" step="0.05" min="0.01" max="1" data-mh-busy style="width:64px"></label>
               <label class="mh-music-only" style="display:none" title="generation time scales with this — honestly">seconds <input id="mh-music-seconds" type="number" value="30" step="1" min="1" max="600" data-mh-busy style="width:70px"></label>
               <label class="mh-music-only" style="display:none">bpm <input id="mh-music-bpm" type="number" value="120" min="10" max="300" data-mh-busy style="width:64px"></label>
@@ -350,12 +358,13 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
       const mode = container.querySelector('#mh-gen-mode')?.value || 'txt2img';
       for (const el of container.querySelectorAll('.mh-t2i-only')) el.style.display = mode === 'txt2img' ? '' : 'none';
       for (const el of container.querySelectorAll('.mh-i2i-only')) el.style.display = mode === 'img2img' ? '' : 'none';
-      for (const el of container.querySelectorAll('.mh-asset-only')) el.style.display = (mode === 'img2img' || mode === 'img2video' || mode === 'img2model') ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-asset-only')) el.style.display = (mode === 'img2img' || mode === 'img2video' || mode === 'img2model' || mode === 'flfvideo') ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-flf-only')) el.style.display = mode === 'flfvideo' ? '' : 'none';
       for (const el of container.querySelectorAll('.mh-model-only')) el.style.display = mode === 'img2model' ? '' : 'none';
       for (const el of container.querySelectorAll('.mh-prompt-wrap')) el.style.display = mode === 'img2model' ? 'none' : '';
       for (const el of container.querySelectorAll('.mh-music-only')) el.style.display = mode === 'music' ? '' : 'none';
-      for (const el of container.querySelectorAll('.mh-video-only')) el.style.display = (mode === 'video' || mode === 'img2video') ? '' : 'none';
-      for (const el of container.querySelectorAll('.mh-img-only')) el.style.display = (mode === 'music' || mode === 'video' || mode === 'img2video' || mode === 'img2model') ? 'none' : '';
+      for (const el of container.querySelectorAll('.mh-video-only')) el.style.display = (mode === 'video' || mode === 'img2video' || mode === 'flfvideo') ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-img-only')) el.style.display = (mode === 'music' || mode === 'video' || mode === 'img2video' || mode === 'flfvideo' || mode === 'img2model') ? 'none' : '';
       for (const el of container.querySelectorAll('.mh-negative-wrap')) el.style.display = (mode === 'music' || mode === 'img2model') ? 'none' : '';
       const note = container.querySelector('#mh-gen-note');
       if (note) {
@@ -367,6 +376,8 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
               ? 'video: compiles the canonical wan2.2 ti2v workflow exactly — uni_pc/simple sampling, temporal VAE, fps-packed output. COST IS HONEST: the most expensive generation class — minutes to tens of minutes even warm on this GPU. Dimensions multiples of 32, frames 4n+1. Negative prompting applies (video architectures use it). OPTIONAL SOUNDTRACK: pick an audio asset to fuse music+video — duration stays frames/fps exactly, longer audio is cut at the container boundary.'
             : mode === 'img2video'
               ? 'img2video: the source asset becomes the first frame of motion — the creative chain closing (text became pixels became movement). DIMENSION HONESTY: the server scales the start image into the latent geometry — output is the compiled width/height, not the source dimensions. Same honest cost as video — minutes even warm. Provenance chains source asset → graph → job → video.'
+            : mode === 'flfvideo'
+              ? 'flf video: TWO keyframes composed by you — start asset plus end frame — the model interpolates the path between them. MOTION HONESTY: the in-between is hallucinated, no physics, no guarantee; close keyframes interpolate, distant ones morph. Byte-identical keyframes are refused. Dimensions follow the compiled geometry, not the sources. Minutes-scale cost.'
             : mode === 'img2model'
               ? 'img2model: the source asset becomes SOLID GEOMETRY — a printable, measurable mesh. STRUCTURAL HONESTY: conditioning is visual only — no text prompt exists in this architecture (the field is hidden because it would be a lie); compose txt2img first for text-to-3D. Geometry only, no texture (upstream limitation). COST: the heaviest generation class — measured honestly. Output parses dependency-free and converts to STL for fabrication.'
               : 'Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. inpainting/lora/upscaling are honestly absent.';
@@ -418,6 +429,17 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
         payload.audioAssetId = container.querySelector('#mh-audio-asset')?.value || undefined;
         delete payload.checkpoint;
         endpoint = '/api/media/generate-img2video';
+      } else if (mode === 'flfvideo') {
+        payload.startAssetId = container.querySelector('#mh-i2i-asset')?.value;
+        payload.endAssetId = container.querySelector('#mh-flf-end-asset')?.value;
+        payload.width = num('#mh-video-width', 640);
+        payload.height = num('#mh-video-height', 640);
+        payload.frames = num('#mh-video-frames', 33);
+        payload.fps = num('#mh-video-fps', 16);
+        payload.audioAssetId = container.querySelector('#mh-audio-asset')?.value || undefined;
+        delete payload.checkpoint;
+        delete payload.assetId;
+        endpoint = '/api/media/generate-flf-video';
       } else if (mode === 'img2model') {
         payload.assetId = container.querySelector('#mh-i2i-asset')?.value;
         payload.resolution = num('#mh-model-res', 1024);
@@ -431,8 +453,9 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
         payload.height = num('#mh-height', 512);
       }
       if (mode !== 'img2model' && (mode === 'music' ? !payload.tags : !payload.prompt)) { setOutput('a prompt is required — generation without intent is meaningless'); return; }
-      if (mode !== 'music' && mode !== 'video' && mode !== 'img2video' && mode !== 'img2model' && !payload.checkpoint) { setOutput('pick a model — Inventory server models lists exactly what the server has; never substituted'); return; }
+      if (mode !== 'music' && mode !== 'video' && mode !== 'img2video' && mode !== 'flfvideo' && mode !== 'img2model' && !payload.checkpoint) { setOutput('pick a model — Inventory server models lists exactly what the server has; never substituted'); return; }
       if ((mode === 'img2img' || mode === 'img2video' || mode === 'img2model') && !payload.assetId) { setOutput(`pick a source asset — ${mode} creates from an existing image, never from nothing`); return; }
+      if (mode === 'flfvideo' && (!payload.startAssetId || !payload.endAssetId)) { setOutput('pick BOTH keyframes — first-last-frame video composes two images, never one, never none'); return; }
       setBusy(true);
       setOutput(`compiling canonical ${mode} workflow exactly, inventory-verifying, submitting…`);
       try {

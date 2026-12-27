@@ -69,7 +69,7 @@ The video lane gains generative creation: a prompt compiles into the canonical w
 - **Oracle verification dependency-free**: mp4 mvhd duration + tkhd dimensions parsed from raw bytes — no ffprobe dependency. Duration exactness holds to the millisecond-timescale quantization step, nothing looser.
 - **Determinism measured**: same seed reproduces across independent generations; if container metadata differs, the encoded bitstream (mdat payload) is the content truth — the documented image-metadata lesson applied, never silently weakened.
 - **Negative prompting applies** — video architectures use negative conditioning, unlike ace-step music.
-- Honestly absent: image-to-video start frames (the optional input is wired in the node, the compile path is future work), first-last-frame control, controlnet/inpaint video variants (wan2.2_fun models inventoried), frame interpolation.
+- Honestly absent: controlnet/inpaint video variants, frame interpolation. Image-to-video exists (milestone 79), first-last-frame control exists (milestone 83) — both below.
 
 ## Animate an asset — image-to-video (milestone 79)
 
@@ -78,7 +78,7 @@ The creative chain closes across all modalities: any png/jpeg/webp image in the 
 - **Dimension honesty is the headline**: the server scales the start image into the latent geometry internally — output dimensions are the compiled width/height, NOT the source dimensions. Disclosed in the UI, the tool description, the compile summary, and here — never hidden.
 - Same cost honesty as text-to-video: minutes-scale even warm on this GPU.
 - Same temporal geometry: dimensions multiples of 32, frames 4n+1.
-- Honestly absent: first-last-frame control pairs, controlnet/inpaint video variants.
+- Honestly absent: controlnet/inpaint video variants. First-last-frame control pairs exist (milestone 83) — the next section.
 
 ## Solidify an asset — image-to-3D-model (milestone 80)
 
@@ -100,6 +100,20 @@ The music and video lanes merge: any registry audio asset — a txt2music genera
 - **Format honesty**: flac/mp3/wav/ogg/m4a only — ffmpeg-decodable formats, verified by mime exactly as image sources are. Other types refuse before upload: no orphaned server state, fail-closed ordering.
 - Honestly absent: audio-to-video synchronization analysis (beat-matching is future work), multiple audio tracks, audio mixing/ducking, video-on-audio generation paths.
 
+## Generate first-last-frame video — wan2.2 fun-inpaint (milestone 83)
+
+Directed motion: the operator composes BOTH keyframes — start and end — and the model interpolates the in-between. Where img2video extrapolates motion from one frame, first-last-frame video constrains both endpoints: the deepest creative control the video lane has. Any two byte-distinct registry images become the endpoints — imported files or prior generations — so the chain closes across four links: text became pixels became variation became directed motion, every link provenance-pinned.
+
+The structure is the canonical wan2.2 fun-inpaint workflow, oracle-verified against the live server: the `wan2.2_fun_inpaint_5B_bf16` unet (never the ti2v substitution), umt5xxl encoder as type `wan`, ModelSamplingSD3 shift 8, and the structural signature — `WanFunInpaintToVideo` consumes the raw text conditioning plus both keyframes and emits CONDITIONED positive/negative/latent triple that the sampler consumes directly (outputs 0/1/2 → the sampler's three conditioning inputs). This pass-through shape is what distinguishes flf from ti2v structurally: in ti2v the sampler consumes raw text conditioning; in flf the keyframe information is fused into the conditioning itself. uni_pc/simple at cfg 6 — the fun-inpaint canonical, honestly different from ti2v's 5. Honest constraints:
+
+- **The in-between is hallucinated, disclosed everywhere**: start and end frames are exact — they are the operator's own composed pixels. The interpolated motion between them is the model's invention. It can be beautiful and it can be wrong; nothing about the middle is verified. The compile summary, the graph notes, the tool description, and the UI all say so.
+- **Geometry honesty as img2video**: the server scales both keyframes into the latent geometry — output dimensions are the compiled width/height, never the source frames'. Width/height must be multiples of 16 here (the fun node's own step), frames 4n+1 exactly as the rest of the wan family.
+- **Byte-identical keyframes refuse**: two identical frames produce a static video — honest silence, not directed motion. The compiler refuses before upload, before GPU, with the reason named. Path-traversal filenames refuse at compile time exactly as the other lanes.
+- **clip_vision absent, honestly disclosed**: the fun-inpaint architecture supports optional clip-vision enhancement of the keyframe conditioning. This machine's clip_vision inventory is empty — the enhancement is absent, the graph omits it, and the disclosure says what that means: conditioning is VAE-only, slightly coarser keyframe adherence. When an operator downloads a clip-vision weight the lane can grow; until then nothing pretends.
+- **Cost as the rest of the video lane**: minutes-scale at minimal geometry on this GPU, disclosed in the UI exactly like txt2video/img2video. Audio muxing composes — the LoadAudio node 13 pattern is identical across every video variant.
+
+The crown: in one live run, the txt2img output AND its img2img variation (both generated minutes earlier in the same run) became the keyframes — start asset exact, end asset exact, pass-through conditioning verified on the compiled graph as versioned, output dimensions as compiled, duration frames/fps-exact, and same-seed byte-determinism measured across two independent fun-inpaint generations.
+
 ## This machine's real ComfyUI server (observed 2025-12-25)
 
 A live server was detected at `http://127.0.0.1:8188` (ComfyUI `0.44.0`, Windows, 68 GB RAM host):
@@ -114,7 +128,7 @@ This means image, video, music, and 3D generation lanes are all physically prese
 ## Honest boundaries — what Media Hub does NOT do yet
 
 - **No editing timeline.** There is no multi-track video/audio editor, no cutting, no transitions, no keyframed effects. Asset registry + generation only. (Generation exists; editing is the absence.)
-- **No first-last-frame control or controlnet video variants yet.** Image-to-video exists (milestone 79), audio muxing exists (milestone 81); the remaining video variants are future graph work — never faked.
+- **No controlnet video variants yet.** Image-to-video exists (milestone 79), audio muxing exists (milestone 81), first-last-frame directed motion exists (milestone 83); the remaining video variants are future graph work — never faked.
 - **No audio waveform/vector tooling.** Audio files register and classify, but there is no spectrogram, trimming, or mixing surface.
 - **No model/weight training.** LoRA training (Unsloth-style) is a separate planned milestone, not part of this one.
 - **No automatic generation.** Submitting a prompt to ComfyUI is always operator-confirmed in the UI (`confirm()` dialog) or explicit through the API. Nothing generates in the background.

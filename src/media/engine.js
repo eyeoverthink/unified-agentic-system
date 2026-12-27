@@ -6,7 +6,7 @@ import { validateComfyGraph } from './comfyui.js';
 import { compileTxt2Img, verifyAgainstInventory } from './txt2img.js';
 import { compileImg2Img } from './img2img.js';
 import { compileTxt2Music, verifyMusicAgainstInventory } from './txt2music.js';
-import { compileTxt2Video, compileImg2Video, verifyVideoAgainstInventory } from './txt2video.js';
+import { compileTxt2Video, compileImg2Video, compileFlfVideo, verifyVideoAgainstInventory } from './txt2video.js';
 import { compileImg2Model, verifyModel3DAgainstInventory } from './img2model.js';
 
 export class MediaEngine {
@@ -286,6 +286,53 @@ export class MediaEngine {
     });
     const submission = await this.generate({ graphId: saved.graph.id, actor });
     return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id, sourceAssetId: assetId, uploadedAs: upload.name, ...(mux ? { audioAssetId, audioUploadedAs: mux.uploadedAs } : {}) };
+  }
+
+  /**
+   * First-last-frame video generation (milestone 83): two registry images become the
+   * keyframes of DIRECTED motion — the operator composes both ends, the model interpolates.
+   * The honesty is structural: byte-identical frames are refused at compile time (static
+   * video is silence, not motion), the in-between path is disclosed as hallucinated, and
+   * provenance chains across every generation link.
+   */
+  async generateFlfVideo({ startAssetId, endAssetId, prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, audioAssetId = null, actor = 'operator' } = {}) {
+    if (!startAssetId || !endAssetId) throw new Error('startAssetId and endAssetId are both required — first-last-frame video composes two keyframes, never one, never none');
+    const prepare = (assetId, role) => {
+      const { asset, buf } = this.assets.readArtifact(assetId); // throws on missing/integrity failure — honest refusal
+      if (asset.kind !== 'image') throw new Error(`${role} asset ${assetId} is ${asset.kind || 'untyped'}, not an image — keyframes must be image bytes`);
+      const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[asset.mime];
+      if (!ext) throw new Error(`${role} asset mime ${asset.mime} unsupported — keyframes are png/jpeg/webp, verified formats only; svg/gif/bmp honestly refused`);
+      return { asset, buf, name: `uas-src-${sha256(buf).slice(0, 24)}.${ext}` };
+    };
+    const start = prepare(startAssetId, 'start');
+    const end = prepare(endAssetId, 'end');
+    const mux = audioAssetId ? await this.#prepareAudioMux(audioAssetId) : null;
+    const compiled = compileFlfVideo({ prompt, negative, startImage: start.name, endImage: end.name, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, audioFile: mux?.audioName || null });
+    let inventory = null;
+    try {
+      const info = await this.comfyui.objectInfo();
+      inventory = verifyVideoAgainstInventory({ unet: compiled.summary.unet, clip: compiled.summary.clip, vae: compiled.summary.vae, audioFile: compiled.summary.audioFile, mode: 'flf' }, info);
+      if (!inventory.ok) {
+        throw new Error(`server inventory refusal: ${inventory.problems.join('; ')}`);
+      }
+    } catch (e) {
+      if (e.message.startsWith('server inventory refusal')) throw e;
+      inventory = { ok: null, problems: [], note: 'server unreachable — inventory unverified; submission error will surface exactly' };
+    }
+    // content-addressed uploads — same bytes same name, idempotent. both keyframes before save.
+    for (const frame of [start, end]) {
+      const upload = await this.comfyui.uploadImage({ name: frame.name, bytes: frame.buf });
+      if (!upload?.name) throw new Error(`upload response malformed — server did not confirm the ${frame === start ? 'start' : 'end'} keyframe`);
+      frame.uploadedAs = upload.name;
+    }
+    const saved = this.saveGraph({
+      name: `flf-video ${compiled.summary.width}x${compiled.summary.height}x${compiled.summary.frames}`,
+      graph: compiled.graph,
+      notes: `compiled from intent+two keyframes — start asset ${startAssetId} (${start.asset.sha256.slice(0, 12)}…), end asset ${endAssetId} (${end.asset.sha256.slice(0, 12)}…), seed ${compiled.summary.seed}, ${compiled.summary.frames} frames at ${compiled.summary.fps}fps, ${compiled.summary.steps} steps — the in-between path is model-hallucinated, disclosed${mux ? `, audio muxed from asset ${audioAssetId} (${mux.audioAsset.sha256.slice(0, 12)}…)` : ''}`,
+      actor,
+    });
+    const submission = await this.generate({ graphId: saved.graph.id, actor });
+    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id, startAssetId, endAssetId, startUploadedAs: start.uploadedAs, endUploadedAs: end.uploadedAs, ...(mux ? { audioAssetId, audioUploadedAs: mux.uploadedAs } : {}) };
   }
 
   /**

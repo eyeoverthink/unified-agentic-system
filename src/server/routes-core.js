@@ -336,6 +336,14 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     width: body.width, height: body.height, frames: body.frames, fps: body.fps,
     steps: body.steps, cfg: body.cfg, seed: body.seed, audioAssetId: body.audioAssetId, actor: 'operator',
   }));
+  add('POST', '/api/media/generate-flf-video', ({ body }) => a.media.generateFlfVideo({
+    startAssetId: need(body.startAssetId, 'startAssetId required — first-last-frame video composes two keyframes, never none'),
+    endAssetId: need(body.endAssetId, 'endAssetId required — first-last-frame video composes two keyframes, never one'),
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, unet: body.unet, clip: body.clip, vae: body.vae,
+    width: body.width, height: body.height, frames: body.frames, fps: body.fps,
+    steps: body.steps, cfg: body.cfg, seed: body.seed, audioAssetId: body.audioAssetId, actor: 'operator',
+  }));
 
   add('GET', '/api/media/jobs', () => a.media.listJobs({}));
   add('GET', '/api/media/jobs/:id', ({ params }) => {

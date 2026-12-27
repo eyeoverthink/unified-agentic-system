@@ -227,6 +227,36 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
     });
 
     registry.register({
+      name: 'media_generate_flf_video',
+      category: 'media',
+      risk: 'approval',
+      timeoutMs: 60000,
+      description: 'Compose DIRECTED motion between two registry images — first-last-frame video: the operator composes both keyframes, the model interpolates the path. Compiled into the canonical wan2.2 fun-inpaint workflow (WanFunInpaintToVideo pass-through conditioning, shift 8, cfg 6 — oracle-verified against implementation and inventory). MOTION HONESTY: the in-between path is hallucinated — no physics, no plausibility guarantee; close keyframes interpolate, distant ones morph. Byte-identical keyframes are REFUSED (static video is silence, not motion). Dimensions multiples of 16 (the fun node own step, not ti2v 32), frames 4n+1. Server scales keyframes into latent geometry — output is the compiled width/height. Clip-vision enhancement honestly absent (no weights on server). Same honest cost: minutes-scale. OPTIONAL AUDIO MUXING via audioAssetId.',
+      params: {
+        type: 'object',
+        required: ['startAssetId', 'endAssetId', 'prompt'],
+        properties: {
+          startAssetId: { type: 'string', minLength: 1, description: 'registry image asset id for the FIRST frame — png/jpeg/webp only' },
+          endAssetId: { type: 'string', minLength: 1, description: 'registry image asset id for the LAST frame — byte-distinct from start or refused' },
+          prompt: { type: 'string', minLength: 1, description: 'the motion intent — how the interpolation should move' },
+          negative: { type: 'string', description: 'negative prompt — video architectures use negative conditioning' },
+          width: { type: 'integer', description: 'multiple of 16 — the output latent geometry, not the source dimensions' },
+          height: { type: 'integer', description: 'multiple of 16' },
+          frames: { type: 'integer', description: '4n+1, 5-121' },
+          fps: { type: 'number', description: '1-60' },
+          steps: { type: 'integer' },
+          cfg: { type: 'number' },
+          seed: { type: 'integer', description: 'fixed seeds are the reproducibility contract' },
+          audioAssetId: { type: 'string', description: 'optional registry audio asset id — muxed into the video container' },
+        },
+      },
+      run: async (params, ctx) => {
+        const out = await media.generateFlfVideo({ ...params, actor: ctx.agentId || 'operator' });
+        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId, startUploadedAs: out.startUploadedAs, endUploadedAs: out.endUploadedAs, ...(out.audioUploadedAs ? { audioUploadedAs: out.audioUploadedAs } : {}) };
+      },
+    });
+
+    registry.register({
       name: 'media_generate_model3d',
       category: 'media',
       risk: 'approval',

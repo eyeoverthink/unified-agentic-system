@@ -6,7 +6,7 @@ import http from 'node:http';
 import { createTestAgency } from './helpers.js';
 import { imageDimensions, guessMime, mimeKind } from '../src/media/assets.js';
 import { validateComfyGraph, ComfyUiClient } from '../src/media/comfyui.js';
-import { compileTxt2Video, compileImg2Video, verifyVideoAgainstInventory } from '../src/media/txt2video.js';
+import { compileTxt2Video, compileImg2Video, compileFlfVideo, verifyVideoAgainstInventory } from '../src/media/txt2video.js';
 
 // Minimal valid PNG (1x1 red pixel) with correct IHDR width/height bytes.
 function makePng(width = 4, height = 3) {
@@ -174,7 +174,7 @@ async function startFakeComfy() {
         CheckpointLoaderSimple: { input: { required: { ckpt_name: [['realistic-test.safetensors', 'anime-test.safetensors'], {}] } } },
         LoraLoader: { input: { required: { lora_name: [['detail-test.safetensors'], {}] } } },
         VAELoader: { input: { required: { vae_name: [['vae-test.safetensors', 'ace_1.5_vae.safetensors', 'wan2.2_vae.safetensors'], {}] } } },
-        UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors', 'wan2.2_ti2v_5B_fp16.safetensors'], {}] } } },
+        UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors', 'wan2.2_ti2v_5B_fp16.safetensors', 'wan2.2_fun_inpaint_5B_bf16.safetensors'], {}] } } },
         DualCLIPLoader: { input: { required: { clip_name1: [['qwen_0.6b_ace15.safetensors', 'qwen_1.7b_ace15.safetensors'], {}] } } },
         CLIPLoader: { input: { required: { clip_name: [['umt5_xxl_fp8_e4m3fn_scaled.safetensors'], {}] } } },
         ImageOnlyCheckpointLoader: { input: { required: { ckpt_name: [['hunyuan3d-dit-v2_fp16.safetensors'], {}] } } },
@@ -193,6 +193,7 @@ async function startFakeComfy() {
         VAEDecodeAudio: { input: { required: {} } },
         SaveAudio: { input: { required: {} } },
         Wan22ImageToVideoLatent: { input: { required: {} } },
+        WanFunInpaintToVideo: { input: { required: {} } },
         ModelSamplingSD3: { input: { required: {} } },
         CreateVideo: { input: { required: {} } },
         SaveVideo: { input: { required: {} } },
@@ -1201,5 +1202,118 @@ test('RUB-MEDIA-10: audio-on-video muxing — canonical graph exact, soundtrack 
   } finally {
     await ctx.cleanup();
     await fake.close();
+  }
+});
+
+test('RUB-MEDIA-11: first-last-frame video — canonical fun-inpaint graph exact, pass-through conditioning, dual keyframes content-addressed, refusal classes honest', async () => {
+  // 1. compiler exactness — the canonical wan2.2 fun-inpaint structure node-by-node
+  const base = { prompt: 'a cube morphing into a sphere', startImage: 'uas-src-aaa.png', endImage: 'uas-src-bbb.png', width: 320, height: 320, frames: 17, fps: 16, seed: 7 };
+  const flf = compileFlfVideo(base);
+  assert.equal(flf.graph['1'].inputs.unet_name, 'wan2.2_fun_inpaint_5B_bf16.safetensors', 'unet is the fun-inpaint model — never the ti2v substitution');
+  assert.equal(flf.graph['6'].class_type, 'WanFunInpaintToVideo', 'node 6 is exactly WanFunInpaintToVideo');
+  assert.deepEqual(flf.graph['6'].inputs.positive, ['4', 0], 'positive conditioning enters the fun node');
+  assert.deepEqual(flf.graph['6'].inputs.negative, ['5', 0], 'negative conditioning enters the fun node');
+  assert.deepEqual(flf.graph['6'].inputs.start_image, ['12', 0], 'start frame wired to node 12 — the stable img2video-semantic id');
+  assert.deepEqual(flf.graph['6'].inputs.end_image, ['14', 0], 'end frame wired to node 14');
+  assert.equal(flf.graph['12'].inputs.image, 'uas-src-aaa.png', 'start LoadImage references the exact upload name');
+  assert.equal(flf.graph['14'].inputs.image, 'uas-src-bbb.png', 'end LoadImage references the exact upload name');
+  // the pass-through shape — the structural signature of flf: sampling consumes CONDITIONED outputs
+  assert.deepEqual(flf.graph['8'].inputs.positive, ['6', 0], 'sampler positive is the fun node output 0 — conditioning passes through');
+  assert.deepEqual(flf.graph['8'].inputs.negative, ['6', 1], 'sampler negative is the fun node output 1');
+  assert.deepEqual(flf.graph['8'].inputs.latent_image, ['6', 2], 'sampler latent is the fun node output 2');
+  assert.equal(flf.graph['8'].inputs.cfg, 6, 'cfg 6 is the fun-inpaint canonical — never ti2v 5');
+  assert.equal(flf.graph['8'].inputs.sampler_name, 'uni_pc', 'uni_pc canonical');
+  assert.equal(flf.graph['7'].inputs.shift, 8, 'ModelSamplingSD3 shift 8 canonical');
+
+  // 2. structural contrast with ti2v — in ti2v the sampler consumes raw text conditioning;
+  //    the difference is exactly the pass-through, and graphs diff meaningfully across modes
+  const t2v = compileTxt2Video({ prompt: base.prompt, width: 320, height: 320, frames: 17, fps: 16, seed: 7 });
+  assert.deepEqual(t2v.graph['8'].inputs.positive, ['4', 0], 'ti2v sampler positive comes straight from the text encode — the contrast exact');
+  assert.notEqual(JSON.stringify(flf.graph), JSON.stringify(t2v.graph), 'flf and t2v graphs differ — meaningful by construction');
+  const i2v = compileImg2Video({ prompt: base.prompt, sourceImage: 'uas-src-aaa.png', width: 320, height: 320, frames: 17, fps: 16, seed: 7 });
+  assert.notEqual(JSON.stringify(flf.graph), JSON.stringify(i2v.graph), 'flf and img2video graphs differ — the end frame is real structural addition');
+
+  // 3. shared spine stability — ids 1-5, 7, 9-11 identical in shape across the video family
+  for (const id of ['1', '2', '3', '4', '5', '7', '9', '10', '11']) {
+    assert.deepEqual(Object.keys(flf.graph[id]).sort(), Object.keys(t2v.graph[id]).sort(), `node ${id} shape stable across the family`);
+  }
+
+  // 4. validation honesty — every constraint exact
+  assert.throws(() => compileFlfVideo({ ...base, width: 322 }), /multiple of 16/, 'non-multiple-of-16 width refused — the fun node own step');
+  assert.throws(() => compileFlfVideo({ ...base, frames: 18 }), /4n\+1/, 'non-4n+1 frames refused');
+  assert.throws(() => compileFlfVideo({ ...base, startImage: '../evil.png' }), /startImage/, 'path-traversal start refused at compile time');
+  assert.throws(() => compileFlfVideo({ ...base, endImage: null }), /endImage/, 'missing end frame refused — two keyframes, never one');
+  assert.throws(() => compileFlfVideo({ ...base, startImage: 'same.png', endImage: 'same.png' }), /byte-identical/, 'identical keyframes refused — static video is silence, not motion');
+  assert.throws(() => compileFlfVideo({ ...base, prompt: '' }), /prompt is required/, 'empty prompt refused');
+
+  // 5. audio muxing composes — node 13 stable across every video variant
+  const muxed = compileFlfVideo({ ...base, audioFile: 'uas-audio-deadbeef.flac' });
+  assert.equal(muxed.graph['13'].class_type, 'LoadAudio', 'audio node id 13 stable in flf exactly as t2v/i2v');
+  assert.deepEqual(muxed.graph['10'].inputs.audio, ['13', 0], 'CreateVideo audio wired exactly');
+
+  // 6. inventory honesty — a server without the fun node or the fun unet refuses pre-submission
+  const fakeInfo = {
+    UNETLoader: { input: { required: { unet_name: [['wan2.2_fun_inpaint_5B_bf16.safetensors', 'wan2.2_ti2v_5B_fp16.safetensors']] } } },
+    CLIPLoader: { input: { required: { clip_name: [['umt5_xxl_fp8_e4m3fn_scaled.safetensors']] } } },
+    VAELoader: { input: { required: { vae_name: [['wan2.2_vae.safetensors']] } } },
+    Wan22ImageToVideoLatent: {}, ModelSamplingSD3: {}, CreateVideo: {}, SaveVideo: {}, WanFunInpaintToVideo: {},
+  };
+  const okInv = verifyVideoAgainstInventory({ unet: flf.summary.unet, clip: flf.summary.clip, vae: flf.summary.vae, mode: 'flf' }, fakeInfo);
+  assert.equal(okInv.ok, true, 'complete inventory passes');
+  const noFun = { ...fakeInfo };
+  delete noFun.WanFunInpaintToVideo;
+  const badInv = verifyVideoAgainstInventory({ unet: flf.summary.unet, clip: flf.summary.clip, vae: flf.summary.vae, mode: 'flf' }, noFun);
+  assert.equal(badInv.ok, false, 'missing WanFunInpaintToVideo refuses');
+  assert.ok(badInv.problems[0].includes('WanFunInpaintToVideo'), 'refusal names the exact node class');
+  const wrongUnet = verifyVideoAgainstInventory({ unet: 'wan2.2_ti2v_5B_fp16.safetensors', clip: flf.summary.clip, vae: flf.summary.vae, mode: 'flf' }, { ...fakeInfo, UNETLoader: { input: { required: { unet_name: [['wan2.2_fun_inpaint_5B_bf16.safetensors']] } } } });
+  assert.equal(wrongUnet.ok, false, 'ti2v unet refused when absent — no silent substitution ever');
+
+  // 7. honesty disclosures present in the compile summary — the operator cannot miss them
+  assert.ok(flf.summary.motionHonesty.includes('hallucinated'), 'motion honesty disclosed');
+  assert.ok(flf.summary.clipVisionHonesty.includes('absent'), 'clip-vision absence disclosed');
+  assert.ok(flf.summary.dimensionHonesty.includes('compiled width/height'), 'dimension honesty disclosed');
+
+  // 8. engine lifecycle — upload, compile, inventory-verify, version, submit, collect against the fake
+  {
+    const fake = await startFakeComfy();
+    const ctx = await createTestAgency({
+      overrides: { media: { comfyuiUrl: fake.url } },
+    });
+    try {
+      const media = ctx.agency.media;
+      const pngA = makePng(64, 48);
+      pngA[26] = 1; // byte-distinct fixtures — identical keyframes are refused by design
+      const pngB = makePng(64, 48);
+      pngB[26] = 2;
+      const regA = ctx.agency.mediaAssets.register(pngA, { mime: 'image/png', title: 'keyframe-a.png', source: 'imported', actor: 'test' });
+      const regB = ctx.agency.mediaAssets.register(pngB, { mime: 'image/png', title: 'keyframe-b.png', source: 'imported', actor: 'test' });
+
+      const out = await media.generateFlfVideo({ startAssetId: regA.asset.id, endAssetId: regB.asset.id, prompt: 'a cube morphing into a sphere', width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, actor: 'test' });
+      assert.ok(out.job.id, 'flf job created through the real lifecycle');
+      assert.ok(out.inventory.ok, 'inventory verified against the fake');
+      assert.ok(/^uas-src-[0-9a-f]{24}\.png$/.test(out.startUploadedAs), 'start upload content-addressed exactly');
+      assert.ok(/^uas-src-[0-9a-f]{24}\.png$/.test(out.endUploadedAs), 'end upload content-addressed exactly');
+      assert.notEqual(out.startUploadedAs, out.endUploadedAs, 'distinct keyframes upload to distinct names — provenance structural');
+      const row = media.graphWithSource(out.graphId);
+      assert.ok(row.notes.includes(regA.asset.id) && row.notes.includes(regB.asset.id), 'graph notes chain BOTH keyframe asset ids — provenance at rest');
+      assert.ok(row.notes.includes('hallucinated'), 'motion honesty in the ledger-facing notes');
+      assert.equal(row.graph['6'].class_type, 'WanFunInpaintToVideo', 'versioned graph is the fun-inpaint shape');
+
+      const collected = await media.collect(out.job.id, { actor: 'test' });
+      assert.ok(collected.assets.length, 'flf video output collected');
+      const collectedAsset = ctx.agency.mediaAssets.get(collected.assets[0].assetId);
+      assert.equal(collectedAsset.kind, 'video', 'collected asset classifies as video');
+      assert.equal(collectedAsset.mime, 'video/mp4', 'mime exact');
+      assert.equal(collectedAsset.provenance.jobId, out.job.id, 'provenance chains output → job → graph → both keyframes');
+
+      // refusal ordering — missing asset refuses before any upload, fail-closed
+      const uploadsBefore = fake.uploads.size;
+      await assert.rejects(() => media.generateFlfVideo({ startAssetId: 'nonexistent', endAssetId: regB.asset.id, prompt: 'x' }), /not found|missing|unknown|integrity/i, 'missing start asset refuses honestly');
+      await assert.rejects(() => media.generateFlfVideo({ startAssetId: regA.asset.id, endAssetId: regA.asset.id, prompt: 'x' }), /byte-identical/, 'identical keyframes refused at engine level too');
+      assert.equal(fake.uploads.size, uploadsBefore, 'refusals happen before upload — no orphaned server state');
+    } finally {
+      await ctx.cleanup();
+      await fake.close();
+    }
   }
 });

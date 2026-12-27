@@ -185,9 +185,132 @@ export function compileImg2Video({
 }
 
 /**
+ * compile a canonical wan2.2 fun-inpaint FIRST-LAST-FRAME video workflow (milestone 83) —
+ * directed motion: the operator composes both keyframes, the model interpolates the path
+ * between them. The creative chain deepens again: a generated image and its img2img variation
+ * become start and end — text became pixels became DIRECTED movement.
+ *
+ * The canonical structure is the official ComfyUI wan2.2 5B fun inpaint workflow, oracle-
+ * verified against implementation AND inventory before building:
+ *   * unet is wan2.2_fun_inpaint — the fun family, NOT the ti2v model: the inpaint variant
+ *     is trained for masked-frame conditioning. Using ti2v here would be a silent substitution.
+ *   * WanFunInpaintToVideo is the conditioning node — implementation-verified to delegate
+ *     exactly to WanFirstLastFrameToVideo: start/end frames upscale into the latent geometry,
+ *     VAE-encode, concatenate as concat_latent_image + concat_mask. Conditioning passes
+ *     THROUGH the node (positive in, conditioned positive out) — the structural difference
+ *     from ti2v, where the latent node never touches conditioning.
+ *   * cfg 6 is the template canonical for fun inpaint — ti2v's 5 is a different model's truth.
+ *   * width/height validate at multiples of 16 — the node's own step, NOT ti2v's 32.
+ *   * clip vision enhancement honestly ABSENT: no clip_vision weights exist on the server.
+ *     The core mechanism is VAE-based concatenation — clip vision is optional semantic
+ *     guidance, disclosed as absent rather than faked.
+ *   MOTION HONESTY: the in-between path is hallucinated by the model — there is no physics,
+ *   no guarantee of plausibility. Close keyframes interpolate well; distant ones morph.
+ *   The compiler composes frames; it does not and cannot promise the path between them.
+ */
+export function compileFlfVideo({
+  prompt,
+  negative = '',
+  startImage,
+  endImage,
+  unet = 'wan2.2_fun_inpaint_5B_bf16.safetensors',
+  clip = 'umt5_xxl_fp8_e4m3fn_scaled.safetensors',
+  vae = 'wan2.2_vae.safetensors',
+  width = 640,
+  height = 640,
+  frames = 33,
+  fps = 16,
+  steps = 20,
+  cfg = 6,
+  seed = 0,
+  filenamePrefix = 'uas-flf',
+  audioFile = null,
+} = {}) {
+  const problems = [];
+  if (typeof prompt !== 'string' || !prompt.trim()) problems.push('prompt is required — generation without intent is meaningless');
+  if (typeof prompt === 'string' && prompt.length > TXT2VIDEO_LIMITS.maxPromptChars) problems.push(`prompt is ${prompt.length} chars; cap is ${TXT2VIDEO_LIMITS.maxPromptChars}`);
+  for (const [name, v] of [['unet', unet], ['clip', clip], ['vae', vae]]) {
+    if (typeof v !== 'string' || !/^[\w.-]{1,128}$/.test(v)) problems.push(`${name} must be a simple path-safe model filename — inventory names come from the server, never invented`);
+  }
+  for (const [name, v] of [['width', width], ['height', height]]) {
+    if (!Number.isInteger(v) || v < TXT2VIDEO_LIMITS.minDim || v > TXT2VIDEO_LIMITS.maxDim) problems.push(`${name} must be an integer in [${TXT2VIDEO_LIMITS.minDim}, ${TXT2VIDEO_LIMITS.maxDim}]`);
+    else if (v % 16 !== 0) problems.push(`${name} must be a multiple of 16 — the fun-inpaint node's own step, validated exactly as the server validates`);
+  }
+  if (!Number.isInteger(frames) || frames < TXT2VIDEO_LIMITS.minFrames || frames > TXT2VIDEO_LIMITS.maxFrames) problems.push(`frames must be an integer in [${TXT2VIDEO_LIMITS.minFrames}, ${TXT2VIDEO_LIMITS.maxFrames}]`);
+  else if ((frames - 1) % 4 !== 0) problems.push('frames must be 4n+1 — the temporal VAE structure constraint exactly (5, 9, …, 33, …, 121)');
+  if (!Number.isFinite(fps) || fps < TXT2VIDEO_LIMITS.minFps || fps > TXT2VIDEO_LIMITS.maxFps) problems.push(`fps must be finite in [${TXT2VIDEO_LIMITS.minFps}, ${TXT2VIDEO_LIMITS.maxFps}]`);
+  if (!Number.isInteger(steps) || steps < TXT2VIDEO_LIMITS.minSteps || steps > TXT2VIDEO_LIMITS.maxSteps) problems.push(`steps must be an integer in [${TXT2VIDEO_LIMITS.minSteps}, ${TXT2VIDEO_LIMITS.maxSteps}]`);
+  if (!Number.isFinite(cfg) || cfg < TXT2VIDEO_LIMITS.minCfg || cfg > TXT2VIDEO_LIMITS.maxCfg) problems.push(`cfg must be finite in [${TXT2VIDEO_LIMITS.minCfg}, ${TXT2VIDEO_LIMITS.maxCfg}]`);
+  if (!Number.isInteger(seed) || seed < 0 || seed > Number.MAX_SAFE_INTEGER) problems.push('seed must be a non-negative safe integer — fixed seeds are the reproducibility contract');
+  if (typeof filenamePrefix !== 'string' || !/^[\w.-]{1,64}$/.test(filenamePrefix)) problems.push('filenamePrefix must be a simple path-safe token');
+  for (const [name, v] of [['startImage', startImage], ['endImage', endImage]]) {
+    if (typeof v !== 'string' || !/^[\w.-]{1,160}$/.test(v)) problems.push(`${name} must be the content-addressed upload filename — the engine produces it, never the operator directly`);
+  }
+  if (startImage && endImage && startImage === endImage) problems.push('start and end frames are byte-identical — a static video is honest silence, not directed motion; refused rather than wasted GPU');
+  if (audioFile != null && (typeof audioFile !== 'string' || !/^[\w.-]{1,160}$/.test(audioFile))) problems.push('audioFile must be the content-addressed upload filename when present');
+  if (problems.length) throw fail(problems);
+
+  // canonical node ids — the shared spine stays identical to txt2video/img2video so compiled
+  // graphs diff meaningfully across modes. '12' is the start frame (same semantic role as
+  // img2video's single frame), '14' the end frame, '13' remains the audio input across
+  // every video variant — never reused.
+  const graph = {
+    '1': { class_type: 'UNETLoader', inputs: { unet_name: unet, weight_dtype: 'default' } },
+    '2': { class_type: 'CLIPLoader', inputs: { clip_name: clip, type: 'wan', device: 'default' } },
+    '3': { class_type: 'VAELoader', inputs: { vae_name: vae } },
+    '4': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
+    '5': { class_type: 'CLIPTextEncode', inputs: { text: negative, clip: ['2', 0] } },
+    '6': {
+      class_type: 'WanFunInpaintToVideo',
+      inputs: {
+        positive: ['4', 0], negative: ['5', 0], vae: ['3', 0],
+        width, height, length: frames, batch_size: 1,
+        start_image: ['12', 0], end_image: ['14', 0],
+      },
+    },
+    '7': { class_type: 'ModelSamplingSD3', inputs: { model: ['1', 0], shift: 8 } },
+    '8': {
+      class_type: 'KSampler',
+      inputs: {
+        seed, steps, cfg,
+        sampler_name: 'uni_pc', scheduler: 'simple', denoise: 1,
+        model: ['7', 0], positive: ['6', 0], negative: ['6', 1], latent_image: ['6', 2],
+      },
+    },
+    '9': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+    '10': { class_type: 'CreateVideo', inputs: { images: ['9', 0], fps } },
+    '11': { class_type: 'SaveVideo', inputs: { video: ['10', 0], filename_prefix: filenamePrefix, format: 'auto', codec: 'auto' } },
+    '12': { class_type: 'LoadImage', inputs: { image: startImage } },
+    '14': { class_type: 'LoadImage', inputs: { image: endImage } },
+  };
+  if (audioFile) {
+    graph['10'] = { ...graph['10'], inputs: { ...graph['10'].inputs, audio: ['13', 0] } };
+    graph['13'] = { class_type: 'LoadAudio', inputs: { audio: audioFile } };
+  }
+  return {
+    graph,
+    summary: {
+      unet, clip, vae, width, height, frames, fps, steps, cfg, seed,
+      durationSeconds: frames / fps,
+      promptChars: prompt.length, negativeChars: negative.length,
+      startImage, endImage,
+      mode: 'first-last-frame-video',
+      audioFile: audioFile || null,
+      audioHonesty: audioFile ? 'audio muxed into the container — video duration stays frames/fps exactly; longer audio is cut at the container boundary' : null,
+      sampler: 'uni_pc/simple cfg 6 — wan2.2 fun-inpaint canonical, not a choice',
+      motionHonesty: 'the in-between path is hallucinated by the model — no physics, no plausibility guarantee; close keyframes interpolate, distant ones morph. The compiler composes frames, never the truth between them.',
+      clipVisionHonesty: 'clip-vision semantic guidance absent — no clip_vision weights on the server; the mechanism is VAE-frame concatenation, disclosed rather than faked',
+      dimensionHonesty: 'the server scales both keyframes into the latent geometry internally — output dimensions are the compiled width/height, not the source dimensions',
+      costHonesty: 'video diffusion is minutes-scale even warm on this hardware — the most expensive generation class',
+      structure: 'canonical wan2.2 fun-inpaint flf — unet/umt5-clip/vae/dual-encode/pass-through-conditioning-latent/sd3-sampling/sample/decode/pack/save, no hidden processing',
+    },
+  };
+}
+
+/**
  * verify compile parameters against a live server's own inventory — never invent capabilities.
  */
-export function verifyVideoAgainstInventory({ unet, clip, vae, audioFile = null }, objectInfo) {
+export function verifyVideoAgainstInventory({ unet, clip, vae, audioFile = null, mode = null }, objectInfo) {
   const problems = [];
   const unets = objectInfo?.UNETLoader?.input?.required?.unet_name?.[0];
   if (Array.isArray(unets) && unets.length && !unets.includes(unet)) {
@@ -202,9 +325,13 @@ export function verifyVideoAgainstInventory({ unet, clip, vae, audioFile = null 
     problems.push(`vae '${vae}' not in server inventory — no substitution made, honestly refused`);
   }
   const nodes = objectInfo || {};
-  for (const need of ['Wan22ImageToVideoLatent', 'ModelSamplingSD3', 'CreateVideo', 'SaveVideo']) {
+  // the latent-construction node differs by mode: ti2v/i2v use Wan22ImageToVideoLatent while
+  // flf replaces it with WanFunInpaintToVideo — verify exactly what the compiled graph needs.
+  const latentNode = mode === 'flf' ? 'WanFunInpaintToVideo' : 'Wan22ImageToVideoLatent';
+  for (const need of [latentNode, 'ModelSamplingSD3', 'CreateVideo', 'SaveVideo']) {
     if (!(need in nodes)) problems.push(`server lacks node class ${need} — the canonical wan2.2 graph cannot execute without it, honestly refused`);
   }
+  if (mode === 'flf' && !('WanFunInpaintToVideo' in nodes)) problems.push('server lacks node class WanFunInpaintToVideo — first-last-frame conditioning cannot execute without it, honestly refused');
   if (audioFile && !('LoadAudio' in nodes)) problems.push('server lacks node class LoadAudio — audio muxing cannot execute without it, honestly refused');
   return { ok: problems.length === 0, problems };
 }

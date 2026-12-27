@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { createBody, stepBody, angularMomentum, kineticEnergy, serializeBody, omegaFromMomentum, quatRotate } from './dynamics.js';
 import { sphereSphereToi, spherePlaneToi, sphereSphereImpulse, spherePlaneImpulse, solidSphereInertia, tessellateSphere } from './collision.js';
-import { extractConvex, meshToi, meshPlaneToi, contactFeatures, meshImpulse, meshPlaneImpulse, poseHull } from './meshcontact.js';
+import { extractConvex, meshToi, meshPlaneToi, contactFeatures, meshImpulse, meshPlaneImpulse, poseHull, sphereMeshToi } from './meshcontact.js';
 import { massProperties, parseStl, parseObj, objToTriangles } from '../fabrication/mesh.js';
 
 const MAX_BODIES = 64;
@@ -241,7 +241,30 @@ export class SimulationEngine {
           if (hit && (!best || hit.toi < best.toi)) best = { ...hit, kind: 'plane', a: spheres[i] };
         }
       }
-      // mesh scans — sphere-mesh pairs are honestly outside the seed (capabilities disclose)
+      // sphere-mesh scans — exact closed-form feature quadratics in the mesh-relative frame
+      // (relative acceleration exactly zero in uniform gravity, so the sphere center is
+      // exactly linear there). face/edge/vertex TOIs all closed form — zero iteration.
+      for (const sphere of spheres) {
+        for (const mesh of meshes) {
+          const rotM = quatToMat3(mesh.orientation);
+          const rc0 = [
+            sphere.position[0] - mesh.position[0],
+            sphere.position[1] - mesh.position[1],
+            sphere.position[2] - mesh.position[2],
+          ];
+          const rv = [
+            sphere.velocity[0] - mesh.velocity[0],
+            sphere.velocity[1] - mesh.velocity[1],
+            sphere.velocity[2] - mesh.velocity[2],
+          ];
+          // the mesh frame translates with the mesh — vertices in mesh-local world orientation:
+          // pose relative to the mesh center, not the world origin
+          const posedRel = poseHull(mesh.collisionShape.hull, [0, 0, 0], rotM);
+          const hit = sphereMeshToi(rc0, rv, posedRel, mesh.collisionShape.hull, sphere.collisionShape.radius, remaining);
+          if (hit && (!best || hit.toi < best.toi)) best = { ...hit, kind: 'sphere-mesh', a: sphere, b: mesh };
+        }
+      }
+      // mesh scans — mesh-mesh pairs and mesh-plane
       for (let i = 0; i < meshes.length; i++) {
         const meshA = meshes[i];
         const rotA = quatToMat3(meshA.orientation);
@@ -285,6 +308,45 @@ export class SimulationEngine {
         if (imp) {
           world.bodies.set(reA.id, { ...reA, velocity: [reA.velocity[0] + imp.dvA[0], reA.velocity[1] + imp.dvA[1], reA.velocity[2] + imp.dvA[2]] });
           world.bodies.set(reB.id, { ...reB, velocity: [reB.velocity[0] + imp.dvB[0], reB.velocity[1] + imp.dvB[1], reB.velocity[2] + imp.dvB[2]] });
+        }
+      } else if (best.kind === 'sphere-mesh') {
+        // exact feature contact: normal oriented mesh -> sphere in the mesh-relative frame,
+        // which is world-oriented (translation only) — normals transfer directly.
+        // the sphere is rotation-invariant so frictionless contact never spins it, but the
+        // mesh torques exactly: impulse with full angular coupling on the mesh side.
+        const reS = world.bodies.get(best.a.id);
+        const reM = world.bodies.get(best.b.id);
+        const contactWorld = [
+          best.point[0] + reM.position[0],
+          best.point[1] + reM.position[1],
+          best.point[2] + reM.position[2],
+        ];
+        const omegaS = omegaFromMomentum(reS);
+        const omegaM = omegaFromMomentum(reM);
+        const invS = worldInvInertia(reS);
+        const invM = worldInvInertia(reM);
+        const bodyS = { mass: reS.mass, position: reS.position, velocity: reS.velocity, omega: omegaS, invInertiaWorld: invS };
+        const bodyM = { mass: reM.mass, position: reM.position, velocity: reM.velocity, omega: omegaM, invInertiaWorld: invM };
+        imp = meshImpulse(bodyS, bodyM, contactWorld, best.normal, world.restitution);
+        if (imp) {
+          const newLS = [reS.angularMomentumWorld[0] + imp.deltaLA[0], reS.angularMomentumWorld[1] + imp.deltaLA[1], reS.angularMomentumWorld[2] + imp.deltaLA[2]];
+          const newLM = [reM.angularMomentumWorld[0] + imp.deltaLB[0], reM.angularMomentumWorld[1] + imp.deltaLB[1], reM.angularMomentumWorld[2] + imp.deltaLB[2]];
+          const nextS = {
+            ...reS,
+            velocity: [reS.velocity[0] + imp.deltaVelA[0], reS.velocity[1] + imp.deltaVelA[1], reS.velocity[2] + imp.deltaVelA[2]],
+            angularMomentumWorld: newLS,
+          };
+          const nextM = {
+            ...reM,
+            velocity: [reM.velocity[0] + imp.deltaVelB[0], reM.velocity[1] + imp.deltaVelB[1], reM.velocity[2] + imp.deltaVelB[2]],
+            angularMomentumWorld: newLM,
+          };
+          nextS.angularVelocity = omegaFromMomentum(nextS);
+          nextM.angularVelocity = omegaFromMomentum(nextM);
+          world.bodies.set(nextS.id, nextS);
+          world.bodies.set(nextM.id, nextM);
+          world.contactFeatureKinds = world.contactFeatureKinds || {};
+          world.contactFeatureKinds[`sphere-mesh-${best.feature}`] = (world.contactFeatureKinds[`sphere-mesh-${best.feature}`] || 0) + 1;
         }
       } else if (best.kind === 'mesh-pair' || best.kind === 'mesh-plane') {
         // mesh contact impulse — frictionless with full angular coupling. geometry from the
@@ -558,7 +620,7 @@ export class SimulationEngine {
 
   capabilities() {
     return {
-      boundary: 'sphere + convex-mesh contact — exact closed-form time-of-impact events (mesh-mesh TOI honestly numeric: fixed-iteration bisection on exact SAT predicates, bracket ~1e-14s disclosed; orientation frozen during scan, exact in non-rotating scenarios), frictionless impulse with restitution in (0,1] and full angular coupling (L += r x J exactly); non-convex meshes honestly refused, sphere-mesh pairs pass through (disclosed), no friction, no constraints, no mesh-mesh positional correction; e=0 honestly refused',
+      boundary: 'sphere + convex-mesh contact — exact closed-form time-of-impact events (mesh-mesh TOI honestly numeric: fixed-iteration bisection on exact SAT predicates, bracket ~1e-14s disclosed; orientation frozen during scan, exact in non-rotating scenarios), frictionless impulse with restitution in (0,1] and full angular coupling (L += r x J exactly); non-convex meshes honestly refused, sphere-mesh contact exact since 73 (closed-form feature quadratics — face linear, edge/vertex quadratic, zero iteration), no friction, no constraints, no mesh-mesh positional correction; e=0 honestly refused',
       exactness: 'velocity Verlet translation exact vs the analytic parabola at machine epsilon; angular momentum conserved structurally (never integrated); symmetric-body rotation exact by closed-form exponential composition; asymmetric tumble honestly numeric with energy drift measured and disclosed',
       determinism: 'fixed-step IEEE-double in code-fixed evaluation order — byte-identical trajectories sha256-enforced across independent engines',
       massPropertiesCoupling: 'bodies derive exact inertia from fabrication mesh artifacts (milestone 68 closed-form polyhedral integration), full symmetric tensor with products of inertia first-class',

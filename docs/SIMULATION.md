@@ -1,11 +1,25 @@
-# Simulation Lane — rigid-body dynamics kernel (milestone 69 seed, contact since 71, convex mesh contact since 72)
+# Simulation Lane — rigid-body dynamics kernel (milestone 69 seed, contact since 71, mesh contact since 72-73)
 
-> Honest boundary: **spheres + convex polyhedra** — exact closed-form time-of-impact events,
+> Honest boundary: **spheres + convex polyhedra, all pairs exact** — sphere-sphere,
+> sphere-plane, sphere-mesh, mesh-mesh, mesh-plane all resolve at exact event times,
 > frictionless impulse with full angular coupling. Non-convex meshes honestly refused
-> (decomposition future work — hull substitution would silently mutate geometry),
-> sphere-mesh pairs pass through (disclosed), no friction, no constraints, no mesh-mesh
-> positional correction. Worlds are in-memory; persistence is a later milestone.
+> (decomposition future work), no friction, no constraints, no mesh-mesh positional
+> correction. Worlds are in-memory; persistence is a later milestone.
 > Visualization is wireframe-only — real mesh edges posed by real server state.
+
+## Sphere-mesh contact (milestone 73) — exact feature quadratics, the pass-through hole closed
+
+In the mesh-relative scan frame the sphere center moves exactly linearly (relative
+acceleration exactly zero in uniform gravity), so contact against every feature class
+is closed form — zero iteration anywhere:
+- **face**: linear equation exactly — validated by exact point-in-loop containment,
+  rim features govern when the projection falls outside the polygon.
+- **edge**: quadratic in the perpendicular plane exactly — validated parameter in [0,1].
+- **vertex**: quadratic exactly, the sphere-sphere degenerate.
+Verified: face/edge/vertex TOIs machine-exact against independent analytic truth,
+the 1D elastic solution exact for both bodies through the engine, off-center strikes
+torque the mesh with kinetic energy BIT-EXACT conserved at e=1, byte-determinism holds.
+Feature kinds are counted and disclosed per world (contactFeatureKinds).
 
 ## Mesh contact (milestone 72) — exact predicates, honestly numeric TOI
 

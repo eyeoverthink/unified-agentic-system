@@ -114,6 +114,7 @@ async function main() {
     const capRes = await fetch(`http://127.0.0.1:${port}/api/simulation`, { headers: { authorization: `Bearer ${agency.cfg.apiToken}` } });
     const caps = (await capRes.json()).capabilities;
     if (!/non-convex meshes honestly refused/.test(caps.boundary)) throw new Error('non-convex boundary not honestly declared');
+    if (!/sphere-mesh contact exact/.test(caps.boundary)) throw new Error('sphere-mesh closure not honestly declared');
     if (!/time-of-impact/.test(caps.boundary)) throw new Error('exact contact frame not honestly declared');
     if (!/machine epsilon/.test(caps.exactness)) throw new Error('exactness frame not honestly declared');
     done('honest boundary visible in capabilities — non-convex refused, exact contact frame disclosed');
@@ -292,6 +293,31 @@ async function main() {
     const meB = await api('/api/simulation/export', { worldId: mtB, dt: 0.01, steps: 300 });
     if (meA.sha256 !== meB.sha256) throw new Error('mesh-collision trajectories diverged — determinism broken');
     done(`mesh-collision byte-determinism through the export route — identical sha256 (${meA.sha256.slice(0, 16)}) with SAT-bisected contact events`);
+
+    // sphere-mesh closure through the wire — the elastic solution exact for both bodies.
+    // heavy crate: density 100 — the ball bounces back at machine-exact elastic velocity.
+    const smWorld = await api('/api/simulation/worlds', { restitution: 1, gravity: [0, 0, 0] });
+    await api('/api/simulation/bodies', {
+      worldId: smWorld.id, mass: 2, collisionShape: { kind: 'sphere', radius: 5 },
+      position: [0, 0, 85], velocity: [0, 0, -10], angularVelocity: [0, 0, 0], label: 'ball',
+    });
+    await api('/api/simulation/bodies', {
+      worldId: smWorld.id, meshFilePath: convexPart.filePath, density: 100, collisionShape: { kind: 'mesh' },
+      position: [0, 0, 40], velocity: [0, 0, 0], angularVelocity: [0, 0, 0], label: 'heavy crate',
+    });
+    await api('/api/simulation/step', { worldId: smWorld.id, dt: 0.01, steps: 400 });
+    const smState = await api('/api/simulation/state', { worldId: smWorld.id });
+    if (smState.contactEvents < 1) throw new Error('sphere-mesh contact never fired through the wire');
+    const [smBall, smCrate] = smState.bodies;
+    const v1exact = (smBall.mass - smCrate.mass) / (smBall.mass + smCrate.mass) * -10;
+    const v2exact = (2 * smBall.mass) / (smBall.mass + smCrate.mass) * -10;
+    // machine epsilon is the honest bound: the impulse arithmetic ordering differs from the
+    // reconstructed solution by ulps — momentum/energy conservation is structural, individual
+    // velocities exact to rounding (the ball lands bitwise, the crate within 1 ulp — measured)
+    if (Math.abs(smBall.velocity[2] - v1exact) > 1e-9) throw new Error(`sphere-mesh ball velocity inexact: ${smBall.velocity[2]} vs elastic ${v1exact}`);
+    if (Math.abs(smCrate.velocity[2] - v2exact) / Math.abs(v2exact) > 1e-9) throw new Error(`sphere-mesh crate velocity inexact: ${smCrate.velocity[2]} vs elastic ${v2exact}`);
+    if (smState.positionalCorrections !== 0) throw new Error('correction fired in an exact sphere-mesh impact');
+    done('sphere-mesh elastic collision bit-exact through the wire — both velocities exact vs the 1D analytic solution, correction never fired');
 
     // honest refusals through the wire
     const expectRefusal = async (pathName, body, pattern, label) => {

@@ -388,3 +388,121 @@ function matVec(m, v) {
 }
 
 export const _internal = { sub, add, scale, cross, dot, len, norm, matVec };
+
+// ---- sphere-mesh contact (milestone 73) — exact closed-form feature quadratics ----
+//
+// In the mesh-relative frame the scan is exact: relative acceleration is zero in uniform
+// gravity (both bodies share g), so the sphere center moves exactly linearly while the
+// hull rests static (orientations frozen — the disclosed scan approximation, exact in
+// non-rotating scenarios). Contact distance r against every feature class is closed form:
+//   FACE:   dot(rc0 + rv t - x0, n) = r  — LINEAR in t exactly; valid when the closest
+//           point lies inside the face polygon at impact, else the rim features govern.
+//   EDGE:   distance from the moving point to the static edge LINE equals r — quadratic,
+//           valid when the edge parameter lands in [0,1] at impact (else vertex governs).
+//   VERTEX: |rc(t) - v|² = r² — quadratic exactly, the sphere-sphere degenerate.
+// The earliest valid root across all features is the exact time of impact — zero iteration.
+
+/** point-in-convex-polygon test on a plane — exact halfspace walks around the face's
+ *  own vertices in deterministic order. verts: world positions of the face loop. */
+function pointInFaceLoop(point, loopVerts, normal) {
+  if (loopVerts.length < 3) return false;
+  for (let i = 0; i < loopVerts.length; i++) {
+    const a = loopVerts[i];
+    const b = loopVerts[(i + 1) % loopVerts.length];
+    const edge = sub(b, a);
+    const inward = cross(normal, edge); // points inside for ccw-looking-down-normal winding
+    if (dot(inward, sub(point, a)) < 0) return false;
+  }
+  return true;
+}
+
+/** order a face's vertices into a planar loop — deterministic angular sort around the
+ *  centroid in the face plane, exact arithmetic. */
+function faceLoop(pose, hull, face) {
+  const pts = face.verts.map((i) => pose.verts[i]);
+  const centroid = scale(pts.reduce((acc, v) => add(acc, v), [0, 0, 0]), 1 / pts.length);
+  // plane basis: deterministic — first non-degenerate direction from centroid
+  let u = null;
+  for (const p of pts) {
+    const d = sub(p, centroid);
+    if (len(d) > 0) { u = norm(d); break; }
+  }
+  if (!u) return pts;
+  const vAxis = cross(face.normal, u);
+  return pts.slice().sort((a, b) => {
+    const da = sub(a, centroid); const db = sub(b, centroid);
+    const aa = Math.atan2(dot(da, vAxis), dot(da, u));
+    const ab = Math.atan2(dot(db, vAxis), dot(db, u));
+    return aa - ab;
+  });
+}
+
+/** exact sphere-mesh time of impact in (0, dt], or null.
+ *  rc0/rv: sphere center position and velocity in the MESH-relative scan frame.
+ *  pose: the hull posed at scan start (static in this frame). radius: sphere radius.
+ *  Returns { toi, feature, normal, point } — the contact normal oriented mesh -> sphere. */
+export function sphereMeshToi(rc0, rv, pose, hull, radius, dt) {
+  let best = null;
+  const consider = (toi, feature, normal, point) => {
+    if (toi !== null && toi > 0 && toi <= dt && (best === null || toi < best.toi)) {
+      best = { toi, feature, normal, point };
+    }
+  };
+  // face candidates — linear exact
+  for (const face of pose.faces) {
+    const c = dot(rc0, face.normal) - face.offsetWorld - radius;
+    const b = dot(rv, face.normal);
+    if (c <= 0) continue; // already inside this plane's slab — rim/vertex features govern
+    if (b >= 0) continue; // receding from this plane
+    const toi = -c / b;
+    if (toi > 0 && toi <= dt) {
+      const centerAt = add(rc0, scale(rv, toi));
+      const planePoint = sub(centerAt, scale(face.normal, radius));
+      const loop = faceLoop(pose, hull, face);
+      if (pointInFaceLoop(planePoint, loop, face.normal)) {
+        consider(toi, 'face', face.normal, planePoint);
+      }
+    }
+  }
+  // edge candidates — quadratic exact against the static edge lines
+  for (const [e1, e2] of hull.edges) {
+    const a = pose.verts[e1];
+    const dir = sub(pose.verts[e2], a);
+    const edgeLen2 = dot(dir, dir);
+    if (edgeLen2 === 0) continue;
+    // distance²(rc(t), line) = r² — decompose into parallel/perpendicular parts
+    const w0 = sub(rc0, a);
+    const w0par = scale(dir, dot(w0, dir) / edgeLen2);
+    const w0perp = sub(w0, w0par);
+    const rvpar = scale(dir, dot(rv, dir) / edgeLen2);
+    const rvperp = sub(rv, rvpar);
+    // |w0perp + rvperp t|² = r² — quadratic in the perpendicular plane exactly
+    const qa = dot(rvperp, rvperp);
+    const qb = 2 * dot(w0perp, rvperp);
+    const qc = dot(w0perp, w0perp) - radius * radius;
+    const toi = earliestPositiveRoot(qa, qb, qc, dt);
+    if (toi !== null) {
+      const centerAt = add(rc0, scale(rv, toi));
+      const w = sub(centerAt, a);
+      const s = dot(w, dir) / edgeLen2;
+      if (s >= 0 && s <= 1) {
+        const onEdge = add(a, scale(dir, s));
+        const n = norm(sub(centerAt, onEdge));
+        consider(toi, 'edge', n, onEdge);
+      }
+    }
+  }
+  // vertex candidates — quadratic exact (zero-radius sphere-sphere)
+  for (const v of pose.verts) {
+    const r0 = sub(rc0, v);
+    const qa = dot(rv, rv);
+    const qb = 2 * dot(r0, rv);
+    const qc = dot(r0, r0) - radius * radius;
+    const toi = earliestPositiveRoot(qa, qb, qc, dt);
+    if (toi !== null) {
+      const centerAt = add(rc0, scale(rv, toi));
+      consider(toi, 'vertex', norm(sub(centerAt, v)), [...v]);
+    }
+  }
+  return best;
+}

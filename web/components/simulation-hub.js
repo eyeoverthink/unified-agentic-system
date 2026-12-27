@@ -105,7 +105,7 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
     <div class="hub">
       <h2>Simulation</h2>
       <p class="honesty">rigid-body dynamics — sphere + convex-mesh contact: <strong>exact closed-form time-of-impact events, frictionless impulse with angular coupling</strong>;
-      non-convex meshes refused, sphere-mesh pairs pass through, no friction/constraints, resting contact is the honest positional-correction boundary.
+      non-convex meshes refused, sphere-mesh contact exact, no friction/constraints, resting contact is the honest positional-correction boundary.
       translation exact against the analytic parabola, angular momentum conserved structurally,
       asymmetric tumble honestly numeric (energy drift measured). the wireframe is the real mesh
       posed by real server-side simulation state — fixed world extent, pixel positions analytic.</p>

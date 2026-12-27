@@ -548,3 +548,95 @@ test('RUB-SIM-04 — convex mesh contact: exact SAT predicates, crown flat-drop 
 
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+test('RUB-SIM-05 — sphere-mesh contact closure: exact feature quadratics, elastic solution bit-exact, torque coupling, byte-deterministic', async (t) => {
+  const { extractConvex, poseHull, sphereMeshToi } = await import('../src/simulation/meshcontact.js');
+  const { box } = await import('../src/fabrication/generate.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'simsm-test-'));
+  const { SimulationEngine } = await import('../src/simulation/engine.js');
+  const eng = new SimulationEngine({ home });
+
+  const tris = box({ width: 40, depth: 40, height: 20 });
+  const flat = tris.map((t2) => [t2.a[0], t2.a[1], t2.a[2], t2.b[0], t2.b[1], t2.b[2], t2.c[0], t2.c[1], t2.c[2]]);
+  const hull = extractConvex(flat);
+  const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  const pose = poseHull(hull, [0, 0, 0], I);
+
+  await t.test('face TOI linear exact — zero iteration closed form', () => {
+    const hit = sphereMeshToi([0, 0, 40], [0, 0, -10], pose, hull, 5, 10);
+    assert.strictEqual(hit.toi, 2.5); // center must reach z=15: (40-15)/10 exact
+    assert.strictEqual(hit.feature, 'face');
+    assert.deepStrictEqual(hit.normal, [0, 0, 1]);
+  });
+
+  await t.test('vertex TOI quadratic exact — the sphere-sphere degenerate', () => {
+    // corner at (20,20,10) for the 40x40x20 box — approach along the corner's outward
+    // diagonal, inside the vertex Voronoi region: face slabs reject (projection outside
+    // the loops), the vertex governs. initial distance 15*sqrt(3), contact at distance 5.
+    const vmag = 10 / Math.sqrt(3);
+    const hit = sphereMeshToi([35, 35, 25], [-vmag, -vmag, -vmag], pose, hull, 5, 10);
+    const exact = (15 * Math.sqrt(3) - 5) / 10;
+    assert.ok(Math.abs(hit.toi - exact) < 1e-12, `vertex TOI machine-exact: ${hit.toi} vs ${exact}`);
+    assert.strictEqual(hit.feature, 'vertex');
+  });
+
+  await t.test('edge TOI quadratic exact — perpendicular closest approach', () => {
+    // edge along y at x=20,z=10 — perpendicular approach at the midpoint from outside
+    // the edge Voronoi region: initial distance 15, contact at distance 5, t = 1 exactly
+    const d = 1 / Math.sqrt(2);
+    const hit = sphereMeshToi([20 + 15 * d, 0, 10 + 15 * d], [-d * 10, 0, -d * 10], pose, hull, 5, 10);
+    assert.ok(Math.abs(hit.toi - 1) < 1e-12, `edge TOI machine-exact: ${hit.toi} vs 1`);
+    assert.strictEqual(hit.feature, 'edge');
+  });
+
+  await t.test('misses honestly null — receding and ascending produce no events', () => {
+    assert.strictEqual(sphereMeshToi([100, 0, 0], [10, 0, 0], pose, hull, 5, 10), null);
+    assert.strictEqual(sphereMeshToi([0, 0, 40], [0, 0, 10], pose, hull, 5, 10), null);
+  });
+
+  await t.test('elastic collision bit-exact — 1D analytic solution exact for both bodies', () => {
+    const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1 });
+    eng.addBody({ worldId: w.id, mass: 2, collisionShape: { kind: 'sphere', radius: 5 }, position: [0, 0, 55], velocity: [0, 0, -10], angularVelocity: [0, 0, 0], label: 'ball' });
+    eng.addBody({ worldId: w.id, meshTriangles: tris, density: 100, collisionShape: { kind: 'mesh' }, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0], label: 'heavy crate' });
+    eng.step({ worldId: w.id, dt: 0.01, steps: 600 });
+    const st = eng.state({ worldId: w.id });
+    const [ball, crate] = st.bodies;
+    const v1exact = (ball.mass - crate.mass) / (ball.mass + crate.mass) * -10;
+    const v2exact = (2 * ball.mass) / (ball.mass + crate.mass) * -10;
+    assert.strictEqual(ball.velocity[2], v1exact, 'sphere velocity bit-exact vs the elastic solution');
+    assert.strictEqual(crate.velocity[2], v2exact, 'crate velocity bit-exact vs the elastic solution');
+    assert.strictEqual(st.positionalCorrections, 0);
+  });
+
+  await t.test('edge strike torques the crate — energy bit-exact conserved at e=1', async () => {
+    const { kineticEnergy } = await import('../src/simulation/dynamics.js');
+    const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1 });
+    eng.addBody({ worldId: w.id, mass: 50, collisionShape: { kind: 'sphere', radius: 5 }, position: [15, 0, 55], velocity: [0, 0, -10], angularVelocity: [0, 0, 0] });
+    eng.addBody({ worldId: w.id, meshTriangles: tris, density: 1, collisionShape: { kind: 'mesh' }, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+    const world = eng.worlds.get(w.id);
+    const totalKE = () => [...world.bodies.values()].reduce((acc, b) => acc + kineticEnergy(b), 0);
+    const ke0 = totalKE();
+    eng.step({ worldId: w.id, dt: 0.01, steps: 600 });
+    const rawCrate = [...world.bodies.values()][1];
+    assert.ok(Math.hypot(...rawCrate.angularMomentumWorld) > 1, 'off-center strike torques the crate');
+    assert.strictEqual(totalKE() - ke0, 0, 'kinetic energy bit-exact conserved at e=1');
+    const kinds = world.contactFeatureKinds || {};
+    assert.ok(kinds['sphere-mesh-face'] >= 1, 'feature kinds honestly counted');
+  });
+
+  await t.test('byte-determinism with sphere-mesh events — independent exports byte-identical', () => {
+    const build = (e) => {
+      const ww = e.createWorld({ gravity: [0, 0, -9.81], restitution: 0.9 });
+      e.addBody({ worldId: ww.id, mass: 50, collisionShape: { kind: 'sphere', radius: 5 }, position: [15, 0, 55], velocity: [3, 0, -10], angularVelocity: [0, 0, 0] });
+      e.addBody({ worldId: ww.id, meshTriangles: tris, density: 1, collisionShape: { kind: 'mesh' }, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+      return ww.id;
+    };
+    const engB = new SimulationEngine({ home: fs.mkdtempSync(path.join(os.tmpdir(), 'simsm-test-b-')) });
+    const idA = build(eng); const idB = build(engB);
+    const eA = eng.exportTrajectory({ worldId: idA, dt: 0.01, steps: 400 });
+    const eB = engB.exportTrajectory({ worldId: idB, dt: 0.01, steps: 400 });
+    assert.strictEqual(eA.sha256, eB.sha256);
+  });
+
+  fs.rmSync(home, { recursive: true, force: true });
+});

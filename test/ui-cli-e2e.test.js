@@ -407,7 +407,7 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
       const simEl = shim.makeEl('div');
       sim.renderSimulationHub(simEl, { state: stubState, api: stubApi, onRefresh: () => {} });
       assert.match(simEl.innerHTML, /Simulation/);
-      assert.match(simEl.innerHTML, /no mesh contact/);
+      assert.match(simEl.innerHTML, /non-convex meshes refused/);
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;

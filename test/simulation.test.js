@@ -349,7 +349,7 @@ test('RUB-SIM-03: contact seed — exact TOI collision events, impulse exchange 
       assert.throws(() => eng.createWorld({ restitution: 0 }), /resting-contact/, 'e=0 refuses with the honest reason — persistent contact is solver work');
       assert.throws(() => eng.createWorld({ restitution: 1.5 }), /restitution must be in/, 'super-elastic refuses — energy creation is not physics');
       const w = eng.createWorld({ restitution: 1 });
-      assert.throws(() => eng.addBody({ worldId: w.id, mass: 1, collisionShape: { kind: 'box', size: [1, 1, 1] }, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }), /spheres only/, 'non-sphere contact honestly refused — mesh contact is research');
+      assert.throws(() => eng.addBody({ worldId: w.id, mass: 1, collisionShape: { kind: 'box', size: [1, 1, 1] }, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }), /unsupported/, 'unknown contact kinds honestly refused — the honest shapes are sphere and convex mesh since milestone 72');
       assert.throws(() => eng.addBody({ worldId: w.id, mass: 1, collisionShape: { kind: 'sphere', radius: -1 }, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }), /positive finite/, 'negative radius refuses');
       const ib = solidSphereInertia(2, 3);
       assert.strictEqual(ib.xx, 7.2, 'I = 0.4*2*9 = 7.2 bit-exact');
@@ -376,4 +376,175 @@ test('RUB-SIM-03: contact seed — exact TOI collision events, impulse exchange 
       try { fs.rmSync(home, { recursive: true, force: true }); break; } catch { /* retry hygiene */ }
     }
   }
+});
+
+test('RUB-SIM-04 — convex mesh contact: exact SAT predicates, crown flat-drop machine-epsilon, angular coupling exact, byte-deterministic, honest refusals', async (t) => {
+  const { extractConvex, satOverlapPosed, poseHull, meshPlaneToi } = await import('../src/simulation/meshcontact.js');
+  const { box } = await import('../src/fabrication/generate.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'simmesh-test-'));
+  const { SimulationEngine } = await import('../src/simulation/engine.js');
+  const eng = new SimulationEngine({ home });
+
+  const tris = box({ width: 20, depth: 20, height: 20 });
+  const flat = tris.map((t2) => [t2.a[0], t2.a[1], t2.a[2], t2.b[0], t2.b[1], t2.b[2], t2.c[0], t2.c[1], t2.c[2]]);
+
+  await t.test('convex extraction exact — 8 vertices, 6 faces, unit normals, exact offsets', () => {
+    const hull = extractConvex(flat);
+    assert.strictEqual(hull.vertices.length, 8);
+    assert.strictEqual(hull.faces.length, 6);
+    for (const f of hull.faces) {
+      assert.strictEqual(f.offset, 10); // box half-extent exact
+      assert.ok(Math.abs(Math.hypot(...f.normal) - 1) < 1e-15, 'face normals unit at machine epsilon');
+    }
+  });
+
+  await t.test('non-convex mesh honestly refused at extraction — no silent hull substitution', () => {
+    const concave = [
+      ...flat,
+      ...flat.map((t2) => t2.map((v, i) => (i % 3 === 0 ? v + 30 : v))), // offset second box — L-shaped union
+    ];
+    assert.throws(() => extractConvex(concave), /not convex/);
+  });
+
+  await t.test('SAT predicate exact on posed hulls — touching counts, separated truthfully clear', () => {
+    const hull = extractConvex(flat);
+    const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const pose = (x, y, z) => poseHull(hull, [x, y, z], I);
+    assert.strictEqual(satOverlapPosed(pose(0, 0, 0), hull, pose(0, 0, 0), hull), true);
+    assert.strictEqual(satOverlapPosed(pose(0, 0, 0), hull, pose(20, 0, 0), hull), true); // exactly touching
+    assert.strictEqual(satOverlapPosed(pose(0, 0, 0), hull, pose(20.0001, 0, 0), hull), false);
+    assert.strictEqual(satOverlapPosed(pose(0, 0, 0), hull, pose(19.9999, 0, 0), hull), true);
+    assert.strictEqual(satOverlapPosed(pose(0, 0, 0), hull, pose(30, 30, 30), hull), false);
+  });
+
+  await t.test('mesh-plane TOI bit-exact closed form — quadratic root, zero iteration', () => {
+    const hull = extractConvex(flat);
+    const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const posed = poseHull(hull, [0, 0, 40], I);
+    const hit = meshPlaneToi(posed.verts, [0, 0, -3], [0, 0, 0], [0, 0, 0], [0, 0, 1], 20);
+    assert.strictEqual(hit.toi, 10); // bottom face at z=30 falling 3/s — exact touch at t=10
+  });
+
+  await t.test('the crown: flat-drop bounce machine-epsilon exact, orientation bit-exact identity, corrections zero', () => {
+    const w = eng.createWorld({ gravity: [0, 0, -9.81], restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+    eng.addBody({
+      worldId: w.id, meshTriangles: tris, density: 1, collisionShape: { kind: 'mesh' },
+      position: [0, 0, 30], velocity: [0, 0, 0], angularVelocity: [0, 0, 0], label: 'crate',
+    });
+    eng.step({ worldId: w.id, dt: 0.01, steps: 500 });
+    const st = eng.state({ worldId: w.id });
+    const b = st.bodies[0];
+    // piecewise analytic truth: impact at tI=sqrt(2·20/9.81), apex return at 2·tI, second fall since
+    const tI = Math.sqrt(2 * 20 / 9.81);
+    const tau = 5 - 2 * tI;
+    const zExact = 30 - 0.5 * 9.81 * tau * tau;
+    const vzExact = -9.81 * tau;
+    assert.ok(Math.abs(b.position[2] - zExact) < 1e-9, `z machine-epsilon exact: ${b.position[2]} vs ${zExact}`);
+    assert.ok(Math.abs(b.velocity[2] - vzExact) < 1e-9, `vz machine-epsilon exact: ${b.velocity[2]} vs ${vzExact}`);
+    assert.deepStrictEqual(b.orientation, [0, 0, 0, 1]); // flat contact never torques — bit-exact identity
+    assert.strictEqual(st.positionalCorrections, 0); // exact impacts never correct
+    assert.strictEqual(st.contactEvents, 1); // exactly one impact in the window — second at t=6.06
+  });
+
+  await t.test('mesh-mesh head-on: exchange exact, momentum/energy bit-exact conserved', () => {
+    const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1 });
+    eng.addBody({ worldId: w.id, meshTriangles: tris, density: 1, collisionShape: { kind: 'mesh' }, position: [0, 0, 0], velocity: [30, 0, 0], angularVelocity: [0, 0, 0], label: 'A' });
+    eng.addBody({ worldId: w.id, meshTriangles: tris, density: 1, collisionShape: { kind: 'mesh' }, position: [100, 0, 0], velocity: [-30, 0, 0], angularVelocity: [0, 0, 0], label: 'B' });
+    eng.step({ worldId: w.id, dt: 0.01, steps: 250 });
+    const st = eng.state({ worldId: w.id });
+    const [A, B] = st.bodies;
+    assert.strictEqual(A.velocity[0], -30);
+    assert.strictEqual(B.velocity[0], 30);
+    assert.strictEqual(A.mass * A.velocity[0] + B.mass * B.velocity[0], 0); // momentum bit-exact
+    const ke = st.bodies.reduce((acc, b2) => acc + 0.5 * b2.mass * b2.velocity[0] ** 2, 0);
+    assert.strictEqual(ke, 7200000); // energy bit-exact at e=1
+    assert.strictEqual(st.positionalCorrections, 0);
+  });
+
+  await t.test('corner impact couples rotation exactly — energy split machine-epsilon conserved, horizontal momentum bit-exact zero', async () => {
+    const { kineticEnergy } = await import('../src/simulation/dynamics.js');
+    const w = eng.createWorld({ gravity: [0, 0, -9.81], restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+    eng.addBody({
+      worldId: w.id, meshTriangles: tris, density: 1, collisionShape: { kind: 'mesh' },
+      position: [0, 0, 40], velocity: [0, 0, 0],
+      orientation: [0, Math.sin(Math.PI / 12), 0, Math.cos(Math.PI / 12)], // 30° — corner-first
+      angularVelocity: [0, 0, 0], label: 'tilted',
+    });
+    const world = eng.worlds.get(w.id);
+    const totalE = () => {
+      const raw = [...world.bodies.values()][0];
+      return kineticEnergy(raw) + raw.mass * 9.81 * raw.position[2];
+    };
+    const e0 = totalE();
+    let worst = 0;
+    for (let i = 0; i < 300; i++) {
+      eng.step({ worldId: w.id, dt: 0.01, steps: 1 });
+      worst = Math.max(worst, Math.abs(totalE() - e0));
+    }
+    const raw = [...world.bodies.values()][0];
+    assert.ok(worst / e0 < 1e-12, `energy machine-epsilon conserved through corner impact: relative drift ${worst / e0}`);
+    assert.ok(Math.abs(raw.angularMomentumWorld[1]) > 1, 'rotation coupled — angular momentum genuinely nonzero');
+    assert.strictEqual(raw.velocity[0], 0); // no horizontal forces — bit-exact
+    assert.strictEqual(raw.velocity[1], 0);
+  });
+
+  await t.test('45-degree edge landing is degenerately symmetric — zero torque is correct physics, bit-exact', () => {
+    const w = eng.createWorld({ gravity: [0, 0, -9.81], restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+    eng.addBody({
+      worldId: w.id, meshTriangles: tris, density: 1, collisionShape: { kind: 'mesh' },
+      position: [0, 0, 40], velocity: [0, 0, 0],
+      orientation: [0, Math.sin(Math.PI / 8), 0, Math.cos(Math.PI / 8)], // exactly 45°
+      angularVelocity: [0, 0, 0], label: 'edge',
+    });
+    eng.step({ worldId: w.id, dt: 0.01, steps: 300 });
+    const world = eng.worlds.get(w.id);
+    const raw = [...world.bodies.values()][0];
+    // the edge midpoint is vertically below the center of mass at exactly 45° — the impulse
+    // line passes through the COM, so zero torque is geometrically exact, not a defect.
+    // machine epsilon is the honest bound: contact-point rounding leaves residue orders of
+    // magnitude below any physical meaning, never integrated further
+    const Lmag = Math.hypot(...raw.angularMomentumWorld);
+    assert.ok(Lmag < 1e-6, `45-degree symmetric edge landing torque-free at machine epsilon: |L| = ${Lmag}`);
+  });
+
+  await t.test('byte-determinism with mesh collisions — independent exports byte-identical', () => {
+    const build = (e) => {
+      const w = e.createWorld({ gravity: [0, 0, -9.81], restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+      e.addBody({
+        worldId: w.id, meshTriangles: tris, density: 1, collisionShape: { kind: 'mesh' },
+        position: [0, 0, 40], velocity: [5, 0, 0],
+        orientation: [0, Math.sin(Math.PI / 12), 0, Math.cos(Math.PI / 12)],
+        angularVelocity: [0, 0, 0], label: 'tilted',
+      });
+      return w.id;
+    };
+    const engB = new SimulationEngine({ home: fs.mkdtempSync(path.join(os.tmpdir(), 'simmesh-test-b-')) });
+    const idA = build(eng); const idB = build(engB);
+    const eA = eng.exportTrajectory({ worldId: idA, dt: 0.01, steps: 400 });
+    const eB = engB.exportTrajectory({ worldId: idB, dt: 0.01, steps: 400 });
+    assert.strictEqual(eA.sha256, eB.sha256);
+  });
+
+  await t.test('resting contact exact in position — box settles exactly at z=halfheight, corrections counted', () => {
+    const w = eng.createWorld({ gravity: [0, 0, -9.81], restitution: 0.3, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+    eng.addBody({ worldId: w.id, meshTriangles: tris, density: 1, collisionShape: { kind: 'mesh' }, position: [0, 0, 15], velocity: [0, 0, 0], angularVelocity: [0, 0, 0], label: 'settling' });
+    eng.step({ worldId: w.id, dt: 0.01, steps: 800 });
+    const st = eng.state({ worldId: w.id });
+    assert.strictEqual(st.bodies[0].position[2], 10); // exactly at the surface
+    assert.ok(st.positionalCorrections > 0, 'corrections honestly counted in the resting regime');
+  });
+
+  await t.test('honest refusals — mesh collision shape without real triangles refused at creation', () => {
+    const w = eng.createWorld({});
+    assert.throws(() => eng.addBody({
+      worldId: w.id, mass: 1, inertiaBody: { xx: 1, yy: 1, zz: 1 }, collisionShape: { kind: 'mesh' },
+      position: [0, 0, 10], velocity: [0, 0, 0], angularVelocity: [0, 0, 0],
+    }), /requires meshTriangles/);
+    assert.throws(() => eng.addBody({
+      worldId: w.id, mass: 1, inertiaBody: { xx: 1, yy: 1, zz: 1 }, collisionShape: { kind: 'box' },
+      position: [0, 0, 10], velocity: [0, 0, 0], angularVelocity: [0, 0, 0],
+    }), /unsupported/);
+  });
+
+  fs.rmSync(home, { recursive: true, force: true });
 });

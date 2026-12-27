@@ -3,8 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { createBody, stepBody, angularMomentum, kineticEnergy, serializeBody } from './dynamics.js';
+import { createBody, stepBody, angularMomentum, kineticEnergy, serializeBody, omegaFromMomentum, quatRotate } from './dynamics.js';
 import { sphereSphereToi, spherePlaneToi, sphereSphereImpulse, spherePlaneImpulse, solidSphereInertia, tessellateSphere } from './collision.js';
+import { extractConvex, meshToi, meshPlaneToi, contactFeatures, meshImpulse, meshPlaneImpulse, poseHull } from './meshcontact.js';
 import { massProperties, parseStl, parseObj, objToTriangles } from '../fabrication/mesh.js';
 
 const MAX_BODIES = 64;
@@ -15,6 +16,40 @@ const MAX_CONTACT_EVENTS_PER_STEP = 64;
 
 function newId(prefix) {
   return `${prefix}-${randomUUID().slice(0, 8)}`;
+}
+
+/** quaternion -> flat row-major rotation matrix: columns are the rotated basis vectors. */
+function quatToMat3(q) {
+  const c0 = quatRotate(q, [1, 0, 0]);
+  const c1 = quatRotate(q, [0, 1, 0]);
+  const c2 = quatRotate(q, [0, 0, 1]);
+  return [c0[0], c1[0], c2[0], c0[1], c1[1], c2[1], c0[2], c1[2], c2[2]];
+}
+
+function matMul3(a, b) {
+  const out = new Array(9);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      out[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+    }
+  }
+  return out;
+}
+
+function transpose3(m) {
+  return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+}
+
+/** world-frame inverse inertia R·Ibody^-1·R^T as flat row-major 3x3 — exact given orientation. */
+function worldInvInertia(body) {
+  const inv = body.inverseInertiaBody;
+  const ib = [
+    inv.xx, inv.xy, inv.zx,
+    inv.xy, inv.yy, inv.yz,
+    inv.zx, inv.yz, inv.zz,
+  ];
+  const R = quatToMat3(body.orientation);
+  return matMul3(matMul3(R, ib), transpose3(R));
 }
 
 export class SimulationEngine {
@@ -61,11 +96,15 @@ export class SimulationEngine {
     const world = this.#world(worldId);
     if (world.bodies.size >= MAX_BODIES) throw new Error(`world body cap (${MAX_BODIES}) — the seed is small on purpose`);
     if (collisionShape != null) {
-      if (collisionShape.kind !== 'sphere') throw new Error(`collision shape '${collisionShape.kind}' unsupported — spheres only; mesh contact is GJK/EPA research, honestly not a seed`);
-      if (!Number.isFinite(collisionShape.radius) || collisionShape.radius <= 0) throw new Error('sphere collision radius must be positive finite');
-      collisionShape = { kind: 'sphere', radius: collisionShape.radius };
-      // exact derivation convenience: a solid sphere's inertia is closed-form — offer it when the caller gives mass without inertia
-      if (mass !== undefined && inertiaBody == null && !meshTriangles && !meshFilePath) inertiaBody = solidSphereInertia(mass, collisionShape.radius);
+      if (collisionShape.kind !== 'sphere' && collisionShape.kind !== 'mesh') {
+        throw new Error(`collision shape '${collisionShape.kind}' unsupported — 'sphere' or 'mesh' only; non-convex decomposition and sphere-mesh pairs are honestly out of the seed`);
+      }
+      if (collisionShape.kind === 'sphere') {
+        if (!Number.isFinite(collisionShape.radius) || collisionShape.radius <= 0) throw new Error('sphere collision radius must be positive finite');
+        collisionShape = { kind: 'sphere', radius: collisionShape.radius };
+        // exact derivation convenience: a solid sphere's inertia is closed-form — offer it when the caller gives mass without inertia
+        if (mass !== undefined && inertiaBody == null && !meshTriangles && !meshFilePath) inertiaBody = solidSphereInertia(mass, collisionShape.radius);
+      }
     }
     let m = mass; let ib = inertiaBody; let props = null;
     if (meshFilePath && !meshTriangles) {
@@ -100,6 +139,20 @@ export class SimulationEngine {
         ]);
       }
       renderMesh = { triangles: kept, totalTriangles: total, downsampled: stride > 1, stride };
+      // mesh collision: extract the convex hull from the FULL centroid-centered triangles —
+      // never the downsampled render set (collision geometry is exact truth, rendering is a view).
+      // non-convex meshes refuse right here at creation, never mid-step.
+      if (collisionShape?.kind === 'mesh') {
+        const centered = meshTriangles.map((t) => [
+          t.a[0] - cx, t.a[1] - cy, t.a[2] - cz,
+          t.b[0] - cx, t.b[1] - cy, t.b[2] - cz,
+          t.c[0] - cx, t.c[1] - cy, t.c[2] - cz,
+        ]);
+        collisionShape = { kind: 'mesh', hull: extractConvex(centered) };
+      }
+    }
+    if (collisionShape?.kind === 'mesh' && !collisionShape.hull) {
+      throw new Error("collision shape 'mesh' requires meshTriangles or meshFilePath — exact contact geometry cannot come from a bare declaration, honestly refused");
     }
     if (m === undefined || !ib) throw new Error('a body needs mass + inertiaBody, or meshTriangles/meshFilePath to derive them exactly');
     // collision spheres without explicit meshes tessellate for visualization — real triangles on the
@@ -163,11 +216,20 @@ export class SimulationEngine {
         world.bodies.set(id, { ...stepBody(body, span, world.gravity), id: body.id, label: body.label });
       }
     };
+    // scan-frame helpers: positions follow the exact parabola per body (uniform gravity);
+    // orientations freeze at scan-start for the mesh SAT scan — the disclosed approximation,
+    // exact in non-rotating scenarios (the exactness test configurations).
+    const posAt = (body, t) => [
+      body.position[0] + body.velocity[0] * t + 0.5 * world.gravity[0] * t * t,
+      body.position[1] + body.velocity[1] * t + 0.5 * world.gravity[1] * t * t,
+      body.position[2] + body.velocity[2] * t + 0.5 * world.gravity[2] * t * t,
+    ];
     let remaining = dt;
     let events = 0;
     while (remaining > 0 && events < MAX_CONTACT_EVENTS_PER_STEP) {
       const bodies = [...world.bodies.values()];
       const spheres = bodies.filter((b) => b.collisionShape?.kind === 'sphere');
+      const meshes = bodies.filter((b) => b.collisionShape?.kind === 'mesh');
       let best = null;
       for (let i = 0; i < spheres.length; i++) {
         for (let j = i + 1; j < spheres.length; j++) {
@@ -177,6 +239,30 @@ export class SimulationEngine {
         if (world.groundPlane) {
           const hit = spherePlaneToi(spheres[i], world.groundPlane, world.gravity, remaining);
           if (hit && (!best || hit.toi < best.toi)) best = { ...hit, kind: 'plane', a: spheres[i] };
+        }
+      }
+      // mesh scans — sphere-mesh pairs are honestly outside the seed (capabilities disclose)
+      for (let i = 0; i < meshes.length; i++) {
+        const meshA = meshes[i];
+        const rotA = quatToMat3(meshA.orientation);
+        for (let j = i + 1; j < meshes.length; j++) {
+          const meshB = meshes[j];
+          const rotB = quatToMat3(meshB.orientation);
+          const hit = meshToi(
+            meshA.collisionShape.hull,
+            (t) => poseHull(meshA.collisionShape.hull, posAt(meshA, t), rotA),
+            meshB.collisionShape.hull,
+            (t) => poseHull(meshB.collisionShape.hull, posAt(meshB, t), rotB),
+            remaining,
+          );
+          if (hit && (!best || hit.toi < best.toi)) best = { ...hit, kind: 'mesh-pair', a: meshA, b: meshB, rotA, rotB };
+        }
+        if (world.groundPlane) {
+          // exact per-vertex quadratic — closed form like the sphere kernel, no bisection.
+          // vertices posed at scan start (orientation frozen), positions exact in time.
+          const posed = poseHull(meshA.collisionShape.hull, meshA.position, rotA);
+          const hit = meshPlaneToi(posed.verts, meshA.velocity, world.gravity, world.groundPlane.point, world.groundPlane.normal, remaining);
+          if (hit && (!best || hit.toi < best.toi)) best = { ...hit, kind: 'mesh-plane', a: meshA, rotA };
         }
       }
       if (!best) break; // clean remainder — the terminal advance below finishes the step exactly
@@ -199,6 +285,86 @@ export class SimulationEngine {
         if (imp) {
           world.bodies.set(reA.id, { ...reA, velocity: [reA.velocity[0] + imp.dvA[0], reA.velocity[1] + imp.dvA[1], reA.velocity[2] + imp.dvA[2]] });
           world.bodies.set(reB.id, { ...reB, velocity: [reB.velocity[0] + imp.dvB[0], reB.velocity[1] + imp.dvB[1], reB.velocity[2] + imp.dvB[2]] });
+        }
+      } else if (best.kind === 'mesh-pair' || best.kind === 'mesh-plane') {
+        // mesh contact impulse — frictionless with full angular coupling. geometry from the
+        // scan-frame poses at the contact instant (frozen orientation, exact parabola positions);
+        // the impulse acts on the REAL post-advance state. linear velocity updates directly;
+        // angular momentum updates exactly (L += r × J) and omega re-derives from the new L —
+        // the kernel's L-first architecture composes with contact by construction.
+        const freshA = world.bodies.get(best.a.id);
+        const rotA = quatToMat3(freshA.orientation);
+        const omegaA = omegaFromMomentum(freshA);
+        const invA = worldInvInertia(freshA);
+        if (best.kind === 'mesh-pair') {
+          const reB = world.bodies.get(best.b.id);
+          const rotB = quatToMat3(reB.orientation);
+          const poseA = poseHull(freshA.collisionShape.hull, freshA.position, rotA);
+          const poseB = poseHull(reB.collisionShape.hull, reB.position, rotB);
+          const feat = contactFeatures(poseA, freshA.collisionShape.hull, poseB, reB.collisionShape.hull);
+          if (feat) {
+            const omegaB = omegaFromMomentum(reB);
+            const invB = worldInvInertia(reB);
+            const bodyAish = { mass: freshA.mass, position: freshA.position, velocity: freshA.velocity, omega: omegaA, invInertiaWorld: invA };
+            const bodyBish = { mass: reB.mass, position: reB.position, velocity: reB.velocity, omega: omegaB, invInertiaWorld: invB };
+            imp = meshImpulse(bodyAish, bodyBish, feat.point, feat.normal, world.restitution);
+            if (imp) {
+              const newLA = [freshA.angularMomentumWorld[0] + imp.deltaLA[0], freshA.angularMomentumWorld[1] + imp.deltaLA[1], freshA.angularMomentumWorld[2] + imp.deltaLA[2]];
+              const newLB = [reB.angularMomentumWorld[0] + imp.deltaLB[0], reB.angularMomentumWorld[1] + imp.deltaLB[1], reB.angularMomentumWorld[2] + imp.deltaLB[2]];
+              const nextA = {
+                ...freshA,
+                velocity: [freshA.velocity[0] + imp.deltaVelA[0], freshA.velocity[1] + imp.deltaVelA[1], freshA.velocity[2] + imp.deltaVelA[2]],
+                angularMomentumWorld: newLA,
+              };
+              const nextB = {
+                ...reB,
+                velocity: [reB.velocity[0] + imp.deltaVelB[0], reB.velocity[1] + imp.deltaVelB[1], reB.velocity[2] + imp.deltaVelB[2]],
+                angularMomentumWorld: newLB,
+              };
+              nextA.angularVelocity = omegaFromMomentum(nextA);
+              nextB.angularVelocity = omegaFromMomentum(nextB);
+              world.bodies.set(nextA.id, nextA);
+              world.bodies.set(nextB.id, nextB);
+              world.contactFeatureKinds = world.contactFeatureKinds || {};
+              world.contactFeatureKinds[feat.kind] = (world.contactFeatureKinds[feat.kind] || 0) + 1;
+            }
+          }
+        } else {
+          const poseA = poseHull(freshA.collisionShape.hull, freshA.position, rotA);
+          // contact point: the deepest penetrating vertex against the plane — exact feature
+          const n = world.groundPlane.normal;
+          const nm = Math.hypot(n[0], n[1], n[2]);
+          const un = [n[0] / nm, n[1] / nm, n[2] / nm];
+          let deepest = null;
+          const planeDistances = [];
+          for (const v of poseA.verts) {
+            const d = (v[0] - world.groundPlane.point[0]) * un[0] + (v[1] - world.groundPlane.point[1]) * un[1] + (v[2] - world.groundPlane.point[2]) * un[2];
+            planeDistances.push({ d, v });
+            if (deepest === null || d < deepest.d) deepest = { d, v };
+          }
+          if (deepest) {
+            // symmetric contact: every vertex within exact-touch tolerance of the deepest
+            // shares the contact — their CENTROID is the application point. a flat face
+            // landing contacts at its center exactly (zero torque, point-mass physics —
+            // the exactness crown); a corner landing stays a corner contact.
+            const tol = 1e-9;
+            const touching = planeDistances.filter((p) => p.d <= deepest.d + tol);
+            const cx = touching.reduce((acc, p) => acc + p.v[0], 0) / touching.length;
+            const cy = touching.reduce((acc, p) => acc + p.v[1], 0) / touching.length;
+            const cz = touching.reduce((acc, p) => acc + p.v[2], 0) / touching.length;
+            const bodyAish = { mass: freshA.mass, position: freshA.position, velocity: freshA.velocity, omega: omegaA, invInertiaWorld: invA };
+            imp = meshPlaneImpulse(bodyAish, [cx, cy, cz], un, world.restitution);
+            if (imp) {
+              const newLA = [freshA.angularMomentumWorld[0] + imp.deltaL[0], freshA.angularMomentumWorld[1] + imp.deltaL[1], freshA.angularMomentumWorld[2] + imp.deltaL[2]];
+              const nextA = {
+                ...freshA,
+                velocity: [freshA.velocity[0] + imp.deltaVel[0], freshA.velocity[1] + imp.deltaVel[1], freshA.velocity[2] + imp.deltaVel[2]],
+                angularMomentumWorld: newLA,
+              };
+              nextA.angularVelocity = omegaFromMomentum(nextA);
+              world.bodies.set(nextA.id, nextA);
+            }
+          }
         }
       } else {
         imp = spherePlaneImpulse(reA, world.groundPlane.normal, world.restitution);
@@ -272,6 +438,33 @@ export class SimulationEngine {
         }
       }
     }
+    // mesh-plane correction: lift the body along the plane normal until the deepest vertex
+    // exactly touches — positional only, velocities untouched, counted honestly. mesh-mesh
+    // positional correction is honestly out of the seed (impact scenarios never need it).
+    if (world.groundPlane) {
+      const pl = world.groundPlane;
+      const nm = Math.hypot(pl.normal[0], pl.normal[1], pl.normal[2]);
+      const un = [pl.normal[0] / nm, pl.normal[1] / nm, pl.normal[2] / nm];
+      for (const body of world.bodies.values()) {
+        if (body.collisionShape?.kind !== 'mesh') continue;
+        const rot = quatToMat3(body.orientation);
+        const posed = poseHull(body.collisionShape.hull, body.position, rot);
+        let minD = Infinity;
+        for (const v of posed.verts) {
+          const d = (v[0] - pl.point[0]) * un[0] + (v[1] - pl.point[1]) * un[1] + (v[2] - pl.point[2]) * un[2];
+          if (d < minD) minD = d;
+        }
+        if (minD < 0) {
+          const cur = world.bodies.get(body.id);
+          world.bodies.set(body.id, { ...cur, position: [
+            cur.position[0] - un[0] * minD,
+            cur.position[1] - un[1] * minD,
+            cur.position[2] - un[2] * minD,
+          ] });
+          corrections += 1;
+        }
+      }
+    }
     if (corrections) world.positionalCorrections = (world.positionalCorrections || 0) + corrections;
   }
 
@@ -285,7 +478,9 @@ export class SimulationEngine {
         position: [...body.position], velocity: [...body.velocity],
         orientation: [...body.orientation], angularVelocity: [...body.angularVelocity],
         mass: body.mass,
-        collisionShape: body.collisionShape ? { ...body.collisionShape } : null,
+        collisionShape: body.collisionShape?.kind === 'mesh'
+          ? { kind: 'mesh', vertices: body.collisionShape.hull.vertices.length, faces: body.collisionShape.hull.faces.length, convexity: 'verified exact at creation' }
+          : body.collisionShape ? { ...body.collisionShape } : null,
         diagnostics: {
           angularMomentum: angularMomentum(body),
           kineticEnergy: kineticEnergy(body),
@@ -363,7 +558,7 @@ export class SimulationEngine {
 
   capabilities() {
     return {
-      boundary: 'sphere contact only — exact closed-form time-of-impact events, frictionless impulse with restitution in (0,1]; no mesh contact (GJK/EPA research), no friction, no constraints, no resting-contact solver (the Zeno cap is the honest boundary — impact scenarios exact, persistent contact future work); e=0 honestly refused',
+      boundary: 'sphere + convex-mesh contact — exact closed-form time-of-impact events (mesh-mesh TOI honestly numeric: fixed-iteration bisection on exact SAT predicates, bracket ~1e-14s disclosed; orientation frozen during scan, exact in non-rotating scenarios), frictionless impulse with restitution in (0,1] and full angular coupling (L += r x J exactly); non-convex meshes honestly refused, sphere-mesh pairs pass through (disclosed), no friction, no constraints, no mesh-mesh positional correction; e=0 honestly refused',
       exactness: 'velocity Verlet translation exact vs the analytic parabola at machine epsilon; angular momentum conserved structurally (never integrated); symmetric-body rotation exact by closed-form exponential composition; asymmetric tumble honestly numeric with energy drift measured and disclosed',
       determinism: 'fixed-step IEEE-double in code-fixed evaluation order — byte-identical trajectories sha256-enforced across independent engines',
       massPropertiesCoupling: 'bodies derive exact inertia from fabrication mesh artifacts (milestone 68 closed-form polyhedral integration), full symmetric tensor with products of inertia first-class',

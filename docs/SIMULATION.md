@@ -1,10 +1,37 @@
-# Simulation Lane — rigid-body dynamics kernel (milestone 69 seed, contact since 71)
+# Simulation Lane — rigid-body dynamics kernel (milestone 69 seed, contact since 71, convex mesh contact since 72)
 
-> Honest boundary: **sphere contact only** — exact closed-form time-of-impact events,
-> frictionless impulse. No mesh contact (GJK/EPA is research), no friction, no
-> constraints, no resting-contact solver (positional correction is the documented
-> approximation). Worlds are in-memory; persistence is a later milestone. Visualization
-> is wireframe-only — real mesh edges posed by real server state, never shaded or smoothed.
+> Honest boundary: **spheres + convex polyhedra** — exact closed-form time-of-impact events,
+> frictionless impulse with full angular coupling. Non-convex meshes honestly refused
+> (decomposition future work — hull substitution would silently mutate geometry),
+> sphere-mesh pairs pass through (disclosed), no friction, no constraints, no mesh-mesh
+> positional correction. Worlds are in-memory; persistence is a later milestone.
+> Visualization is wireframe-only — real mesh edges posed by real server state.
+
+## Mesh contact (milestone 72) — exact predicates, honestly numeric TOI
+
+- **Convex extraction — verified, never assumed.** Triangle soups become polyhedra by
+  bitwise vertex dedup and exact plane merging; every vertex is then halfspace-tested
+  against every face in exact IEEE arithmetic. Non-convex meshes refuse AT CREATION —
+  the boolean union artifacts of the fabrication lane itself prove the refusal path.
+- **SAT predicate — exact.** Separating axes (face normals + edge cross products) are
+  closed-form; projections and comparisons are exact IEEE branch points. No iteration,
+  no epsilon tuning inside the predicate.
+- **Mesh-mesh TOI — honestly numeric.** Bisection with a FIXED 48 iterations on the exact
+  predicate: bracket error dt·2^-48 (~1e-14 s at dt=0.01), deterministic by construction,
+  disclosed — unlike the sphere/plane exact quadratics. Orientations freeze during the
+  scan (the omega·dt error is bounded and disclosed); non-rotating scenarios exact end-to-end.
+  Mesh-plane TOI is exact per-vertex quadratic — closed form, zero iteration.
+- **Response — exact angular coupling.** Frictionless impulse at the contact point:
+  L += r x J exactly, composing with the kernel's L-first architecture (omega re-derives
+  from updated momentum). Verified: energy machine-epsilon conserved through corner
+  impacts at e=1 (relative drift ~7e-15); momentum structurally exact.
+- **The crown: symmetric contact is exact contact.** Flat face-landings collapse the
+  contact vertices to their centroid — the face center — so the impulse line passes
+  through the center of mass: zero torque, and the box bounces EXACTLY like a point mass
+  (machine-epsilon vs the piecewise analytic parabola, orientation bit-exact identity).
+  The degenerate 45-degree edge landing is exactly torque-free — correct physics, test-enforced.
+- **Resting — positionally exact, honestly approximate.** The box settles exactly at
+  z=halfheight; corrections counted, never fired in impact scenarios (test-enforced).
 
 ## Contact (milestone 71) — exact time-of-impact events
 

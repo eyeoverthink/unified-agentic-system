@@ -113,10 +113,10 @@ async function main() {
     // capabilities honestly declare the boundary
     const capRes = await fetch(`http://127.0.0.1:${port}/api/simulation`, { headers: { authorization: `Bearer ${agency.cfg.apiToken}` } });
     const caps = (await capRes.json()).capabilities;
-    if (!/no mesh contact/.test(caps.boundary)) throw new Error('mesh-contact boundary not honestly declared');
+    if (!/non-convex meshes honestly refused/.test(caps.boundary)) throw new Error('non-convex boundary not honestly declared');
     if (!/time-of-impact/.test(caps.boundary)) throw new Error('exact contact frame not honestly declared');
     if (!/machine epsilon/.test(caps.exactness)) throw new Error('exactness frame not honestly declared');
-    done('honest boundary visible in capabilities — mesh contact refused, exact contact frame disclosed');
+    done('honest boundary visible in capabilities — non-convex refused, exact contact frame disclosed');
 
     // fabrication -> simulation pipeline through the real wire: generate a boolean part,
     // then derive a body's exact mass properties from the artifact file bytes
@@ -231,6 +231,68 @@ async function main() {
     if (ceA.sha256 !== ceB.sha256) throw new Error('collision trajectories diverged across independent worlds — determinism broken');
     done(`collision byte-determinism through the export route — identical sha256 (${ceA.sha256.slice(0, 16)}) with real contact events`);
 
+    // the boolean union part is non-convex (L-shaped) — mesh contact must refuse it honestly
+    // through the wire, never silently hull it
+    {
+      const refuseWorld = await api('/api/simulation/worlds', {});
+      const res = await fetch(`http://127.0.0.1:${port}/api/simulation/bodies`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${agency.cfg.apiToken}` },
+        body: JSON.stringify({
+          worldId: refuseWorld.id, meshFilePath: part.filePath, density: 1, collisionShape: { kind: 'mesh' },
+          position: [0, 0, 100], velocity: [0, 0, 0], angularVelocity: [0, 0, 0],
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) throw new Error('non-convex mesh accepted — silent hull substitution is dishonest physics');
+      if (!/not convex/.test(json.error || '')) throw new Error(`non-convex refusal opaque: ${json.error}`);
+      done('non-convex fabrication artifact honestly refused through the wire — hull substitution never silent');
+    }
+
+    // convex mesh contact through the real wire — a genuinely convex fabrication artifact
+    const convexPart = await api('/api/fabrication/generate', {
+      spec: [{ primitive: 'box', params: { width: 20, depth: 20, height: 20 } }],
+      title: 'sim-verify-crate', register: false,
+    });
+    if (!convexPart.filePath || !fs.existsSync(convexPart.filePath)) throw new Error('convex fabrication part not written');
+    const meshProbe = await api('/api/simulation/worlds', { restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+    await api('/api/simulation/bodies', {
+      worldId: meshProbe.id, meshFilePath: convexPart.filePath, density: 1, collisionShape: { kind: 'mesh' },
+      position: [0, 0, 100], velocity: [0, 0, 0], angularVelocity: [0, 0, 0], label: 'crate',
+    });
+    const meshBodyState = await api('/api/simulation/state', { worldId: meshProbe.id });
+    if (meshBodyState.bodies[0].collisionShape?.kind !== 'mesh') throw new Error('mesh collision shape not honored through the wire');
+    if (!meshBodyState.bodies[0].collisionShape.vertices) throw new Error('hull summary missing from state — internal geometry should summarize, not dump');
+    done(`fabrication artifact accepted as convex collision mesh through the wire — hull verified exact (${meshBodyState.bodies[0].collisionShape.vertices} vertices, ${meshBodyState.bodies[0].collisionShape.faces} faces)`);
+
+    // the crown through the wire: part falls flat, bounces exactly like a point mass, corrections never fire
+    await api('/api/simulation/step', { worldId: meshProbe.id, dt: 0.01, steps: 500 });
+    const crownState = await api('/api/simulation/state', { worldId: meshProbe.id });
+    if (crownState.contactEvents < 1) throw new Error('no mesh contact events — the crate never bounced');
+    if (crownState.positionalCorrections !== 0) throw new Error('correction fired in an exact impact scenario — exactness compromised');
+    // the part is axis-aligned and falls flat: orientation must remain bit-exact identity
+    const ori = crownState.bodies[0].orientation;
+    if (ori[0] !== 0 || ori[1] !== 0 || ori[2] !== 0 || ori[3] !== 1) throw new Error(`flat-drop orientation drifted: ${JSON.stringify(ori)} — phantom torque in mesh contact`);
+    // machine-epsilon class height check: the part never sank below the surface (half-height disclosed per part geometry)
+    if (crownState.bodies[0].position[2] < 0) throw new Error('crate sank below the ground plane — contact resolution broken');
+    done('mesh crown through the wire — flat-drop bounce exact, orientation bit-exact identity, zero corrections, never sank');
+
+    // mesh byte-determinism through the export route
+    const mkMeshTwin = async () => {
+      const w = await api('/api/simulation/worlds', { restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+      await api('/api/simulation/bodies', {
+        worldId: w.id, meshFilePath: convexPart.filePath, density: 1, collisionShape: { kind: 'mesh' },
+        position: [0, 0, 100], velocity: [4, 0, 0], angularVelocity: [0, 0, 0],
+      });
+      return w.id;
+    };
+    const mtA = await mkMeshTwin();
+    const mtB = await mkMeshTwin();
+    const meA = await api('/api/simulation/export', { worldId: mtA, dt: 0.01, steps: 300 });
+    const meB = await api('/api/simulation/export', { worldId: mtB, dt: 0.01, steps: 300 });
+    if (meA.sha256 !== meB.sha256) throw new Error('mesh-collision trajectories diverged — determinism broken');
+    done(`mesh-collision byte-determinism through the export route — identical sha256 (${meA.sha256.slice(0, 16)}) with SAT-bisected contact events`);
+
     // honest refusals through the wire
     const expectRefusal = async (pathName, body, pattern, label) => {
       const res = await fetch(`http://127.0.0.1:${port}${pathName}`, {
@@ -246,7 +308,8 @@ async function main() {
     await expectRefusal('/api/simulation/step', { worldId: 'nonexistent', dt: 0.01 }, /world not found/, 'missing world');
     await expectRefusal('/api/simulation/bodies', { worldId: world.id, mass: -1, inertiaBody: { xx: 1, yy: 1, zz: 1 } }, /positive finite/, 'negative mass');
     await expectRefusal('/api/simulation/worlds', { restitution: 0 }, /resting-contact/, 'zero restitution');
-    await expectRefusal('/api/simulation/bodies', { worldId: world.id, mass: 1, collisionShape: { kind: 'box', size: [1, 1, 1] }, position: [0, 0, 50], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }, /spheres only/, 'mesh contact');
+    await expectRefusal('/api/simulation/bodies', { worldId: world.id, mass: 1, collisionShape: { kind: 'box', size: [1, 1, 1] }, position: [0, 0, 50], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }, /unsupported/, 'unknown collision kind');
+    await expectRefusal('/api/simulation/bodies', { worldId: world.id, mass: 1, inertiaBody: { xx: 1, yy: 1, zz: 1 }, collisionShape: { kind: 'mesh' }, position: [0, 0, 50], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }, /requires meshTriangles/, 'mesh collision without real triangles');
     done('honest refusals through the wire — bad inputs never silently simulate, contact boundaries hold remotely');
 
     // signed ledger evidence
@@ -274,9 +337,9 @@ async function main() {
     done('authenticated workbench');
 
     await evaluate(cdp, `document.querySelector('.nav-btn[data-tab="simulation"]')?.click()`);
-    const simReady = await waitFor(cdp, `document.getElementById('sim-canvas') && document.body.innerText.includes('no mesh contact')`, 8000);
+    const simReady = await waitFor(cdp, `document.getElementById('sim-canvas') && document.body.innerText.includes('non-convex meshes refused')`, 8000);
     if (!simReady) throw new Error('simulation tab did not render with its honest boundary');
-    done('simulation tab render — honesty boundary visible (exact sphere contact, no mesh contact)');
+    done('simulation tab render — honesty boundary visible (exact sphere + convex-mesh contact)');
 
     // static exact positioning proof: body at the origin in the UI's own world — world origin
     // projects to canvas center (320,240) by the FIXED-extent projection — the analytic pixel
@@ -289,11 +352,12 @@ async function main() {
     done('world created through the real UI');
 
     await evaluate(cdp, `(() => {
-      document.getElementById('sim-mesh-path').value = ${JSON.stringify(part.filePath)};
+      document.getElementById('sim-mesh-path').value = ${JSON.stringify(convexPart.filePath)};
       document.getElementById('sim-density').value = '1';
       document.getElementById('sim-pos').value = '0,0,0';
       document.getElementById('sim-vel').value = '0,0,0';
       document.getElementById('sim-avel').value = '0,0,0';
+      document.getElementById('sim-mesh-collide').checked = false; // render proofs measure projection — free mesh body, contact proven separately
       return true;
     })()`);
     await clickWhenReady(cdp, '#sim-add-body');
@@ -301,6 +365,35 @@ async function main() {
     if (!bodyAdded) throw new Error('body addition through the UI did not complete');
     await sleep(400); // canvas redraw settles
     done('body added through the real UI — mass properties exact from artifact bytes');
+
+    // the collide checkbox wiring is real — prove it end-to-end through server state:
+    // a colliding crate added through the UI carries the verified hull in world state
+    await evaluate(cdp, `(() => {
+      document.getElementById('sim-mesh-collide').checked = true;
+      document.getElementById('sim-pos').value = '80,0,150';
+      document.getElementById('sim-vel').value = '0,0,0';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#sim-add-body');
+    await sleep(400);
+    const uiWorldLabel = await evaluate(cdp, `document.getElementById('sim-world-label')?.textContent || ''`);
+    const uiWorldId = (uiWorldLabel.match(/world\s+(\S+)/) || [])[1];
+    if (!uiWorldId) throw new Error('UI world id unreadable for the collision wiring proof');
+    const uiState = await api('/api/simulation/state', { worldId: uiWorldId });
+    const colliding = uiState.bodies.find((b) => b.collisionShape?.kind === 'mesh');
+    if (!colliding) throw new Error('collide checkbox did not wire — no mesh collision shape in server state');
+    if (colliding.collisionShape.vertices !== 8) throw new Error('collision hull wrong through the UI path');
+    done('collide checkbox wired end-to-end — UI-added crate carries the exact convex hull in server state');
+    // remove the colliding body's interference: fresh world for the pixel proofs, free mesh only
+    await clickWhenReady(cdp, '#sim-create');
+    await sleep(300);
+    await evaluate(cdp, `(() => {
+      document.getElementById('sim-mesh-collide').checked = false;
+      document.getElementById('sim-pos').value = '0,0,0';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#sim-add-body');
+    await sleep(400);
 
     // bitmap readback — the analytic pixel proofs. canvas is 640x480, origin at center.
     const probe = await evaluate(cdp, `(() => {

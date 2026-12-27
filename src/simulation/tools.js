@@ -32,7 +32,7 @@ export function registerSimulationTools(registry, { simulation }) {
         velocity: { type: 'array', items: { type: 'number' } },
         orientation: { type: 'array', items: { type: 'number' } },
         angularVelocity: { type: 'array', items: { type: 'number' } },
-        collisionShape: { type: 'object', description: "optional {kind:'sphere', radius} — spheres only; mesh contact honestly unsupported. Solid-sphere inertia derived exact when mass given without inertiaBody" },
+        collisionShape: { type: 'object', description: "optional {kind:'sphere', radius} or {kind:'mesh'} (requires meshTriangles/meshFilePath; convex hull verified exact, non-convex honestly refused; sphere-mesh pairs pass through — disclosed boundary). Solid-sphere inertia derived exact when mass given without inertiaBody" },
         label: { type: 'string' },
       },
       required: ['worldId'],

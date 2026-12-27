@@ -90,6 +90,15 @@ const BINARY_SHA = createHash('sha256').update(BINARY).digest('hex');
 const proofs = [];
 function done(msg) { proofs.push(msg); console.log(`  ok ${msg}`); }
 
+// the busy-cycle lesson (see verify-tls.mjs): blind clicks on buttons mid-busy-cycle silently
+// no-op. Button state is the synchronization signal — wait for enabled, then click. The first
+// navigation is the exposed one: the component's initial refresh() holds the busy cycle open.
+async function clickWhenReady(cdp, selector, timeoutMs = 10000) {
+  const ready = await waitFor(cdp, `(document.querySelector(${JSON.stringify(selector)})?.disabled === false)`, timeoutMs);
+  if (!ready) throw new Error(`${selector} never became clickable — busy cycle never cleared`);
+  await evaluate(cdp, `document.querySelector(${JSON.stringify(selector)})?.click()`);
+}
+
 async function main() {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-webview-verify-home-'));
   const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-webview-verify-edge-'));
@@ -156,10 +165,8 @@ async function main() {
     done('webview surface renders — address bar, nav buttons, history panel present');
 
     // navigate to fixture page one through the real UI
-    await evaluate(cdp, `
-      document.getElementById('wv-address').value = '${base}/one';
-      document.getElementById('wv-go').click();
-    `);
+    await evaluate(cdp, `document.getElementById('wv-address').value = '${base}/one'`);
+    await clickWhenReady(cdp, '#wv-go');
     const navOne = await waitFor(cdp, `document.getElementById('wv-page-title')?.textContent === 'Verify Alpha'`, 10000);
     if (!navOne) throw new Error('page one did not render in the reading view');
     const headingsOk = await evaluate(cdp, `
@@ -179,16 +186,14 @@ async function main() {
     done('honest boundary disclosed in the surface itself — reading view, not a rendering engine');
 
     // navigate to page two, then exercise back/forward through real clicks
-    await evaluate(cdp, `
-      document.getElementById('wv-address').value = '${base}/two';
-      document.getElementById('wv-go').click();
-    `);
+    await evaluate(cdp, `document.getElementById('wv-address').value = '${base}/two'`);
+    await clickWhenReady(cdp, '#wv-go');
     const navTwo = await waitFor(cdp, `document.getElementById('wv-page-title')?.textContent === 'Verify Beta'`, 10000);
     if (!navTwo) throw new Error('page two did not render');
     const posTwo = await evaluate(cdp, `document.getElementById('wv-position')?.textContent`);
     if (posTwo !== '2 / 2') throw new Error(`position after second navigate not exact: ${posTwo}`);
 
-    await evaluate(cdp, `document.getElementById('wv-back').click()`);
+    await clickWhenReady(cdp, '#wv-back');
     const backOne = await waitFor(cdp, `document.getElementById('wv-page-title')?.textContent === 'Verify Alpha'`, 8000);
     if (!backOne) throw new Error('back did not restore page one');
     const posBack = await evaluate(cdp, `document.getElementById('wv-position')?.textContent`);
@@ -196,13 +201,13 @@ async function main() {
     const fwdEnabled = await evaluate(cdp, `!document.getElementById('wv-forward').disabled`);
     if (!fwdEnabled) throw new Error('forward button not enabled after back');
 
-    await evaluate(cdp, `document.getElementById('wv-forward').click()`);
+    await clickWhenReady(cdp, '#wv-forward');
     const fwdTwo = await waitFor(cdp, `document.getElementById('wv-page-title')?.textContent === 'Verify Beta'`, 8000);
     if (!fwdTwo) throw new Error('forward did not restore page two');
     done('back/forward exact through real clicks — positions 2/2, 1/2, forward restore, button states exact');
 
     // link-click navigation: go back to page one and click its link to page two
-    await evaluate(cdp, `document.getElementById('wv-back').click()`);
+    await clickWhenReady(cdp, '#wv-back');
     await waitFor(cdp, `document.getElementById('wv-page-title')?.textContent === 'Verify Alpha'`, 8000);
     await evaluate(cdp, `[...document.querySelectorAll('[data-wv-link]')].find((a) => a.getAttribute('data-wv-link').endsWith('/two'))?.click()`);
     const linkNav = await waitFor(cdp, `document.getElementById('wv-page-title')?.textContent === 'Verify Beta'`, 8000);
@@ -212,16 +217,14 @@ async function main() {
     done('link-click navigation exact — forward entries truncated, position 2 / 2');
 
     // scrape: exact counts in the output line
-    await evaluate(cdp, `document.getElementById('wv-scrape').click()`);
+    await clickWhenReady(cdp, '#wv-scrape');
     const scrapeDone = await waitFor(cdp, `document.getElementById('wv-output')?.textContent.includes('1 headings, 1 links, 0 images, 0 meta')`, 8000);
     if (!scrapeDone) throw new Error('scrape output counts not exact');
     done('scrape exact through the UI — deterministic counts, zero history side effects');
 
     // download: sha256 in the output matches the independently computed fixture hash
-    await evaluate(cdp, `
-      document.getElementById('wv-address').value = '${base}/file.bin';
-      document.getElementById('wv-download').click();
-    `);
+    await evaluate(cdp, `document.getElementById('wv-address').value = '${base}/file.bin'`);
+    await clickWhenReady(cdp, '#wv-download');
     const dlDone = await waitFor(cdp, `document.getElementById('wv-output')?.textContent.includes('${BINARY_SHA.slice(0, 16)}')`, 8000);
     if (!dlDone) throw new Error('download sha256 not exact in the output');
     const artifactFull = path.join(tmpHome, 'browser-downloads', `${BINARY_SHA}.bin`);
@@ -230,7 +233,7 @@ async function main() {
     done('download byte-exact — sha256 matches independent computation, artifact byte-identical on disk');
 
     // binary navigate refuses honestly through the UI
-    await evaluate(cdp, `document.getElementById('wv-go').click()`);
+    await clickWhenReady(cdp, '#wv-go');
     const refusal = await waitFor(cdp, `document.getElementById('wv-output')?.textContent.includes('not a readable page')`, 8000);
     if (!refusal) throw new Error('binary navigation did not refuse honestly');
     done('binary navigation refuses honestly with the download pointer');

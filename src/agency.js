@@ -93,6 +93,8 @@ import { WeightInventory } from './weights/inventory.js';
 import { DownloadManager } from './weights/downloads.js';
 import { TrainingEngine } from './weights/training.js';
 import { registerWeightTools } from './weights/tools.js';
+import { ProviderEngine } from './providers/engine.js';
+import { registerProviderTools } from './providers/tools.js';
 import { FeedEngine } from './feeds/engine.js';
 import { registerFeedTools } from './feeds/tools.js';
 import { CompanionPairing } from './companion/pairing.js';
@@ -483,6 +485,7 @@ export class Agency {
     this.acp = new AcpServer({ store: this.store, runtime: this.runtime, previewProxy: this.previewProxy, ledger: this.ledger, bus: this.bus });
     const baseServerUrl = `http://${this.cfg.host}:${this.cfg.port}`;
     this.oauthRelay = new McpAuthorizationRelay({ store: this.store, ledger: this.ledger, redirectUri: `${baseServerUrl}/api/mcp/oauth/callback` });
+    this.providers = new ProviderEngine({ store: this.store, vault: this.vault, ledger: this.ledger, bus: this.bus, callbackBase: this.cfg.providers?.callbackBase || baseServerUrl });
     this.composio = new ComposioClient({ mockMode: true, ledger: this.ledger });
     this.teamSync = new TeamSyncService({ keyring: this.keyring, ledger: this.ledger });
     this.mcpStore = new McpServerStore({ store: this.store, policy: this.policy });
@@ -595,6 +598,7 @@ export class Agency {
     registerSimulationTools(this.tools, { simulation: this.simulation });
     registerCrmTools(this.tools, { crm: this.crm });
     registerCircuitTools(this.tools, { circuit: this.circuit });
+    registerProviderTools(this.tools, { providers: this.providers });
     registerMailTools(this.tools, { mail: this.mail });
     registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
     registerFeedTools(this.tools, { feeds: this.feeds });

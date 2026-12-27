@@ -59,6 +59,40 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
     return { ok: true, serverName: token.serverName, scope: token.scope };
   }, { public: true });
 
+  // ---------- Provider sign-in frame ----------
+  // The callback is browser-facing by design: the redirect arrives as a navigation, and the
+  // operator SEES the outcome — an HTML result page, never a raw json dump. It is public
+  // because the browser carries no api token on a redirect; the state parameter is the
+  // unguessable capability that binds the callback to the pending session exactly.
+  add('GET', '/api/providers', () => ({ providers: a.providers.listProviders() }));
+  add('POST', '/api/providers/:id/configure', ({ params, body }) => a.providers.configureClientId(params.id, need(body.clientId, 'clientId required — paste the exact value from the provider console')));
+  add('POST', '/api/providers/:id/signin', async ({ params, body }) => {
+    const accountSetup = body.username && body.passphrase ? { username: body.username, passphrase: body.passphrase } : null;
+    return a.providers.startSignIn(params.id, { accountSetup });
+  });
+  add('GET', '/api/providers/:id/status', ({ params }) => ({ providerId: params.id, ...a.providers.status(params.id) }));
+  add('POST', '/api/providers/:id/signout', async ({ params }) => a.providers.signOut(params.id));
+  add('GET', '/api/providers/callback', async ({ url, res }) => {
+    const state = url.searchParams.get('state') || '';
+    const code = url.searchParams.get('code') || '';
+    const error = url.searchParams.get('error');
+    const page = (title, detail, ok) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{font-family:system-ui;max-width:480px;margin:80px auto;padding:0 16px;color:#1a1a1a}h1{font-size:22px}.ok{color:#0a7a3d}.bad{color:#b3261e}p{line-height:1.5}</style></head><body>
+      <h1 class="${ok ? 'ok' : 'bad'}">${title}</h1><p>${detail}</p>
+      <p style="color:#666;font-size:13px">you can close this tab and return to the workbench — the connection surface reflects the outcome exactly.</p>
+    </body></html>`;
+    try {
+      if (!state) throw new Error('state missing — the callback is malformed or stale');
+      if (error) throw new Error(`the provider returned an error: ${error}`);
+      if (!code) throw new Error('code missing — the callback is malformed');
+      const result = await a.providers.handleCallback({ state, code, error });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(page(`Connected to ${result.providerId}`, `signed in as <strong>${String(result.username || 'unknown').replace(/[<>&]/g, '')}</strong> — the token is vault-sealed (AES-256-GCM), scope ${String(result.scope || '').replace(/[<>&]/g, '')}, ${result.refreshable ? 'refreshable' : 'not refreshable'}.`, true));
+    } catch (e) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(page('Sign-in did not complete', String(e.message).replace(/[<>&]/g, ''), false));
+    }
+  }, { public: true });
+
   add('GET', '/api/mcp/apps', () => ({
     resources: a.mcpApps.listResources(),
     tools: a.mcpApps.listTools({ caller: 'model' }),

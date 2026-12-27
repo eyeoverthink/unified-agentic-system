@@ -37,6 +37,7 @@ const LANES = [
   { id: 'tls', script: 'scripts/verify-tls.mjs', lane: 'TLS termination: real x509 CA + byte-verified TLS proxy proofs' },
   { id: 'crm', script: 'scripts/verify-crm.mjs', lane: 'CRM pipeline: deterministic scoring + byte-exact CSV roundtrip + privacy masking' },
   { id: 'circuit', script: 'scripts/verify-circuit.mjs', lane: 'Circuit design: MNA DC solver exact vs analytic truth + KiCad export' },
+  { id: 'providers', script: 'scripts/verify-providers.mjs', lane: 'Provider sign-in frame: spec-exact OAuth2+PKCE through a real browser, vault-sealed tokens, honesty refusals' },
 ];
 
 // the kill-cap catches hangs, not slowness — patience scales with measured event-loop

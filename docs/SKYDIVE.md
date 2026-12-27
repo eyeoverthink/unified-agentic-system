@@ -197,6 +197,38 @@ Honest boundary: recognition is point-in-time — the composited screen can chan
 capture and click. Clicks are global screen coordinates by OS construction: `windowHandle`
 capture proves content regardless of z-order but does not move the input target.
 
+## Pixel-exact clipboard images
+
+Since milestone 66 the copy verb closes: the operator can move exact pixels through the real
+Windows clipboard. Three operations, all inside the consented session envelope:
+
+- `POST /api/desktop/sessions/:id/clipboard-write-image` (agent tool `desktop_clipboard_write_image`)
+  writes exact PNG bytes to the clipboard. The PNG clipboard format carries the exact bytes;
+  a bitmap copy is placed alongside for applications that paste bitmaps. This is a user-visible
+  mutation — it REPLACES whatever the clipboard held — so it consumes interaction budget through
+  the standard consent path, exactly like input.
+- `POST /api/desktop/sessions/:id/clipboard-read-image` (`desktop_clipboard_read_image`) reads
+  image content. Observation, never budgeted — but every read is audit-recorded metadata-only
+  (hashes, never content) because clipboard content can be sensitive. `pngExact=true` means the
+  bytes are exactly what was written to the PNG clipboard format; `converted=true` means only a
+  bitmap was present and pixels were re-encoded honestly — never passed off as the original bytes.
+- `POST /api/desktop/sessions/:id/copy-template-to-clipboard` (`desktop_copy_template_to_clipboard`)
+  composes recognition with copying: find the exact template, copy its pixels. Because matching is
+  byte-equality, the copied bytes equal the on-screen match region exactly — the exactness argument
+  is definitional, not empirical. Same structural refusals as act-on-template: zero matches refuse,
+  ambiguity refuses without explicit matchIndex, refusals never consume budget.
+
+The measured facts behind the design: the PNG clipboard format roundtrips byte-identically across
+processes (write in one process, read the identical sha256 in another); the bitmap path serves real
+application paste with exact pixel colors. The clipboard is a shared resource — writes and reads
+retry briefly under contention rather than failing on first touch.
+
+The paste chord boundary is unchanged and deliberate: autonomous printable characters and clipboard
+chords (Ctrl+V/C/X) remain reserved for Vaughn. What the agent can do is place exact pixels onto
+the clipboard recognition-grounded — the paste itself in a target application stays operator-driven.
+Exfiltration shape is structurally bounded: copy can only move what is already visible on the
+approved desktop, and every write/read is in the signed action log.
+
 ## Measured desktop planner reality
 
 Controlled owned-window smoke results on this machine:

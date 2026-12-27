@@ -12,6 +12,7 @@ const LANES = [
   { id: 'desktop-input', script: 'scripts/verify-desktop-input.mjs', lane: 'Windows desktop capture/input + UI Automation', args: ['--i-understand'], note: 'injects real OS input inside owned test windows — invoking verify:all is the operator acknowledgment; do not touch mouse/keyboard while this lane runs (~15s)' },
   { id: 'template', script: 'scripts/verify-template.mjs', lane: 'Pixel-exact template recognition: real capture decode + byte-equality matching (observation-only)' },
   { id: 'template-interaction', script: 'scripts/verify-template-interaction.mjs', lane: 'Template-grounded interaction: recognize-then-click closed loop, refusal contracts (input-active)', args: ['--i-understand'] },
+  { id: 'clipboard-image', script: 'scripts/verify-clipboard-image.mjs', lane: 'Pixel-exact clipboard images: byte-exact roundtrip, cross-process proof, recognition-grounded copy, paste loop (clipboard-active)', args: ['--i-understand'], note: 'writes exact test images to the real Windows clipboard — invoking verify:all is the operator acknowledgment' },
   { id: 'absorb', script: 'scripts/verify-absorb.mjs', lane: 'Absorb web capture/knowledge lane' },
   { id: 'agents-teaching', script: 'scripts/verify-agents-teaching.mjs', lane: 'Agent spawning + user-centric teaching' },
   { id: 'media', script: 'scripts/verify-media.mjs', lane: 'Media hub + ComfyUI bridge (fake server harness)' },

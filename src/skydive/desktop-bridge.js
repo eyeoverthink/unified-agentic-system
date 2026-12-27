@@ -352,6 +352,98 @@ function Get-DesktopAutomationInspection([int]$x, [int]$y, [int]$width, [int]$he
   }
 }
 
+function Get-Sha256Hex($bytes) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $hashBytes = $sha.ComputeHash($bytes)
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($b in $hashBytes) { [void]$sb.Append($b.ToString('x2')) }
+    return $sb.ToString()
+  } finally { $sha.Dispose() }
+}
+
+function Write-ClipboardImage([string]$pngBase64) {
+  # clipboard write replaces whatever the clipboard held - the bridge budgets and records it
+  # as a mutation. the PNG registered format carries the exact written bytes; the Bitmap copy
+  # serves applications that paste a bitmap. contention retry: the clipboard is a shared
+  # resource and other processes may hold it open briefly.
+  $pngBytes = [Convert]::FromBase64String($pngBase64)
+  if ($pngBytes.Length -lt 8 -or $pngBytes.Length -gt 8388608) { throw "clipboard image png must be 8..8388608 bytes, got $($pngBytes.Length)" }
+  $decodeStream = New-Object System.IO.MemoryStream(,$pngBytes)
+  $bmp = $null
+  try {
+    $bmp = New-Object System.Drawing.Bitmap($decodeStream)
+  } catch {
+    throw "clipboard image png did not decode as an image: $($_.Exception.Message)"
+  }
+  if ($bmp.Width -lt 1 -or $bmp.Width -gt 7680 -or $bmp.Height -lt 1 -or $bmp.Height -gt 4320) { throw "clipboard image dimensions out of range: $($bmp.Width)x$($bmp.Height)" }
+  $dataObj = New-Object System.Windows.Forms.DataObject
+  $dataObj.SetData('PNG', $false, (New-Object System.IO.MemoryStream(,$pngBytes)))
+  $dataObj.SetImage($bmp)
+  $written = $false
+  $lastError = ''
+  for ($i = 0; $i -lt 12 -and -not $written; $i++) {
+    try { [System.Windows.Forms.Clipboard]::SetDataObject($dataObj, $true); $written = $true } catch { $lastError = $_.Exception.Message; Start-Sleep -Milliseconds 70 }
+  }
+  if (-not $written) { throw "clipboard busy after retries: $lastError" }
+  $result = [ordered]@{
+    written = $true
+    bytes = $pngBytes.Length
+    width = $bmp.Width
+    height = $bmp.Height
+    sha256 = (Get-Sha256Hex $pngBytes)
+  }
+  $bmp.Dispose()
+  $decodeStream.Dispose()
+  return $result
+}
+
+function Read-ClipboardImage {
+  # pngExact=true means the bytes ARE the exact PNG clipboard-format bytes as written.
+  # when only a bitmap is present the pixels are converted through System.Drawing, which
+  # is honest non-exactness and flagged converted=true.
+  $result = [ordered]@{ hasImage = $false; pngExact = $false; converted = $false; formats = @() }
+  $dataObj = $null
+  for ($i = 0; $i -lt 8 -and $dataObj -eq $null; $i++) {
+    try { $dataObj = [System.Windows.Forms.Clipboard]::GetDataObject() } catch { Start-Sleep -Milliseconds 60 }
+  }
+  if ($dataObj -ne $null) { $result.formats = @($dataObj.GetFormats()) }
+  $pngData = $null
+  for ($i = 0; $i -lt 8 -and $pngData -eq $null; $i++) {
+    try { $pngData = [System.Windows.Forms.Clipboard]::GetData('PNG') } catch { Start-Sleep -Milliseconds 60 }
+  }
+  if ($pngData -ne $null) {
+    $bytes = $pngData.ToArray()
+    $result.hasImage = $true
+    $result.pngExact = $true
+    $result.pngBase64 = [Convert]::ToBase64String($bytes)
+    $result.sha256 = (Get-Sha256Hex $bytes)
+    $result.bytes = $bytes.Length
+    return $result
+  }
+  $img = $null
+  for ($i = 0; $i -lt 8 -and $img -eq $null; $i++) {
+    try { $img = [System.Windows.Forms.Clipboard]::GetImage() } catch { Start-Sleep -Milliseconds 60 }
+  }
+  if ($img -ne $null) {
+    $stream = New-Object System.IO.MemoryStream
+    try {
+      $img.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+      $bytes = $stream.ToArray()
+      $result.hasImage = $true
+      $result.pngExact = $false
+      $result.converted = $true
+      $result.width = $img.Width
+      $result.height = $img.Height
+      $result.pngBase64 = [Convert]::ToBase64String($bytes)
+      $result.sha256 = (Get-Sha256Hex $bytes)
+      $result.bytes = $bytes.Length
+    } finally { $stream.Dispose(); $img.Dispose() }
+    return $result
+  }
+  return $result
+}
+
 function Invoke-DesktopRequest($req) {
   switch ($req.type) {
     'ready' { return [ordered]@{ ready = $true; screen = (Get-ScreenGeometry) } }
@@ -391,6 +483,12 @@ function Invoke-DesktopRequest($req) {
     }
     'inspect' {
       return Get-DesktopAutomationInspection ([int]$req.x) ([int]$req.y) ([int]$req.width) ([int]$req.height)
+    }
+    'clipboard-write-image' {
+      return Write-ClipboardImage ([string]$req.pngBase64)
+    }
+    'clipboard-read-image' {
+      return Read-ClipboardImage
     }
     default { throw "unknown desktop bridge request $($req.type)" }
   }
@@ -858,6 +956,107 @@ export class DesktopBridge {
       template: found.template,
       totalMatches: found.totalMatches,
       exactness: 'recognition byte-exact; click point exact integer match-center; input through the standard consent/budget path',
+    };
+  }
+
+  async clipboardWriteImage(sessionId, { pngBase64, actor = 'operator' } = {}) {
+    const value = String(pngBase64 || '');
+    if (!value) throw new Error('clipboard write requires pngBase64 — the exact PNG bytes to place on the clipboard');
+    const decoded = decodePng(Buffer.from(value, 'base64'));
+    if (decoded.width < 1 || decoded.width > 7680 || decoded.height < 1 || decoded.height > 4320) {
+      throw new Error(`clipboard image dimensions out of range: ${decoded.width}x${decoded.height}`);
+    }
+    // clipboard write is a user-visible mutation — it replaces whatever the clipboard held —
+    // so it consumes interaction budget through the standard consent path, exactly like input.
+    return this.#input(sessionId, 'clipboard-write-image', { pngBase64: value }, {
+      width: decoded.width,
+      height: decoded.height,
+      sha256: sha256(Buffer.from(value, 'base64')),
+    }, { actor, captureAfter: false });
+  }
+
+  async clipboardReadImage(sessionId, { actor = 'operator' } = {}) {
+    const session = this.#live(sessionId);
+    const result = await session.driver.request('clipboard-read-image', {}, 8000);
+    // observation, never budgeted — but recorded metadata-only (hashes, never content) so the
+    // audit trail shows every clipboard read, since clipboard content can be sensitive.
+    this.#record(session, 'clipboard-read', {
+      hasImage: Boolean(result.hasImage),
+      pngExact: Boolean(result.pngExact),
+      converted: Boolean(result.converted),
+      sha256: result.sha256 || null,
+      bytes: result.bytes || 0,
+    }, { actor });
+    let width = null;
+    let height = null;
+    let decodeError = null;
+    if (result.pngExact && result.pngBase64) {
+      try {
+        const decoded = decodePng(Buffer.from(result.pngBase64, 'base64'));
+        width = decoded.width;
+        height = decoded.height;
+      } catch (error) {
+        // the PNG clipboard format is a public format any process can write — foreign content
+        // is not guaranteed valid PNG. honest disclosure, never a raw throw through the API.
+        decodeError = error.message;
+      }
+    } else if (result.converted) {
+      width = result.width ?? null;
+      height = result.height ?? null;
+    }
+    return {
+      ok: true,
+      sessionId,
+      hasImage: Boolean(result.hasImage),
+      pngExact: Boolean(result.pngExact),
+      converted: Boolean(result.converted),
+      width,
+      height,
+      bytes: result.bytes || 0,
+      sha256: result.sha256 || null,
+      pngBase64: result.pngBase64 || null,
+      decodeError,
+      exactness: result.pngExact
+        ? 'bytes are the exact PNG clipboard-format bytes as written — no conversion'
+        : result.converted
+          ? 'pixels converted through System.Drawing — honest non-exactness; encoding is not the original'
+          : 'no image on the clipboard',
+    };
+  }
+
+  async copyTemplateToClipboard(sessionId, { templateBase64, actor = 'operator', clip = null, windowHandle = null, matchIndex = null, maxMatches = 64 } = {}) {
+    const session = this.#live(sessionId);
+    const found = await this.findTemplate(sessionId, { templateBase64, actor, clip, windowHandle, maxMatches });
+    const templateHash = sha256(Buffer.from(templateBase64, 'base64'));
+    if (found.totalMatches === 0) {
+      this.#record(session, 'copy-template-refused', { reason: 'zero-matches', templateSha256: templateHash }, { actor, ok: false });
+      throw new Error('copy-template refuses: zero exact matches — never copying blind');
+    }
+    let match;
+    if (matchIndex === null || matchIndex === undefined) {
+      if (found.totalMatches !== 1) {
+        this.#record(session, 'copy-template-refused', { reason: 'ambiguous-matches', totalMatches: found.totalMatches, templateSha256: templateHash }, { actor, ok: false });
+        throw new Error(`copy-template refuses: ${found.totalMatches} exact matches — ambiguity disclosed; pass matchIndex explicitly or make the template more specific`);
+      }
+      match = found.matches[0];
+    } else {
+      if (!Number.isInteger(matchIndex) || matchIndex < 0 || matchIndex >= found.matches.length) {
+        throw new Error(`matchIndex ${matchIndex} out of range — ${found.matches.length} matches returned in scan order`);
+      }
+      match = found.matches[matchIndex];
+    }
+    // the recognized region is byte-equal to the template by the definition of exact matching —
+    // copying the template bytes copies exactly the pixels that are on screen at the match.
+    const written = await this.clipboardWriteImage(sessionId, { pngBase64: templateBase64, actor });
+    this.#record(session, 'copy-template', {
+      match, templateSha256: templateHash, totalMatches: found.totalMatches, matchIndex: matchIndex ?? 0,
+    }, { actor });
+    return {
+      ...written,
+      match,
+      template: found.template,
+      totalMatches: found.totalMatches,
+      exactness: 'recognition byte-exact — the copied bytes equal the on-screen match region exactly',
     };
   }
 

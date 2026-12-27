@@ -328,6 +328,47 @@ export function registerSkydiveTools(registry, { skydive, desktop }) {
   });
 
   registry.register({
+    name: 'desktop_clipboard_write_image',
+    category: 'desktop',
+    description: 'Write exact PNG pixels to the real Windows clipboard as an image. The PNG clipboard format carries the exact bytes you pass; a bitmap copy is placed alongside for applications that paste bitmaps. This is a user-visible mutation: it REPLACES whatever the clipboard currently holds, so it consumes interaction budget through the same consent path as input. Byte-exact roundtrip is verifiable with desktop_clipboard_read_image.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        pngBase64: { type: 'string', description: 'exact PNG bytes to place on the clipboard' },
+      },
+      required: ['sessionId', 'pngBase64'],
+    },
+    run: ({ sessionId, pngBase64 }) => desktop.clipboardWriteImage(sessionId, { pngBase64, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_clipboard_read_image',
+    category: 'desktop',
+    risk: 'read',
+    description: 'Read image content from the real Windows clipboard. pngExact=true means the bytes are exactly what was written to the PNG clipboard format; converted=true means only a bitmap was present and pixels were re-encoded honestly (not the original bytes). Observation only — but every read is audit-recorded with hashes because clipboard content can be sensitive.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: { type: 'string' } } },
+    run: ({ sessionId }) => desktop.clipboardReadImage(sessionId, { actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_copy_template_to_clipboard',
+    category: 'desktop',
+    description: 'Recognize-then-copy in one bounded action: find the exact template on screen and copy its pixels to the clipboard. Because matching is byte-exact equality, the copied bytes equal the on-screen match region exactly. Same structural refusals as desktop_act_on_template: zero matches refuse, ambiguity refuses without explicit matchIndex, refusals never consume budget. The clipboard write does consume budget — it replaces clipboard content.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        templateBase64: { type: 'string', description: 'PNG-encoded exact template' },
+        clip: { type: 'object' },
+        matchIndex: { type: 'number' },
+      },
+      required: ['sessionId', 'templateBase64'],
+    },
+    run: ({ sessionId, templateBase64, clip, matchIndex }) => desktop.copyTemplateToClipboard(sessionId, { templateBase64, clip: clip || null, matchIndex: matchIndex ?? null, actor: 'agent' }),
+  });
+
+  registry.register({
     name: 'desktop_inspect',
     category: 'desktop',
     risk: 'read',

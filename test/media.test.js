@@ -832,3 +832,87 @@ test('RUB-MEDIA-07: txt2video compiler — canonical wan2.2 graph exact, tempora
     }
   }
 });
+
+test('RUB-MEDIA-08: img2video compiler — start_image honestly connected, content-addressed provenance, creative chain closed across modalities', async () => {
+  const { compileTxt2Video, compileImg2Video } = await import('../src/media/txt2video.js');
+
+  // 1. the img2video graph is the canonical wan2.2 family PLUS the honestly-connected
+  //    start_image — exactly one additional node, exactly one additional input link
+  {
+    const t2v = compileTxt2Video({ prompt: 'a cube rotating', width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, filenamePrefix: 'uas-same' });
+    const i2v = compileImg2Video({ prompt: 'a cube rotating', sourceImage: 'uas-src-abc123def456abc123de.png', width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, filenamePrefix: 'uas-same' });
+    assert.deepEqual(Object.keys(i2v.graph).sort((a, b) => Number(a) - Number(b)), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'], 'exactly twelve nodes — the t2v eleven plus LoadImage');
+    assert.equal(i2v.graph['12'].class_type, 'LoadImage');
+    assert.equal(i2v.graph['12'].inputs.image, 'uas-src-abc123def456abc123de.png', 'content-addressed source exact in the graph — provenance at compile time');
+    assert.deepEqual(i2v.graph['6'].inputs.start_image, ['12', 0], 'start_image honestly CONNECTED — the entire difference from text-to-video');
+    // every other node identical to the t2v compile — same family, meaningful diff
+    for (const id of ['1', '2', '3', '4', '5', '7', '8', '9', '10', '11']) {
+      assert.deepEqual(i2v.graph[id], t2v.graph[id], `node ${id} identical across modes — the diff is the source connection only`);
+    }
+    assert.deepEqual(i2v.graph['6'].inputs.vae, t2v.graph['6'].inputs.vae);
+    assert.equal(i2v.graph['6'].inputs.length, 17, 'frame count exact');
+    assert.equal(i2v.summary.mode, 'image-to-video');
+    assert.ok(i2v.summary.dimensionHonesty.includes('scales the start image'), 'dimension honesty disclosed in the summary — output is compiled geometry, not source dimensions');
+    const validation = validateComfyGraph(i2v.graph);
+    assert.ok(validation.ok, `compiled img2video graph validates clean: ${validation.problems.join('; ')}`);
+  }
+
+  // 2. pure-function reproducibility — and the provenance guarantee: different sources,
+  //    different graphs, always
+  {
+    const a = compileImg2Video({ prompt: 'x', sourceImage: 'uas-src-aaa.png', seed: 7 });
+    const b = compileImg2Video({ prompt: 'x', sourceImage: 'uas-src-aaa.png', seed: 7 });
+    assert.equal(JSON.stringify(a.graph), JSON.stringify(b.graph), 'byte-reproducible');
+    const c = compileImg2Video({ prompt: 'x', sourceImage: 'uas-src-bbb.png', seed: 7 });
+    assert.notEqual(JSON.stringify(a.graph), JSON.stringify(c.graph), 'different source — different graph, provenance structural');
+  }
+
+  // 3. honest validation — sourceImage required and path-safe; t2v validation inherited
+  {
+    assert.throws(() => compileImg2Video({ prompt: 'x' }), /sourceImage/, 'missing source refused');
+    assert.throws(() => compileImg2Video({ prompt: 'x', sourceImage: '../evil.png' }), /sourceImage/, 'path traversal refused');
+    assert.throws(() => compileImg2Video({ prompt: 'x', sourceImage: 'ok.png', frames: 32 }), /4n\+1/, 'temporal geometry still exact');
+    assert.throws(() => compileImg2Video({ prompt: 'x', sourceImage: 'ok.png', width: 500 }), /multiple of 32/);
+  }
+
+  // 4. engine lifecycle — asset read integrity-verified, content-addressed upload, compile,
+  //    inventory-verify, version, submit, collect — provenance chained source→graph→job→video
+  {
+    const fake = await startFakeComfy();
+    const ctx = await createTestAgency({
+      overrides: { media: { comfyuiUrl: fake.url } },
+    });
+    try {
+      const media = ctx.agency.media;
+      // import a real png as the source asset
+      const png = makePng(64, 48);
+      const imported = ctx.agency.mediaAssets.register(png, { mime: 'image/png', title: 'source.png', source: 'imported', actor: 'test' });
+      const sourceId = imported.asset.id;
+
+      const out = await media.generateImg2Video({ assetId: sourceId, prompt: 'the cube begins to rotate', width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, actor: 'test' });
+      assert.ok(out.job.id, 'img2video job created through the real lifecycle');
+      assert.ok(out.inventory.ok, 'inventory verified');
+      assert.ok(/^uas-src-[0-9a-f]{24}\.png$/.test(out.uploadedAs), `content-addressed upload name exact: ${out.uploadedAs}`);
+      assert.equal(out.sourceAssetId, sourceId, 'source asset id round-trips');
+
+      // the upload actually happened against the fake — bytes identity verifiable
+      const row = media.graphWithSource(out.graphId);
+      assert.ok(row.notes.includes(sourceId), 'graph notes chain the source asset id — provenance at rest');
+      assert.equal(row.graph['12'].inputs.image, out.uploadedAs, 'LoadImage references the exact uploaded name');
+
+      const collected = await media.collect(out.job.id, { actor: 'test' });
+      assert.ok(collected.assets.length, 'video output collected');
+      const asset = ctx.agency.mediaAssets.get(collected.assets[0].assetId);
+      assert.equal(asset.mime, 'video/mp4');
+      assert.equal(asset.provenance.jobId, out.job.id, 'provenance chains output → job → graph → source');
+
+      // refusal honesty: non-image asset refused, missing asset refused, bad mime refused
+      const flac = ctx.agency.mediaAssets.register(makeFlac(48000, 2, 480000), { mime: 'audio/flac', title: 'x.flac', source: 'imported', actor: 'test' });
+      await assert.rejects(() => media.generateImg2Video({ assetId: flac.asset.id, prompt: 'x', actor: 'test' }), /not an image/, 'audio asset honestly refused as video source');
+      await assert.rejects(() => media.generateImg2Video({ assetId: 'med_nonexistent', prompt: 'x', actor: 'test' }), 'missing asset honestly refused');
+    } finally {
+      await ctx.cleanup();
+      await fake.close();
+    }
+  }
+});

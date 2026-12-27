@@ -18,6 +18,7 @@ Media Hub is the foundation of the creation lane: a hashed media asset registry,
 | img2img: registry asset + intent compiles to canonical img2img workflow — source content-addressed, upload real, dimensions follow source honestly | Real | RUB-MEDIA-05 + verify-media UI proof |
 | Creative loop: generated outputs feed back as img2img inputs, provenance chained across generations | Real | `verify:media --live` crown |
 | txt2video: prompt compiles to canonical wan2.2 ti2v workflow — sd3-shifted uni_pc sampling, temporal geometry exact, dimensions/duration oracle-verified, byte/bitstream-deterministic | Real | RUB-MEDIA-07 + `verify:media --live` crown |
+| img2video: registry image becomes the video start frame — content-addressed upload, start_image honestly connected, the creative chain closed text→pixels→motion | Real | RUB-MEDIA-08 + `verify:media --live` crown |
 | Music generation: style tags + optional lyrics compile to canonical ACE-Step 1.5 workflow — dual-clip, aura-flow, sample-exact duration, byte-deterministic | Real | RUB-MEDIA-06 + `verify:media --live` crown |
 | Inventory verification: checkpoint/sampler checked against the server's own inventory, refusal honest, never substituted | Real | RUB-MEDIA-04 + UI refusal proof |
 | Live real generation: pixels dimension-exact, non-blank, byte-identical across same-seed generations | Real | `verify:media --live` crown |
@@ -69,6 +70,15 @@ The video lane gains generative creation: a prompt compiles into the canonical w
 - **Negative prompting applies** — video architectures use negative conditioning, unlike ace-step music.
 - Honestly absent: image-to-video start frames (the optional input is wired in the node, the compile path is future work), first-last-frame control, controlnet/inpaint video variants (wan2.2_fun models inventoried), audio tracks on output, frame interpolation.
 
+## Animate an asset — image-to-video (milestone 79)
+
+The creative chain closes across all modalities: any png/jpeg/webp image in the registry — imported OR previously generated — becomes the first frame of motion. The artifact bytes are integrity-verified on read, uploaded content-addressed exactly as img2img (`uas-src-<sha256>`), and compiled into the canonical wan2.2 graph with the optional `start_image` input honestly **connected** — exactly one additional node (`LoadImage`) and one additional link beyond text-to-video. The live crown proves the full chain: a txt2img output fed back as the video start frame — text became pixels became movement, provenance pinned at every link in the signed ledger. Honest constraints:
+
+- **Dimension honesty is the headline**: the server scales the start image into the latent geometry internally — output dimensions are the compiled width/height, NOT the source dimensions. Disclosed in the UI, the tool description, the compile summary, and here — never hidden.
+- Same cost honesty as text-to-video: minutes-scale even warm on this GPU.
+- Same temporal geometry: dimensions multiples of 32, frames 4n+1.
+- Honestly absent: first-last-frame control pairs, controlnet/inpaint video variants, audio tracks on output.
+
 ## This machine's real ComfyUI server (observed 2025-12-25)
 
 A live server was detected at `http://127.0.0.1:8188` (ComfyUI `0.44.0`, Windows, 68 GB RAM host):
@@ -83,7 +93,7 @@ This means image, video, music, and 3D generation lanes are all physically prese
 ## Honest boundaries — what Media Hub does NOT do yet
 
 - **No editing timeline.** There is no multi-track video/audio editor, no cutting, no transitions, no keyframed effects. Asset registry + generation only. (Generation exists; editing is the absence.)
-- **No image-to-video yet.** wan2.2 ti2v compiles text-to-video; the optional start_image input, controlnet variants, and audio-on-video are future graph work — never faked.
+- **No first-last-frame control, controlnet video variants, or audio-on-video yet.** Image-to-video exists (milestone 79); the remaining video variants are future graph work — never faked.
 - **No audio waveform/vector tooling.** Audio files register and classify, but there is no spectrogram, trimming, or mixing surface.
 - **No model/weight training.** LoRA training (Unsloth-style) is a separate planned milestone, not part of this one.
 - **No automatic generation.** Submitting a prompt to ComfyUI is always operator-confirmed in the UI (`confirm()` dialog) or explicit through the API. Nothing generates in the background.

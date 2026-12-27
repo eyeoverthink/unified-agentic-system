@@ -16,7 +16,7 @@ const LANES = [
   { id: 'paste-provenance', script: 'scripts/verify-paste-provenance.mjs', lane: 'Provenance-gated paste: copy-paste loop closed with structural consent, refusal contracts (input+clipboard-active)', args: ['--i-understand'] },
   { id: 'absorb', script: 'scripts/verify-absorb.mjs', lane: 'Absorb web capture/knowledge lane' },
   { id: 'agents-teaching', script: 'scripts/verify-agents-teaching.mjs', lane: 'Agent spawning + user-centric teaching' },
-  { id: 'media', script: 'scripts/verify-media.mjs', lane: 'Media hub + ComfyUI bridge + intent-first txt2img/img2img/music/video compilation exact, creative loop + byte-determinism live-verified' },
+  { id: 'media', script: 'scripts/verify-media.mjs', lane: 'Media hub + ComfyUI bridge + intent-first txt2img/img2img/music/video compilation exact, creative loop + creative chain text→pixels→motion live-verified' },
   { id: 'weights', script: 'scripts/verify-weights.mjs', lane: 'Weights inventory + training dataset lifecycle' },
   { id: 'feeds', script: 'scripts/verify-feeds.mjs', lane: 'Feeds RSS/Atom/YouTube parsing + polling' },
   { id: 'webview', script: 'scripts/verify-webview.mjs', lane: 'Webview reading browser: deterministic extraction + exact history + scrape/download' },

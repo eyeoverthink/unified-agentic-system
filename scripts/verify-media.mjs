@@ -481,6 +481,45 @@ async function main() {
       return true;
     })()`);
 
+    // 4g. img2video through the UI — the milestone-79 crown wire: the imported asset becomes
+    //     the first frame of motion, start_image honestly connected, provenance chained
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'img2video';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    await sleep(300);
+    await evaluate(cdp, `(() => {
+      const picker = document.getElementById('mh-i2i-asset');
+      picker.value = picker.options[0]?.value || '';
+      document.getElementById('mh-prompt').value = 'the verification image begins to move';
+      document.getElementById('mh-video-width').value = '320';
+      document.getElementById('mh-video-height').value = '320';
+      document.getElementById('mh-video-frames').value = '17';
+      document.getElementById('mh-video-fps').value = '16';
+      document.getElementById('mh-generate-image-btn').click();
+      return true;
+    })()`);
+    const i2vSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!i2vSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`img2video generation did not compile+upload+submit through the UI: ${debug}`);
+    }
+    const i2vGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('img2video'));
+    if (!i2vGraphs.length) throw new Error('compiled img2video graph version missing');
+    const i2vRow = agency.media.graphWithSource(i2vGraphs[0].id);
+    if (i2vRow.graph['12']?.class_type !== 'LoadImage') throw new Error('img2video graph lacks the LoadImage source node');
+    if (!/^uas-src-[0-9a-f]{24}\.png$/.test(i2vRow.graph['12']?.inputs?.image || '')) throw new Error('LoadImage reference not content-addressed — provenance broken at compile time');
+    const startLink = i2vRow.graph['6']?.inputs?.start_image;
+    if (!Array.isArray(startLink) || startLink[0] !== '12') throw new Error('start_image not honestly connected to the LoadImage node — the milestone-79 link broken');
+    if (!i2vRow.notes.includes('source asset')) throw new Error('graph notes do not chain the source asset — provenance gap');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
+
     // 5. Generate through the UI against the fake server, then collect.
     await evaluate(cdp, `document.querySelector('[data-generate]')?.click()`);
     const submitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('submitted')`, 8000);
@@ -540,6 +579,7 @@ async function main() {
       'img2img through the UI — registry asset content-addressed upload, canonical graph exact, provenance chained into graph notes',
       'music through the UI — tags compiled to canonical ace-step graph exactly, dual-clip + aura-flow + zeroed negative all server-side exact',
       'video through the UI — prompt compiled to canonical wan2.2 ti2v graph exactly, temporal geometry + sd3-shift + uni_pc all server-side exact, honest text-to-video absence of start_image',
+      'img2video through the UI — registry asset content-addressed upload, start_image honestly connected, canonical wan2.2 graph exact, provenance chained into graph notes',
       'output collection as provenance-linked generated asset visible in the gallery',
       'asset -> job -> graph provenance chain and integrity-verified artifact bytes',
       'media lifecycle events in the signed ledger',
@@ -755,6 +795,44 @@ async function main() {
       };
       verified.push('LIVE video generation through the IDE engine — real mp4 from the real server, dimensions exact (320x320), duration frames/fps-exact, provenance chained');
       verified.push(`LIVE video determinism — same seed ${fullVideoMatch ? 'full-file byte-identical' : 'bitstream-identical (mdat), container metadata differs honestly'} across independent generations`);
+
+      // the milestone-79 crown: THE FULL CREATIVE CHAIN CLOSES LIVE — the txt2img output
+      // becomes the img2video start frame. text → pixels → motion, every link provenance-
+      // pinned in the signed ledger. The upload is real, the wan start_image connection
+      // exact, the output dimensions the compiled geometry honestly disclosed.
+      const chainOut = await liveEngine.generateImg2Video({
+        assetId: assetA.assetId,
+        prompt: 'the scene begins gentle motion, cinematic camera drift',
+        negative: 'blurry, distorted, watermark',
+        width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, actor: 'verify-live',
+      });
+      if (!/^uas-src-[0-9a-f]{24}\.png$/.test(chainOut.uploadedAs || '')) throw new Error(`img2video upload not content-addressed: ${chainOut.uploadedAs}`);
+      const chainRow = liveEngine.graphWithSource(chainOut.graphId);
+      if (chainRow.graph['12']?.class_type !== 'LoadImage') throw new Error('live img2video graph lacks LoadImage');
+      if (!Array.isArray(chainRow.graph['6']?.inputs?.start_image) || chainRow.graph['6'].inputs.start_image[0] !== '12') throw new Error('start_image not honestly connected live');
+      let chainAsset = null;
+      const chainDeadline = Date.now() + 900000;
+      while (Date.now() < chainDeadline && !chainAsset) {
+        await sleep(5000);
+        const res = await liveEngine.collect(chainOut.job.id, { actor: 'verify-live' }).catch(() => null);
+        if (res?.assets?.length) chainAsset = res.assets[0];
+        if (res?.failed) throw new Error(`live img2video generation failed on the real server: ${res.job?.error || 'unknown'}`);
+      }
+      if (!chainAsset) throw new Error('live img2video generation did not finish within the honest timeout');
+      const { buf: chainBuf } = liveAssets.readArtifact(chainAsset.assetId);
+      const parsedChain = parseMp4(chainBuf);
+      if (!parsedChain) throw new Error('img2video output not parseable mp4 dependency-free');
+      if (parsedChain.width !== 320 || parsedChain.height !== 320) throw new Error(`img2video dimensions ${parsedChain.width}x${parsedChain.height} vs compiled 320x320 — the disclosed geometry contract broken`);
+      if (Math.abs(parsedChain.durationSeconds - 17 / 16) > 0.0011) throw new Error(`img2video duration ${parsedChain.durationSeconds}s — frames/fps exactness broken beyond timescale quantization`);
+      const chainAssetRow = liveAssets.get(chainAsset.assetId);
+      if (chainAssetRow.provenance?.jobId !== chainOut.job.id) throw new Error('img2video output provenance does not chain the job');
+      live.img2video = {
+        sourceAsset: assetA.assetId, videoAsset: chainAsset.assetId,
+        uploadedAs: chainOut.uploadedAs, dimensionsCompiledGeometry: true,
+        durationSeconds: parsedChain.durationSeconds, bytes: chainBuf.length,
+        note: 'the full creative chain closed live: txt2img output became the video start frame — text to pixels to motion, provenance pinned at every link',
+      };
+      verified.push('LIVE full creative chain closed — txt2img output fed as img2video start frame: content-addressed upload real, start_image connected exactly, output geometry as compiled, provenance chained text→pixels→motion');
       try { fs.rmSync(liveHome, { recursive: true, force: true }); } catch { /* ignore */ }
     }
 
@@ -762,7 +840,7 @@ async function main() {
       ok: true,
       verified,
       live,
-      honesty: 'The generation loop is proven against a controlled fake ComfyUI server owned by the test, because real generation depends on Vaughn\u2019s models/GPU. The bridge, validation, job lifecycle, provenance, and UI are the real production code paths. This does not claim image-to-video start frames, controlnet video variants, or audio tracks on video output yet.',
+      honesty: 'The generation loop is proven against a controlled fake ComfyUI server owned by the test, because real generation depends on Vaughn\u2019s models/GPU. The bridge, validation, job lifecycle, provenance, and UI are the real production code paths. This does not claim first-last-frame video control, controlnet video variants, or audio tracks on video output yet.',
     }, null, 2));
   } finally {
     try { cdp?.close(); } catch { /* ignore */ }

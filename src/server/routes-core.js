@@ -324,6 +324,13 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     width: body.width, height: body.height, frames: body.frames, fps: body.fps,
     steps: body.steps, cfg: body.cfg, seed: body.seed, actor: 'operator',
   }));
+  add('POST', '/api/media/generate-img2video', ({ body }) => a.media.generateImg2Video({
+    assetId: need(body.assetId, 'assetId required — image-to-video creates from an existing asset, never from nothing'),
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, unet: body.unet, clip: body.clip, vae: body.vae,
+    width: body.width, height: body.height, frames: body.frames, fps: body.fps,
+    steps: body.steps, cfg: body.cfg, seed: body.seed, actor: 'operator',
+  }));
 
   add('GET', '/api/media/jobs', () => a.media.listJobs({}));
   add('GET', '/api/media/jobs/:id', ({ params }) => {

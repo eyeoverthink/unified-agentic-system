@@ -197,6 +197,34 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
     });
 
     registry.register({
+      name: 'media_generate_img2video',
+      category: 'media',
+      risk: 'approval',
+      timeoutMs: 60000,
+      description: 'Animate a registry image into video — the creative chain closing: text became pixels became movement. Source bytes are integrity-verified, uploaded content-addressed exactly as img2img, compiled into the canonical wan2.2 graph with start_image honestly connected. DIMENSION HONESTY: the server scales the start image into the latent geometry — output dimensions are the compiled width/height, NOT the source dimensions; disclosed, never hidden. Same honest cost as txt2video: minutes-scale even warm. Dimensions multiples of 32, frames 4n+1.',
+      params: {
+        type: 'object',
+        required: ['assetId', 'prompt'],
+        properties: {
+          assetId: { type: 'string', minLength: 1, description: 'registry image asset id — png/jpeg/webp only, integrity-verified before upload' },
+          prompt: { type: 'string', minLength: 1, description: 'the motion intent — what should move and how' },
+          negative: { type: 'string', description: 'negative prompt — video architectures use negative conditioning' },
+          width: { type: 'integer', description: 'multiple of 32 — the output latent geometry, not the source dimensions' },
+          height: { type: 'integer', description: 'multiple of 32' },
+          frames: { type: 'integer', description: '4n+1, 5-121' },
+          fps: { type: 'number', description: '1-60' },
+          steps: { type: 'integer' },
+          cfg: { type: 'number' },
+          seed: { type: 'integer', description: 'fixed seeds are the reproducibility contract' },
+        },
+      },
+      run: async (params, ctx) => {
+        const out = await media.generateImg2Video({ ...params, actor: ctx.agentId || 'operator' });
+        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId, uploadedAs: out.uploadedAs };
+      },
+    });
+
+    registry.register({
       name: 'media_job',
       category: 'media',
       timeoutMs: 120000,

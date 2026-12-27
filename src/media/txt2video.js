@@ -123,6 +123,58 @@ export function compileTxt2Video({
 }
 
 /**
+ * compile a canonical wan2.2 image-to-video workflow (milestone 79) — the same graph family
+ * as text-to-video with the optional start_image input honestly CONNECTED. The creative
+ * chain closes across all modalities: a generated or imported image becomes the first frame
+ * of motion — text became pixels became movement, provenance pinned at every link.
+ *
+ * Honesty frame beyond the shared one:
+ *   DIMENSIONS: width/height remain the latent geometry parameters — the server scales the
+ *   start image into that geometry internally. This is the node's own contract, disclosed
+ *   everywhere rather than pretending output follows source dimensions exactly.
+ *   PROVENANCE: the source filename is content-addressed (uas-src-<sha256>) exactly as
+ *   img2img — the compiled graph carries the input identity; two different sources can
+ *   never produce identical graphs.
+ *   NODE IDS: identical scheme to text-to-video plus '12' LoadImage — compiled graphs diff
+ *   meaningfully across the two modes.
+ */
+export function compileImg2Video({
+  prompt,
+  negative = '',
+  sourceImage,
+  unet = 'wan2.2_ti2v_5B_fp16.safetensors',
+  clip = 'umt5_xxl_fp8_e4m3fn_scaled.safetensors',
+  vae = 'wan2.2_vae.safetensors',
+  width = 640,
+  height = 352,
+  frames = 33,
+  fps = 16,
+  steps = 20,
+  cfg = 5,
+  seed = 0,
+  filenamePrefix = 'uas-i2v',
+} = {}) {
+  const base = compileTxt2Video({
+    prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, filenamePrefix,
+  });
+  const problems = [];
+  if (typeof sourceImage !== 'string' || !/^[\w.-]{1,160}$/.test(sourceImage)) problems.push('sourceImage must be the content-addressed upload filename — the engine produces it, never the operator directly');
+  if (problems.length) throw fail(problems);
+  const graph = { ...base.graph };
+  graph['6'] = { ...graph['6'], inputs: { ...graph['6'].inputs, start_image: ['12', 0] } };
+  graph['12'] = { class_type: 'LoadImage', inputs: { image: sourceImage } };
+  return {
+    graph,
+    summary: {
+      ...base.summary,
+      sourceImage,
+      mode: 'image-to-video',
+      dimensionHonesty: 'the server scales the start image into the latent geometry internally — output dimensions are the compiled width/height, not the source dimensions; disclosed, never hidden',
+    },
+  };
+}
+
+/**
  * verify compile parameters against a live server's own inventory — never invent capabilities.
  */
 export function verifyVideoAgainstInventory({ unet, clip, vae }, objectInfo) {

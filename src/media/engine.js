@@ -6,7 +6,7 @@ import { validateComfyGraph } from './comfyui.js';
 import { compileTxt2Img, verifyAgainstInventory } from './txt2img.js';
 import { compileImg2Img } from './img2img.js';
 import { compileTxt2Music, verifyMusicAgainstInventory } from './txt2music.js';
-import { compileTxt2Video, verifyVideoAgainstInventory } from './txt2video.js';
+import { compileTxt2Video, compileImg2Video, verifyVideoAgainstInventory } from './txt2video.js';
 
 export class MediaEngine {
   constructor({ store, assets, comfyui, ledger = null, bus = null }) {
@@ -226,6 +226,46 @@ export class MediaEngine {
     });
     const submission = await this.generate({ graphId: saved.graph.id, actor });
     return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id };
+  }
+
+  /**
+   * Image-to-video intent generation (milestone 79): a registry image becomes the first
+   * frame of motion — the creative chain closes across all modalities. Source bytes are
+   * integrity-verified, uploaded content-addressed exactly as img2img, then compiled into
+   * the canonical wan2.2 graph with the optional start_image input honestly CONNECTED.
+   * Dimension honesty: the server scales the start image into the latent geometry —
+   * output dimensions are the compiled width/height, disclosed everywhere.
+   */
+  async generateImg2Video({ assetId, prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, actor = 'operator' } = {}) {
+    if (!assetId) throw new Error('assetId is required — image-to-video creates from an existing asset, never from nothing');
+    const { asset, buf } = this.assets.readArtifact(assetId); // throws on missing/integrity failure — honest refusal
+    if (asset.kind !== 'image') throw new Error(`asset ${assetId} is ${asset.kind || 'untyped'}, not an image — image-to-video source must be image bytes`);
+    const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[asset.mime];
+    if (!ext) throw new Error(`asset mime ${asset.mime} unsupported — image-to-video sources are png/jpeg/webp, verified formats only; svg/gif/bmp honestly refused`);
+    const sourceName = `uas-src-${sha256(buf).slice(0, 24)}.${ext}`;
+    const compiled = compileImg2Video({ prompt, negative, sourceImage: sourceName, unet, clip, vae, width, height, frames, fps, steps, cfg, seed });
+    let inventory = null;
+    try {
+      const info = await this.comfyui.objectInfo();
+      inventory = verifyVideoAgainstInventory({ unet: compiled.summary.unet, clip: compiled.summary.clip, vae: compiled.summary.vae }, info);
+      if (!inventory.ok) {
+        throw new Error(`server inventory refusal: ${inventory.problems.join('; ')}`);
+      }
+    } catch (e) {
+      if (e.message.startsWith('server inventory refusal')) throw e;
+      inventory = { ok: null, problems: [], note: 'server unreachable — inventory unverified; submission error will surface exactly' };
+    }
+    // upload the source — content-addressed, so re-uploads of identical bytes are idempotent
+    const upload = await this.comfyui.uploadImage({ name: sourceName, bytes: buf });
+    if (!upload?.name) throw new Error('upload response malformed — server did not confirm the source image name');
+    const saved = this.saveGraph({
+      name: `img2video ${compiled.summary.width}x${compiled.summary.height}x${compiled.summary.frames}`,
+      graph: compiled.graph,
+      notes: `compiled from intent+asset — source asset ${assetId} (${asset.sha256.slice(0, 12)}…), seed ${compiled.summary.seed}, ${compiled.summary.frames} frames at ${compiled.summary.fps}fps, ${compiled.summary.steps} steps`,
+      actor,
+    });
+    const submission = await this.generate({ graphId: saved.graph.id, actor });
+    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id, sourceAssetId: assetId, uploadedAs: upload.name };
   }
 
   /**

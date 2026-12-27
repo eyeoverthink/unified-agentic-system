@@ -718,3 +718,80 @@ test('RUB-FAB-12: box booleans exact — union/subtract/intersect volumes exactl
   assert.ok(Math.abs(ni.volume / expected - 1) < 1e-9, `non-integer union at machine epsilon (ratio ${ni.volume / expected})`);
   assert.equal(ni.watertight, true, 'non-integer union watertight');
 });
+
+test('RUB-FAB-13: mass properties exact — centroid/inertia bit-exact closed forms on integer meshes, density linear, machine-epsilon on non-integer, honest refusals', async () => {
+  const { booleanBoxes, buildPart: bp } = await import('../src/fabrication/generate.js');
+  const { massProperties } = await import('../src/fabrication/mesh.js');
+
+  // 1. bit-exact closed forms — integer-coordinate meshes keep every intermediate sum integer-exact
+  //    in float; the single final division is the only rounding site, and it is exact here.
+  //    two adjacent 6-cubes: x[-3,3] and x[6,12] — union V=432, centroid exactly (4.5,0,0).
+  const a6 = { width: 6, depth: 6, height: 6 };
+  const b6 = { width: 6, depth: 6, height: 6, at: [9, 0, 0] };
+  const u = massProperties(booleanBoxes({ op: 'union', a: a6, b: b6 }), { density: 1 });
+  assert.strictEqual(u.volume, 432, 'union volume exactly the sum');
+  assert.deepStrictEqual(u.centroid, [4.5, 0, 0], 'centroid exactly the volume-weighted mean');
+  // inertia about centroid — hand-derived: Iyy = 2*(1296 + 216*4.5^2) = 11340 exactly; Ixx = 2*1296 = 2592 exactly
+  assert.strictEqual(u.inertiaAboutCentroid.yy, 11340, 'parallel-axis inertia bit-exact');
+  assert.strictEqual(u.inertiaAboutCentroid.xx, 2592, 'transverse inertia bit-exact');
+  assert.strictEqual(u.inertiaAboutCentroid.xy, 0, 'symmetric product of inertia exactly zero');
+
+  // 2. subtract composite — asymmetric remainder exercises non-zero products of inertia:
+  //    4-cube at origin minus 4-cube at (2,2,0): overlap x[0,2]y[0,2]z[-2,2] = 2*2*4 = 16 exactly,
+  //    subtract volume 64-16 = 48 bit-exact; centroid (0-(16/48), same, 0) = (-1/3,-1/3,0) — not
+  //    dyadic, so machine-epsilon asserted against the independent hand derivation
+  const su = massProperties(booleanBoxes({ op: 'subtract', a: { width: 4, depth: 4, height: 4 }, b: { width: 4, depth: 4, height: 4, at: [2, 2, 0] } }), { density: 1 });
+  assert.strictEqual(su.volume, 48, 'subtract volume bit-exact');
+  assert.ok(Math.abs(su.centroid[0] - (-1 / 3)) < 1e-12 && Math.abs(su.centroid[1] - (-1 / 3)) < 1e-12 && su.centroid[2] === 0,
+    'subtract centroid at machine epsilon of the exact composite arithmetic');
+  assert.ok(su.inertiaAboutCentroid.xy !== 0, 'asymmetric remainder has non-zero product of inertia — coupling is real');
+
+  // 3. density scaling exact-linear — mass and inertia scale by rho, geometry untouched
+  const dense = massProperties(booleanBoxes({ op: 'union', a: a6, b: b6 }), { density: 2.5 });
+  assert.strictEqual(dense.mass, 1080, 'mass exactly rho*V');
+  assert.strictEqual(dense.inertiaAboutCentroid.yy, 11340 * 2.5, 'inertia exactly linear in density');
+  assert.deepStrictEqual(dense.centroid, [4.5, 0, 0], 'centroid density-invariant');
+
+  // 4. shift invariance — translating a body must not change its centroid-frame inertia:
+  //    physically fundamental, numerically unforgiving (cancellation exposes sloppy integration)
+  const home = massProperties(booleanBoxes({ op: 'union', a: a6, b: b6 }), { density: 1 });
+  const far = massProperties(booleanBoxes({ op: 'union', a: { ...a6, at: [50, 0, 0] }, b: { ...b6, at: [59, 0, 0] } }), { density: 1 });
+  for (const k of ['xx', 'yy', 'zz', 'xy', 'yz', 'zx']) {
+    assert.ok(Math.abs(far.inertiaAboutCentroid[k] - home.inertiaAboutCentroid[k]) < 1e-6 * home.inertiaAboutCentroid.yy,
+      `centroid-frame inertia shift-invariant in ${k}`);
+  }
+  assert.deepStrictEqual(far.centroid, [54.5, 0, 0], 'translated centroid exactly offset');
+
+  // 5. non-integer inputs — machine-epsilon honesty where float arithmetic is not exact-integer
+  const ni = massProperties(booleanBoxes({ op: 'union', a: { width: 3.7, depth: 2.9, height: 5.1 }, b: { width: 2.3, depth: 4.1, height: 1.7, at: [1.1, 0.3, 0.7] } }), { density: 1 });
+  const vA = 3.7 * 2.9 * 5.1;
+  const vB = 2.3 * 4.1 * 1.7;
+  const ox = Math.max(0, Math.min(3.7 / 2, 1.1 + 2.3 / 2) - Math.max(-3.7 / 2, 1.1 - 2.3 / 2));
+  const oy = Math.max(0, Math.min(2.9 / 2, 0.3 + 4.1 / 2) - Math.max(-2.9 / 2, 0.3 - 4.1 / 2));
+  const oz = Math.max(0, Math.min(5.1 / 2, 0.7 + 1.7 / 2) - Math.max(-5.1 / 2, 0.7 - 1.7 / 2));
+  const expV = vA + vB - ox * oy * oz;
+  assert.ok(Math.abs(ni.volume / expV - 1) < 1e-9, 'non-integer volume at machine epsilon');
+  // centroid by independent inclusion-exclusion arithmetic
+  const cA = [0, 0, 0]; const cB = [1.1, 0.3, 0.7];
+  const cO = [Math.max(-3.7 / 2, 1.1 - 2.3 / 2) + ox / 2, Math.max(-2.9 / 2, 0.3 - 4.1 / 2) + oy / 2, Math.max(-5.1 / 2, 0.7 - 1.7 / 2) + oz / 2];
+  for (let i = 0; i < 3; i++) {
+    const expC = (vA * cA[i] + vB * cB[i] - ox * oy * oz * cO[i]) / expV;
+    assert.ok(Math.abs(ni.centroid[i] - expC) < 1e-9 * Math.max(1, Math.abs(expC)), `non-integer centroid[${i}] at machine epsilon`);
+  }
+
+  // 6. honest refusals — zero-volume and invalid density never produce silent nonsense
+  assert.throws(() => massProperties([], {}), /require triangles/, 'empty refuses');
+  assert.throws(() => massProperties([{ a: [0, 0, 0], b: [1, 0, 0], c: [0, 1, 0] }], {}), /zero/, 'flat sheet refuses — encloses no volume');
+  assert.throws(() => massProperties(booleanBoxes({ op: 'union', a: a6, b: b6 }), { density: 0 }), /positive finite/, 'zero density refuses');
+  assert.throws(() => massProperties(booleanBoxes({ op: 'union', a: a6, b: b6 }), { density: NaN }), /positive finite/, 'NaN density refuses');
+
+  // 7. analyzeMesh composition — mass properties ride along on closed meshes; open meshes disclose
+  const closed = analyzeMesh(booleanBoxes({ op: 'union', a: a6, b: b6 }));
+  assert.ok(closed.massProperties, 'mass properties present on closed mesh');
+  assert.strictEqual(closed.massProperties.volume, 432, 'composition volume exact');
+  assert.ok(!closed.massPropertiesError, 'no error on closed mesh');
+
+  // 8. buildPart composition — the spec path carries exactness end to end
+  const part = bp([{ primitive: 'boolean', params: { op: 'union', a: a6, b: b6 } }]);
+  assert.strictEqual(massProperties(part, { density: 1 }).volume, 432, 'buildPart composition exact');
+});

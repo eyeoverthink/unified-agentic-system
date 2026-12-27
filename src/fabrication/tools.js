@@ -6,7 +6,7 @@ export function registerFabricationTools(registry, { fabrication }) {
 
   reg({
     name: 'fabrication_generate',
-    description: 'Generate a parametric part as a real binary STL: an array of pieces { primitive: box|cylinder|cone|sphere|extrude (points [[x,y]...] + height + optional holes [[[x,y]...]...] — exact watertight extrusion, concave correct by ear-clipping, holes exact by ray-cast bridging)|revolve (points [[r,z]...] r>=0 + segments + optional angle in radians <=2pi + optional holes [[[r,z]...]...] — exact faceted solid of revolution; holes sweep toroidal voids by exact shell subtraction (void surface faces inward, winding-number containment validated); partial sweeps end-capped watertight by the exact profile region, holes spliced into caps by ray-cast bridging; inscribed-N-gon closed forms test-enforced at machine epsilon), params, at?: [x,y,z] }. Output is watertightness/volume analyzed against the actual artifact and registered as a creation. boolean (op union|subtract|intersect + operands a/b {width,depth,height,at?} — EXACT for axis-aligned boxes by cell decomposition: inclusion-exclusion volumes exact-integer verified, coplanar faces exact, empty results refuse, edge/corner pinches honestly non-manifold rather than silently repaired; curved-mesh booleans are the research frontier). Honest boundary: no sweeps, sketches, constraints, or fillets. Not a full CAD kernel.',
+    description: 'Generate a parametric part as a real binary STL: an array of pieces { primitive: box|cylinder|cone|sphere|extrude (points [[x,y]...] + height + optional holes [[[x,y]...]...] — exact watertight extrusion, concave correct by ear-clipping, holes exact by ray-cast bridging)|revolve (points [[r,z]...] r>=0 + segments + optional angle in radians <=2pi + optional holes [[[r,z]...]...] — exact faceted solid of revolution; holes sweep toroidal voids by exact shell subtraction (void surface faces inward, winding-number containment validated); partial sweeps end-capped watertight by the exact profile region, holes spliced into caps by ray-cast bridging; inscribed-N-gon closed forms test-enforced at machine epsilon), params, at?: [x,y,z] }. Output is watertightness/volume/mass-properties analyzed against the actual artifact (centroid + inertia tensor exact closed-form polyhedral integration; pass density for material-scaled mass) and registered as a creation. boolean (op union|subtract|intersect + operands a/b {width,depth,height,at?} — EXACT for axis-aligned boxes by cell decomposition: inclusion-exclusion volumes exact-integer verified, coplanar faces exact, empty results refuse, edge/corner pinches honestly non-manifold rather than silently repaired; curved-mesh booleans are the research frontier). Honest boundary: no sweeps, sketches, constraints, or fillets. Not a full CAD kernel.',
     params: {
       type: 'object',
       properties: {
@@ -23,10 +23,11 @@ export function registerFabricationTools(registry, { fabrication }) {
           },
         },
         title: { type: 'string' },
+        density: { type: 'number', description: 'material density for mass properties (mass + inertia scale exactly linearly) — default 1' },
       },
       required: ['spec'],
     },
-    run: (params = {}, ctx = {}) => fabrication.generate({ spec: params.spec, title: params.title, actor: ctx.agentId || 'agent' }),
+    run: (params = {}, ctx = {}) => fabrication.generate({ spec: params.spec, title: params.title, actor: ctx.agentId || 'agent', density: params.density }),
   });
 
   reg({
@@ -50,7 +51,7 @@ export function registerFabricationTools(registry, { fabrication }) {
 
   reg({
     name: 'fabrication_analyze',
-    description: 'Analyze a mesh (.stl/.obj: volume by exact signed-volume method, surface area, watertightness by edge-manifold validation, bounds, degenerate/inverted detection) or toolpath (.gcode: move statistics, filament usage with PLA weight estimate, layer/temperature profile, honestly-labeled time approximation). Refuses unsupported formats honestly — .3mf/.step/.amf/.kicad are recognized but not parseable.',
+    description: 'Analyze a mesh (.stl/.obj: volume by exact signed-volume method, surface area, watertightness by edge-manifold validation, bounds, degenerate/inverted detection, exact mass properties — centroid + full inertia tensor by closed-form polyhedral integration, bit-exact closed forms test-enforced on integer meshes, shift-invariance proven) or toolpath (.gcode: move statistics, filament usage with PLA weight estimate, layer/temperature profile, honestly-labeled time approximation). Refuses unsupported formats honestly — .3mf/.step/.amf/.kicad are recognized but not parseable.',
     params: { type: 'object', properties: { filePath: { type: 'string' } }, required: ['filePath'] },
     run: (params = {}, ctx = {}) => fabrication.analyze({ filePath: params.filePath, actor: ctx.agentId || 'agent' }),
   });

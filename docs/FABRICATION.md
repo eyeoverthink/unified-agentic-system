@@ -26,6 +26,18 @@ Measured from the actual geometry, exact where the math is exact:
   broken meshes are described, never silently repaired. Inverted winding is detected by
   volume sign and reported as `invertedNormals` rather than hidden.
 - Degenerate triangles, bounding box, surface area.
+- **Mass properties** (milestone 68) — centroid and the full inertia tensor by closed-form
+  polyhedral integration: the mesh is decomposed into signed origin-apex tetrahedra whose
+  volume integrals are exact closed forms, so there is no sampling, no quadrature order, and
+  no convergence parameter anywhere. Numerator sums accumulate before a single final division
+  (the same exactness structure as signed volume), so integer-coordinate meshes yield bit-exact
+  results — test-enforced at exactly 432 volume, exactly (4.5, 0, 0) centroid, and exactly
+  11340/2592 inertia values on boolean composites, including parallel-axis shifts.
+  Centroid-frame inertia is shift-invariant, a physically fundamental property that is
+  numerically unforgiving of sloppy integration. Mass and inertia scale exactly linearly with
+  the `density` parameter; open or zero-volume meshes refuse honestly rather than integrating
+  nonsense. Curved solids are exact for their faceted polyhedron — approximation of the curved
+  ideal is the mesh's own boundary, disclosed as such.
 
 ## Parametric generation
 

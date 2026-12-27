@@ -3,7 +3,7 @@
 // binary STL files and registered as creations — one registry, one export path.
 import fs from 'node:fs';
 import path from 'node:path';
-import { analyzeMeshBuffer, parseStl, parseObj, objToTriangles, analyzeMesh } from './mesh.js';
+import { analyzeMeshBuffer, parseStl, parseObj, objToTriangles, analyzeMesh, massProperties } from './mesh.js';
 import { sliceToGcode } from './slicer.js';
 import { buildPart, writeBinaryStl } from './generate.js';
 import { analyzeGcode } from './gcode.js';
@@ -30,7 +30,7 @@ export class FabricationEngine {
    * Generate a parametric part: spec-validated primitives composed into a real binary STL,
    * analyzed against analytic expectations, optionally registered as a creation.
    */
-  generate({ spec, title = null, register = true, actor = 'operator' }) {
+  generate({ spec, title = null, register = true, actor = 'operator', density = 1 }) {
     if (!Array.isArray(spec)) throw new Error('spec must be an array of { primitive, params, at? }');
     if (spec.length > 64) throw new Error('spec too large — 64 pieces max (this is a parts generator, not a CAD kernel)');
     const triangles = buildPart(spec);
@@ -38,6 +38,10 @@ export class FabricationEngine {
     const buf = writeBinaryStl(triangles, { name: 'uas-parametric' });
     // analyze the real output — the analysis is of the written artifact, not the spec
     const analysis = analyzeMesh(triangles);
+    if (analysis.massProperties && Number(density) !== 1) {
+      // density rescaling is exact linear scaling of mass and inertia; geometry unchanged
+      analysis.massProperties = massProperties(triangles, { density });
+    }
     const id = newId('fab');
     const safeTitle = (title || `part-${id.slice(-6)}`).replace(/[^\w\s.-]+/g, '').slice(0, 80);
     const filePath = path.join(this.dir, `${safeTitle.replace(/\s+/g, '-')}-${id.slice(-6)}.stl`);

@@ -338,6 +338,31 @@ async function main() {
       done('box booleans exact through the engine — union exactly 96 and shell exactly 152 by inclusion-exclusion, watertight cavities, empty intersections refuse honestly');
     }
 
+    // mass properties exact through the real engine path — closed-form polyhedral integration,
+    // bit-exact on integer meshes, density linear, zero-volume refusal honest
+    {
+      const mp = agency.fabrication.generate({
+        spec: [{ primitive: 'boolean', params: { op: 'union', a: { width: 6, depth: 6, height: 6 }, b: { width: 6, depth: 6, height: 6, at: [9, 0, 0] } } }],
+        title: 'verifier-massproof', register: false, actor: 'operator', density: 2.5,
+      });
+      const props = mp.analysis.massProperties;
+      if (!props) throw new Error('mass properties missing from engine analysis');
+      if (props.volume !== 432) throw new Error(`mass-properties volume ${props.volume} !== exactly 432`);
+      if (props.mass !== 1080) throw new Error(`density-scaled mass ${props.mass} !== exactly 1080 — scaling not linear-exact`);
+      if (props.centroid[0] !== 4.5 || props.centroid[1] !== 0 || props.centroid[2] !== 0) throw new Error(`centroid ${props.centroid} !== exactly (4.5,0,0)`);
+      // inertia scales linearly with density — 11340 and 2592 are the unit-density closed forms
+      if (props.inertiaAboutCentroid.yy !== 11340 * 2.5) throw new Error(`parallel-axis inertia ${props.inertiaAboutCentroid.yy} !== exactly ${11340 * 2.5} — density-linear closed form broken`);
+      if (props.inertiaAboutCentroid.xx !== 2592 * 2.5) throw new Error(`transverse inertia ${props.inertiaAboutCentroid.xx} !== exactly ${2592 * 2.5}`);
+      // shift invariance — physically fundamental, numerically unforgiving
+      const shifted = agency.fabrication.generate({
+        spec: [{ primitive: 'boolean', params: { op: 'union', a: { width: 6, depth: 6, height: 6, at: [50, 0, 0] }, b: { width: 6, depth: 6, height: 6, at: [59, 0, 0] } } }],
+        title: 'x', register: false, actor: 'operator',
+      });
+      const si = shifted.analysis.massProperties.inertiaAboutCentroid;
+      if (Math.abs(si.yy - 11340) > 1e-6 * 11340) throw new Error(`centroid-frame inertia not shift-invariant: ${si.yy} vs 11340 — integration error scales with position`);
+      done('mass properties exact through the engine — centroid and inertia bit-exact closed forms, density exactly linear, shift-invariance holds (milestone 68)');
+    }
+
     // ledger evidence
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'fabrication.%'").map((r) => r.kind));
     if (!kinds.has('fabrication.generate') || !kinds.has('fabrication.analyze') || !kinds.has('fabrication.slice')) throw new Error('fabrication lifecycle missing from ledger');

@@ -199,6 +199,11 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
         volumeCm3: Math.round(res.analysis.volume / 1000 * 100) / 100,
         surfaceAreaMm2: Math.round(res.analysis.surfaceArea * 10) / 10,
         watertight: res.analysis.watertight,
+        ...(res.analysis.massProperties ? {
+          centroidMm: res.analysis.massProperties.centroid.map((v) => Math.round(v * 1000) / 1000),
+          unitDensityMass: Math.round(res.analysis.massProperties.mass * 1000) / 1000,
+          inertiaExactness: 'closed-form polyhedral integration — exact within float arithmetic',
+        } : { massProperties: res.analysis.massPropertiesError || 'not available' }),
         file: res.filePath,
         registeredAsCreation: Boolean(res.creation?.id),
       });
@@ -225,6 +230,10 @@ export function renderFabricationHub(container, { state, api, onRefresh }) {
           degenerate: res.degenerate,
           invertedNormals: res.invertedNormals,
           sizeMm: res.size?.map((v) => Math.round(v * 100) / 100),
+          ...(res.massProperties ? {
+            centroidMm: res.massProperties.centroid.map((v) => Math.round(v * 1000) / 1000),
+            unitDensityMass: Math.round(res.massProperties.mass * 1000) / 1000,
+          } : res.massPropertiesError ? { massProperties: res.massPropertiesError } : {}),
         });
         await renderPreview(filePath);
       } else {

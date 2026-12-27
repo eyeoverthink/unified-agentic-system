@@ -575,6 +575,7 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     worldId: need(body.worldId, 'worldId required'), dt: need(body.dt, 'dt required'), steps: body.steps, actor: 'operator',
   }));
   add('POST', '/api/simulation/state', ({ body }) => a.simulation.state({ worldId: need(body.worldId, 'worldId required') }));
+  add('POST', '/api/simulation/render', ({ body }) => a.simulation.renderState({ worldId: need(body.worldId, 'worldId required') }));
   add('POST', '/api/simulation/export', ({ body }) => a.simulation.exportTrajectory({
     worldId: need(body.worldId, 'worldId required'), dt: need(body.dt, 'dt required'), steps: need(body.steps, 'steps required'), actor: 'operator',
   }));

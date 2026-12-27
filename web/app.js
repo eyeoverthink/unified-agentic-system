@@ -21,6 +21,7 @@ import { renderStudioHub } from './components/studio-hub.js';
 import { renderEditingHub } from './components/editing-hub.js';
 import { renderHostingHub } from './components/hosting-hub.js';
 import { renderFabricationHub } from './components/fabrication-hub.js';
+import { renderSimulationHub } from './components/simulation-hub.js';
 import { renderMailHub } from './components/mail-hub.js';
 import { renderTimelineHub } from './components/timeline-hub.js';
 import { renderMusicHub } from './components/music-hub.js';
@@ -252,6 +253,7 @@ function renderActiveTab() {
     recording: () => renderRecordingHub(document.getElementById('view-recording'), { state, api, onRefresh: refreshAll }),
     hosting: () => renderHostingHub(document.getElementById('view-hosting'), { state, api, onRefresh: refreshAll }),
     fabrication: () => renderFabricationHub(document.getElementById('view-fabrication'), { state, api, onRefresh: refreshAll }),
+    simulation: () => renderSimulationHub(document.getElementById('view-simulation'), { state, api, onRefresh: refreshAll }),
     mail: () => renderMailHub(document.getElementById('view-mail'), { state, api, onRefresh: refreshAll }),
     timeline: () => renderTimelineHub(document.getElementById('view-timeline'), { state, api, onRefresh: refreshAll }),
     music: () => renderMusicHub(document.getElementById('view-music'), { state, api, onRefresh: refreshAll }),

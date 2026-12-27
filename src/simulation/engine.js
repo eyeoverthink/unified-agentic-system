@@ -9,6 +9,7 @@ import { massProperties, parseStl, parseObj, objToTriangles } from '../fabricati
 const MAX_BODIES = 64;
 const MAX_STEPS_PER_CALL = 100_000;
 const MAX_DT = 1;
+const MAX_RENDER_TRIANGLES = 4000;
 
 function newId(prefix) {
   return `${prefix}-${randomUUID().slice(0, 8)}`;
@@ -57,15 +58,32 @@ export class SimulationEngine {
       else if (ext === '.obj') meshTriangles = objToTriangles(parseObj(buf));
       else throw new Error(`unsupported mesh format ${ext || '(none)'} — .stl/.obj only (honest refusal, same boundary as fabrication)`);
     }
+    let renderMesh = null;
     if (meshTriangles) {
       props = massProperties(meshTriangles, { density });
       if (m === undefined) m = props.mass;
       if (!ib) ib = props.inertiaAboutCentroid;
+      // retain the render mesh centered on the centroid — the body frame origin IS the centroid
+      // (inertia is about it, position tracks it), so visual geometry must be centered there too.
+      // capped with honest stride downsampling, never smoothed — same disclosure as fabrication preview
+      const [cx, cy, cz] = props.centroid;
+      const total = meshTriangles.length;
+      const stride = Math.max(1, Math.ceil(total / MAX_RENDER_TRIANGLES));
+      const kept = [];
+      for (let i = 0; i < total; i += stride) {
+        const t = meshTriangles[i];
+        kept.push([
+          t.a[0] - cx, t.a[1] - cy, t.a[2] - cz,
+          t.b[0] - cx, t.b[1] - cy, t.b[2] - cz,
+          t.c[0] - cx, t.c[1] - cy, t.c[2] - cz,
+        ]);
+      }
+      renderMesh = { triangles: kept, totalTriangles: total, downsampled: stride > 1, stride };
     }
     if (m === undefined || !ib) throw new Error('a body needs mass + inertiaBody, or meshTriangles/meshFilePath to derive them exactly');
     const body = createBody({ mass: m, inertiaBody: ib, position, velocity, orientation, angularVelocity });
     const id = newId('body');
-    world.bodies.set(id, { id, label: label || id, ...body });
+    world.bodies.set(id, { id, label: label || id, renderMesh, ...body });
     this.ledger?.append('simulation.addBody', { worldId, id, mass: m, meshDerived: Boolean(props) }, actor);
     return {
       id, label: label || id, mass: m, inertiaBody: body.inertiaBody,
@@ -147,6 +165,26 @@ export class SimulationEngine {
     return { worldId, filePath, bytes: buf.length, sha256, steps, time: world.time, determinism: 'identical inputs produce byte-identical exports — IEEE-double evaluation order is fixed by the kernel code' };
   }
 
+  /** posed render state: positions + orientations + centered meshes — the visualization surface. */
+  renderState({ worldId }) {
+    const world = this.#world(worldId);
+    const bodies = [];
+    for (const body of world.bodies.values()) {
+      bodies.push({
+        id: body.id, label: body.label,
+        position: [...body.position], orientation: [...body.orientation],
+        mesh: body.renderMesh ? {
+          triangles: body.renderMesh.triangles,
+          totalTriangles: body.renderMesh.totalTriangles,
+          downsampled: body.renderMesh.downsampled,
+          stride: body.renderMesh.stride,
+        } : null,
+        renderable: Boolean(body.renderMesh),
+      });
+    }
+    return { worldId, time: world.time, steps: world.steps, bodies };
+  }
+
   capabilities() {
     return {
       boundary: 'free rigid bodies only — no contact, collision, constraints, or friction; bodies fall and tumble forever (contact is the next frontier)',
@@ -154,6 +192,7 @@ export class SimulationEngine {
       determinism: 'fixed-step IEEE-double in code-fixed evaluation order — byte-identical trajectories sha256-enforced across independent engines',
       massPropertiesCoupling: 'bodies derive exact inertia from fabrication mesh artifacts (milestone 68 closed-form polyhedral integration), full symmetric tensor with products of inertia first-class',
       persistence: 'in-memory worlds — persistence is a later milestone, honestly disclosed',
+      visualization: 'wireframe render-state surface — meshes retained centroid-centered, honestly downsampled over cap; the workbench projects fixed-extent so pixel positions are analytic',
       caps: { bodies: MAX_BODIES, stepsPerCall: MAX_STEPS_PER_CALL, maxDt: MAX_DT },
     };
   }

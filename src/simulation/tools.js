@@ -51,6 +51,13 @@ export function registerSimulationTools(registry, { simulation }) {
   });
 
   reg({
+    name: 'simulation_render_state',
+    description: 'Observe the posed render surface: positions + orientations + centroid-centered meshes per body, with honest downsampling disclosure (stride, true total) — the same surface the workbench wireframe consumes. Non-mesh bodies report renderable:false rather than inventing geometry.',
+    params: { type: 'object', properties: { worldId: { type: 'string' } }, required: ['worldId'] },
+    run: (params = {}) => simulation.renderState({ worldId: params.worldId }),
+  });
+
+  reg({
     name: 'simulation_export_trajectory',
     description: 'Step while serializing every state to disk — byte-deterministic export with sha256. Identical inputs produce byte-identical files across independent engines (IEEE evaluation order fixed by kernel code; random ids excluded — bodies serialize in deterministic insertion order). The determinism proof surface.',
     params: {

@@ -148,3 +148,95 @@ test('RUB-SIM-01: rigid-body dynamics — free fall exact, rotation conservation
     }
   }
 });
+
+test('RUB-SIM-02: render-state exactness — meshes retained centroid-centered bit-exact, honest stride downsampling, non-mesh bodies disclosed', async () => {
+  const { SimulationEngine } = await import('../src/simulation/engine.js');
+  const { booleanBoxes } = await import('../src/fabrication/generate.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'simtest-rs-'));
+  try {
+    const eng = new SimulationEngine({ home });
+
+    // 1. centroid-centering bit-exact — box center (10,4,-2) size 6: centroid is exactly (10,4,-2)
+    //    by m68 closed-form integration on integer meshes, so centered vertices are exact subtractions
+    {
+      const tris = booleanBoxes({ op: 'union', a: { width: 6, depth: 6, height: 6, at: [7, 1, -5] }, b: { width: 6, depth: 6, height: 6, at: [13, 7, 1] } });
+      // union envelope: x 4..16, y -2..10, z -8..4 — centroid exactly (10,4,-2) by symmetry
+      const w = eng.createWorld({});
+      eng.addBody({ worldId: w.id, meshTriangles: tris, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 1] });
+      const rs = eng.renderState({ worldId: w.id });
+      assert.equal(rs.bodies.length, 1);
+      const mesh = rs.bodies[0].mesh;
+      assert.ok(mesh, 'mesh-derived body is renderable');
+      assert.equal(rs.bodies[0].renderable, true);
+      assert.equal(mesh.triangles.length, mesh.totalTriangles, 'under cap: no downsampling');
+      assert.equal(mesh.downsampled, false, 'honest flag clear');
+      assert.equal(mesh.stride, 1);
+      let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+      for (const t of mesh.triangles) {
+        for (let v = 0; v < 3; v++) {
+          for (let k = 0; k < 3; k++) {
+            const x = t[v * 3 + k];
+            if (x < mn[k]) mn[k] = x;
+            if (x > mx[k]) mx[k] = x;
+          }
+        }
+      }
+      assert.deepStrictEqual(mn, [-6, -6, -6], 'centered envelope min bit-exact — symmetric about the centroid');
+      assert.deepStrictEqual(mx, [6, 6, 6], 'centered envelope max bit-exact');
+      // every centered vertex is exactly source-minus-centroid (integer arithmetic in doubles is exact)
+      const c = [10, 4, -2];
+      const first = mesh.triangles[0];
+      const src = tris[0];
+      const flat = [...src.a, ...src.b, ...src.c];
+      for (let k = 0; k < 9; k++) {
+        assert.strictEqual(first[k], flat[k] - c[k % 3], `vertex ${k} exactly source-minus-centroid`);
+      }
+    }
+
+    // 2. renderState carries the exact pose — position/orientation are the simulation state's own values
+    {
+      const w = eng.createWorld({ gravity: [0, 0, 0] });
+      const tris = booleanBoxes({ op: 'union', a: { width: 2, depth: 2, height: 2 }, b: { width: 2, depth: 2, height: 2, at: [3, 0, 0] } });
+      eng.addBody({ worldId: w.id, meshTriangles: tris, position: [1, 2, 3], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+      const rs = eng.renderState({ worldId: w.id });
+      assert.deepStrictEqual(rs.bodies[0].position, [1, 2, 3], 'posed position exact');
+      assert.deepStrictEqual(rs.bodies[0].orientation, [0, 0, 0, 1], 'identity orientation exact');
+      assert.equal(rs.time, 0);
+      assert.equal(rs.steps, 0);
+    }
+
+    // 3. honest stride downsampling — over-cap meshes keep exact stride samples, disclose the stride
+    {
+      const base = booleanBoxes({ op: 'union', a: { width: 2, depth: 2, height: 2 }, b: { width: 2, depth: 2, height: 2, at: [3, 0, 0] } });
+      // 24 triangles per union; tile 176 translated copies = 4224 > 4000 cap
+      const tris = [];
+      for (let i = 0; i < 176; i++) {
+        for (const t of base) {
+          const shift = (v) => [v[0] + i * 100, v[1], v[2]];
+          tris.push({ a: shift(t.a), b: shift(t.b), c: shift(t.c) });
+        }
+      }
+      assert.equal(tris.length, 4224);
+      const w = eng.createWorld({ gravity: [0, 0, 0] });
+      eng.addBody({ worldId: w.id, meshTriangles: tris, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+      const mesh = eng.renderState({ worldId: w.id }).bodies[0].mesh;
+      assert.equal(mesh.totalTriangles, 4224, 'true total disclosed');
+      assert.equal(mesh.stride, 2, 'stride exactly ceil(4224/4000)');
+      assert.equal(mesh.downsampled, true, 'downsampling honestly flagged — never silent smoothing');
+      assert.equal(mesh.triangles.length, 2112, 'exactly the stride samples kept');
+    }
+
+    // 4. non-mesh bodies honestly non-renderable — no fake geometry invented
+    {
+      const w = eng.createWorld({ gravity: [0, 0, 0] });
+      eng.addBody({ worldId: w.id, mass: 2, inertiaBody: { xx: 1, yy: 1, zz: 1 }, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+      const b = eng.renderState({ worldId: w.id }).bodies[0];
+      assert.equal(b.mesh, null, 'no invented geometry');
+      assert.equal(b.renderable, false, 'honestly non-renderable');
+    }
+  } finally {
+    for (let i = 0; i < 3; i++) {
+      try { fs.rmSync(home, { recursive: true, force: true }); break; } catch { /* retry hygiene */ }
+    }
+  }
+});

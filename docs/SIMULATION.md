@@ -1,8 +1,9 @@
 # Simulation Lane — rigid-body dynamics kernel (milestone 69 seed)
 
 > Honest boundary: **free rigid bodies only** — no contact, no collision, no constraints,
-> no friction. Bodies fall and tumble forever. Kernel + API only in the seed — no
-> visualization UI yet. Worlds are in-memory; persistence is a later milestone.
+> no friction. Bodies fall and tumble forever. Worlds are in-memory; persistence is a
+> later milestone. Visualization is wireframe-only — real mesh edges posed by real server
+> state, never shaded or smoothed.
 
 ## The exactness frame — honest numerics, never fake exactness
 
@@ -59,4 +60,16 @@ unnecessary approximation: the 3×3 inverse is closed-form cofactors, exact arit
 | `POST /api/simulation/export` | byte-deterministic trajectory export with sha256 |
 
 Agent tools mirror the routes: `simulation_create_world`, `simulation_add_body`,
-`simulation_step`, `simulation_state`, `simulation_export_trajectory`.
+`simulation_step`, `simulation_state`, `simulation_render_state`, `simulation_export_trajectory`.
+
+## Visualization (milestone 70)
+
+The workbench Simulation tab renders real wireframe bodies: every drawn edge is a real
+mesh triangle edge transformed by the body's actual simulated pose — quaternion rotation
+plus centroid translation — then isometric projection with a FIXED world extent, so pixel
+positions are analytic consequences of simulation state rather than cosmetic framing.
+Meshes are retained centroid-centered at body creation (the body frame origin IS the
+centroid — inertia is about it and position tracks it), downsampled honestly when over
+the render cap, never smoothed. Verified from real canvas bitmap readback: a body at the
+world origin renders within 1px of canvas center measured, and motion shifts the lit-pixel
+centroid in the analytically-predicted projection direction.

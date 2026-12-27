@@ -567,6 +567,18 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     filePath: need(body.filePath, 'filePath required'),
   }));
 
+  // ---------- Simulation lane ----------
+  add('GET', '/api/simulation', () => ({ capabilities: a.simulation.capabilities() }));
+  add('POST', '/api/simulation/worlds', ({ body }) => a.simulation.createWorld({ gravity: body.gravity, actor: 'operator' }));
+  add('POST', '/api/simulation/bodies', ({ body }) => a.simulation.addBody({ ...body, actor: 'operator' }));
+  add('POST', '/api/simulation/step', ({ body }) => a.simulation.step({
+    worldId: need(body.worldId, 'worldId required'), dt: need(body.dt, 'dt required'), steps: body.steps, actor: 'operator',
+  }));
+  add('POST', '/api/simulation/state', ({ body }) => a.simulation.state({ worldId: need(body.worldId, 'worldId required') }));
+  add('POST', '/api/simulation/export', ({ body }) => a.simulation.exportTrajectory({
+    worldId: need(body.worldId, 'worldId required'), dt: need(body.dt, 'dt required'), steps: need(body.steps, 'steps required'), actor: 'operator',
+  }));
+
   // ---------- Circuit design ----------
   add('GET', '/api/circuit', () => ({ capabilities: a.circuit.capabilities() }));
   add('POST', '/api/circuit/solve', ({ body }) => a.circuit.solve({

@@ -115,8 +115,10 @@ import { registerTlsTools } from './net/tls-tools.js';
 import { HostEngine } from './hosting/engine.js';
 import { registerHostingTools } from './hosting/tools.js';
 import { FabricationEngine } from './fabrication/engine.js';
+import { SimulationEngine } from './simulation/engine.js';
 import { CircuitEngine } from './circuit/engine.js';
 import { registerFabricationTools } from './fabrication/tools.js';
+import { registerSimulationTools } from './simulation/tools.js';
 import { registerCrmTools } from './crm/tools.js';
 import { registerCircuitTools } from './circuit/tools.js';
 import { MailEngine } from './mail/engine.js';
@@ -433,6 +435,7 @@ export class Agency {
     });
     this.creations = new CreationRegistry({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
     this.fabrication = new FabricationEngine({ home: this.cfg.home, store: this.store, creations: this.creations, ledger: this.ledger, bus: this.bus });
+    this.simulation = new SimulationEngine({ home: this.cfg.home, store: this.store, ledger: this.ledger, bus: this.bus });
     this.circuit = new CircuitEngine({ home: this.cfg.home, store: this.store, creations: this.creations, ledger: this.ledger, bus: this.bus });
     this.localCA = new LocalCA({ home: this.cfg.home, store: this.store, ledger: this.ledger });
     this.tlsProxy = new TlsProxyEngine({ home: this.cfg.home, store: this.store, ca: this.localCA, ledger: this.ledger, bus: this.bus });
@@ -589,6 +592,7 @@ export class Agency {
     registerTlsTools(this.tools, { ca: this.localCA, tlsProxy: this.tlsProxy });
     registerHostingTools(this.tools, { hosting: this.hosting });
     registerFabricationTools(this.tools, { fabrication: this.fabrication });
+    registerSimulationTools(this.tools, { simulation: this.simulation });
     registerCrmTools(this.tools, { crm: this.crm });
     registerCircuitTools(this.tools, { circuit: this.circuit });
     registerMailTools(this.tools, { mail: this.mail });

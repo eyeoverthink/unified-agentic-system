@@ -57,11 +57,26 @@ duration, captured-vs-output frame counts, and the silent-by-design declaration.
 `studio_stop_recording`, `studio_preview` — all safe-risk; start is egress-flagged because
 browser sources navigate.
 
+## Dimensional honesty (capture invariant)
+
+x264 dies mid-stream when input dimensions change, and ffmpeg's concat demuxer cannot
+reconfigure — so frames at anything but uniform dimensions are encode-poison, never
+content. Chrome races its first screencast frame BEFORE the device-metrics override
+applies (observed 837x540 pre-resize garbage vs the configured 960x540), and a window
+resized mid-recording changes screen-source dimensions the same way. Frames are therefore
+dimension-validated against ground truth parsed from their own bytes (JPEG SOF / PNG IHDR —
+never metadata claims): browser-source frames must match the configured viewport, and
+screen-source frames must match their own first frame. Mismatches drop with the count
+disclosed in preview stats (`framesDropped`) rather than hiding. The race was decoded from
+a production failure (x264 "Generic error in an external library") and the fix verified
+exercised: 3/3 reproduction runs dropped exactly the poison frame and encoded clean.
+
 ## Verification
 
-- `node --test test/studio.test.js` — RUB-STUDIO-01/02/03: lifecycle on real animated
+- `node --test test/studio.test.js` — RUB-STUDIO-01/02/03/04: lifecycle on real animated
   fixtures, probe-verified mp4, composite truth (overlay pixels differ), honest refusals
-  (ffmpeg absent, zero-frame source, delete-active). Ledger evidence asserted.
+  (ffmpeg absent, zero-frame source, delete-active), dimensional parser exactness on real
+  encoded bytes. Ledger evidence asserted.
 - `npm run verify:studio` — real-browser smoke: scene composed through the operator UI,
   recording with live preview thumbnails, stop+encode, h264 probe in UI, server-side
   invariants, non-blank evidence frame extraction.

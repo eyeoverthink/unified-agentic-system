@@ -141,7 +141,7 @@ export function renderStudioHub(container, { state, api, onRefresh }) {
             <div class="stu-src">
               <div class="stu-src-head">
                 <span class="sky-pill">${escapeHtml(s.kind)}</span>
-                <span class="at-meta">${s.frames} frames</span>
+                <span class="at-meta">${s.frames} frames${s.framesDropped ? ` · ${s.framesDropped} dropped (dimension mismatch — encode-poison, never content)` : ''}</span>
               </div>
               ${s.lastFile ? `<img class="stu-thumb" src="/api/studio/preview-frame/${encodeURIComponent(ui.recording)}/${s.index}?t=${Date.now()}" alt="live ${escapeHtml(s.kind)} frame">` : '<div class="at-empty">waiting for first frame…</div>'}
             </div>`).join('');

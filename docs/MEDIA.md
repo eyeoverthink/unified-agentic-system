@@ -19,6 +19,7 @@ Media Hub is the foundation of the creation lane: a hashed media asset registry,
 | Creative loop: generated outputs feed back as img2img inputs, provenance chained across generations | Real | `verify:media --live` crown |
 | txt2video: prompt compiles to canonical wan2.2 ti2v workflow — sd3-shifted uni_pc sampling, temporal geometry exact, dimensions/duration oracle-verified, byte/bitstream-deterministic | Real | RUB-MEDIA-07 + `verify:media --live` crown |
 | img2video: registry image becomes the video start frame — content-addressed upload, start_image honestly connected, the creative chain closed text→pixels→motion | Real | RUB-MEDIA-08 + `verify:media --live` crown |
+| img2model: registry image becomes solid 3D geometry — canonical hunyuan3d graph, GLB oracle exact, STL conversion deterministic for fabrication | Real | RUB-MEDIA-09 + `verify:media --live` crown |
 | Music generation: style tags + optional lyrics compile to canonical ACE-Step 1.5 workflow — dual-clip, aura-flow, sample-exact duration, byte-deterministic | Real | RUB-MEDIA-06 + `verify:media --live` crown |
 | Inventory verification: checkpoint/sampler checked against the server's own inventory, refusal honest, never substituted | Real | RUB-MEDIA-04 + UI refusal proof |
 | Live real generation: pixels dimension-exact, non-blank, byte-identical across same-seed generations | Real | `verify:media --live` crown |
@@ -78,6 +79,17 @@ The creative chain closes across all modalities: any png/jpeg/webp image in the 
 - Same cost honesty as text-to-video: minutes-scale even warm on this GPU.
 - Same temporal geometry: dimensions multiples of 32, frames 4n+1.
 - Honestly absent: first-last-frame control pairs, controlnet/inpaint video variants, audio tracks on output.
+
+## Solidify an asset — image-to-3D-model (milestone 80)
+
+The deepest creative chain link: any png/jpeg/webp registry image becomes **solid geometry** — a printable, measurable mesh. The canonical hunyuan3d v2 structure is oracle-verified live: the checkpoint is a **bundle** (output 0 diffusion model, output 1 clip vision encoder, output 2 the 3D VAE — no separate support weights exist or are needed), the image encodes through CLIPVisionEncode into dual-output conditioning, aura-flow sampling shift 1, voxel decode at octree resolution, surface net mesh extraction, GLB output. Honest constraints:
+
+- **Structural prompt honesty**: conditioning is visual ONLY — there is no text input in this architecture, so the UI *hides the prompt field* in this mode rather than let it lie. Text-to-3D composes honestly: txt2img first, then this.
+- **Geometry only**: upstream ComfyUI does not yet support hunyuan3d texture/material generation. Disclosed, never faked.
+- **Cost**: the heaviest generation class — the probe measured honestly (reduced resolution/octree for verification scale).
+- **The oracle is dependency-free**: GLB container integrity, vertex/triangle counts, position bounds — parsed from raw bytes, verified against real server output.
+- **The fabrication bridge**: geometry converts to binary STL deterministically — byte-count exact by construction, normals exact by right-hand-rule winding. The fabrication lane's own parser consumes the output with exact triangle counts and real volume (proven cross-lane). Honest geometry truth: surface-net extraction does not guarantee watertight meshes — the fabrication lane reports watertightness exactly rather than pretending closure.
+- Honestly absent: multi-view conditioning (node exists live — future work), mesh post-processing chains (Decimate/Remesh exist live), texture baking.
 
 ## This machine's real ComfyUI server (observed 2025-12-25)
 

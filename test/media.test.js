@@ -45,6 +45,56 @@ export function parseFlac(buf) {
   return { sampleRate, channels, bits, totalSamples, durationSeconds: sampleRate ? totalSamples / sampleRate : 0 };
 }
 
+// Minimal GLB fixture — a tetrahedron: 4 vertices, 4 triangles, tightly packed exactly
+// as the hunyuan3d/VoxelToMesh layout emits. Real geometry for the oracle to verify.
+function makeGlb() {
+  const positions = new Float32Array([
+    0, 0, 0, // v0
+    1, 0, 0, // v1
+    0, 1, 0, // v2
+    0, 0, 1, // v3
+  ]);
+  const indices = new Uint32Array([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]);
+  const posBuf = Buffer.alloc(positions.byteLength);
+  for (let i = 0; i < positions.length; i++) posBuf.writeFloatLE(positions[i], i * 4);
+  const idxBuf = Buffer.alloc(indices.byteLength);
+  for (let i = 0; i < indices.length; i++) idxBuf.writeUInt32LE(indices[i], i * 4);
+  const bin = Buffer.concat([posBuf, idxBuf]);
+  const gltf = {
+    asset: { version: '2.0' },
+    scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    accessors: [
+      { bufferView: 0, byteOffset: 0, componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 1] },
+      { bufferView: 1, byteOffset: 0, componentType: 5125, count: 12, type: 'SCALAR' },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBuf.length, target: 34962 },
+      { buffer: 0, byteOffset: posBuf.length, byteLength: idxBuf.length, target: 34963 },
+    ],
+    buffers: [{ byteLength: bin.length }],
+  };
+  let jsonBuf = Buffer.from(JSON.stringify(gltf), 'utf8');
+  // chunks must be 4-byte aligned — pad json with spaces per spec
+  const jsonPad = (4 - (jsonBuf.length % 4)) % 4;
+  if (jsonPad) jsonBuf = Buffer.concat([jsonBuf, Buffer.alloc(jsonPad, 0x20)]);
+  const binPad = (4 - (bin.length % 4)) % 4;
+  const binPadded = binPad ? Buffer.concat([bin, Buffer.alloc(binPad)]) : bin;
+  const total = 12 + 8 + jsonBuf.length + 8 + binPadded.length;
+  const out = Buffer.alloc(total);
+  out.write('glTF', 0, 'latin1');
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(total, 8);
+  out.writeUInt32LE(jsonBuf.length, 12);
+  out.write('JSON', 16, 'latin1');
+  jsonBuf.copy(out, 20);
+  const binHeader = 20 + jsonBuf.length;
+  out.writeUInt32LE(binPadded.length, binHeader);
+  out.write('BIN\0', binHeader + 4, 'latin1');
+  binPadded.copy(out, binHeader + 8);
+  return out;
+}
+
 // Minimal mp4 fixture — ftyp + moov/mvhd + trak/tkhd byte structure the oracle parses.
 function makeMp4({ width = 320, height = 320, timescale = 1000, duration = 1063 } = {}) {
   const ftyp = Buffer.alloc(32, 0);
@@ -126,6 +176,14 @@ async function startFakeComfy() {
         UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors', 'wan2.2_ti2v_5B_fp16.safetensors'], {}] } } },
         DualCLIPLoader: { input: { required: { clip_name1: [['qwen_0.6b_ace15.safetensors', 'qwen_1.7b_ace15.safetensors'], {}] } } },
         CLIPLoader: { input: { required: { clip_name: [['umt5_xxl_fp8_e4m3fn_scaled.safetensors'], {}] } } },
+        ImageOnlyCheckpointLoader: { input: { required: { ckpt_name: [['hunyuan3d-dit-v2_fp16.safetensors'], {}] } } },
+        CLIPVisionEncode: { input: { required: {} } },
+        Hunyuan3Dv2Conditioning: { input: { required: {} } },
+        EmptyLatentHunyuan3Dv2: { input: { required: {} } },
+        VAEDecodeHunyuan3D: { input: { required: {} } },
+        VoxelToMesh: { input: { required: {} } },
+        SaveGLB: { input: { required: {} } },
+        LoadImage: { input: { required: {} } },
         'TextEncodeAceStepAudio1.5': { input: { required: {} } },
         'EmptyAceStep1.5LatentAudio': { input: { required: {} } },
         ModelSamplingAuraFlow: { input: { required: {} } },
@@ -158,6 +216,7 @@ async function startFakeComfy() {
       if (!job) { res.end(JSON.stringify({})); return; }
       const isAudio = Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveAudio');
       const isVideo = Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveVideo');
+      const is3d = Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveGLB');
       res.end(JSON.stringify({
         [id]: {
           status: { status_str: 'success', completed: true, messages: [] },
@@ -165,7 +224,9 @@ async function startFakeComfy() {
             ? { 10: { audio: [{ filename: 'verify-music_00001.flac', subfolder: '', type: 'output' }] } }
             : isVideo
               ? { 11: { images: [{ filename: 'verify-video_00001_.mp4', subfolder: '', type: 'output', metadata: { kind: 'video', width: 320, height: 320, duration: 1.0625, fps: 16.0, frame_count: 17 } }], animated: [true] } }
-              : { 9: { images: [{ filename: 'verify_00001_.png', subfolder: '', type: 'output' }] } },
+              : is3d
+                ? { 10: { '3d': [{ filename: 'verify-model_00001_.glb', subfolder: '', type: 'output' }], camera_info: [null], model_3d_info: [] } }
+                : { 9: { images: [{ filename: 'verify_00001_.png', subfolder: '', type: 'output' }] } },
         },
       }));
     } else if (u.pathname === '/view') {
@@ -178,6 +239,11 @@ async function startFakeComfy() {
       if (/\.mp4$/i.test(filename)) {
         res.writeHead(200, { 'content-type': 'video/mp4' });
         res.end(makeMp4());
+        return;
+      }
+      if (/\.glb$/i.test(filename)) {
+        res.writeHead(200, { 'content-type': 'model/gltf-binary' });
+        res.end(makeGlb());
         return;
       }
       res.writeHead(200, { 'content-type': 'image/png' });
@@ -910,6 +976,143 @@ test('RUB-MEDIA-08: img2video compiler — start_image honestly connected, conte
       const flac = ctx.agency.mediaAssets.register(makeFlac(48000, 2, 480000), { mime: 'audio/flac', title: 'x.flac', source: 'imported', actor: 'test' });
       await assert.rejects(() => media.generateImg2Video({ assetId: flac.asset.id, prompt: 'x', actor: 'test' }), /not an image/, 'audio asset honestly refused as video source');
       await assert.rejects(() => media.generateImg2Video({ assetId: 'med_nonexistent', prompt: 'x', actor: 'test' }), 'missing asset honestly refused');
+    } finally {
+      await ctx.cleanup();
+      await fake.close();
+    }
+  }
+});
+
+test('RUB-MEDIA-09: img2model compiler — canonical hunyuan3d graph exact, visual-only conditioning structural, GLB oracle exact, STL conversion real', async () => {
+  const { compileImg2Model, verifyModel3DAgainstInventory } = await import('../src/media/img2model.js');
+  const { parseGlb, glbToStl } = await import('../src/media/glb.js');
+
+  // 1. the compiled graph is exactly the canonical hunyuan3d v2 structure — every node,
+  //    every link, per the official template and live oracle verification
+  {
+    const { graph, summary } = compileImg2Model({ sourceImage: 'uas-src-abc123.png', resolution: 1024, octreeResolution: 128, steps: 8, seed: 42 });
+    assert.deepEqual(Object.keys(graph).sort((a, b) => Number(a) - Number(b)), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'], 'exactly ten canonical nodes');
+    assert.equal(graph['1'].class_type, 'ImageOnlyCheckpointLoader');
+    assert.equal(graph['1'].inputs.ckpt_name, 'hunyuan3d-dit-v2_fp16.safetensors');
+    assert.equal(graph['2'].class_type, 'LoadImage');
+    assert.equal(graph['2'].inputs.image, 'uas-src-abc123.png', 'content-addressed source exact — provenance at compile time');
+    assert.deepEqual(graph['3'].inputs.clip_vision, ['1', 1], 'clip vision comes from the BUNDLED checkpoint output 1 — no separate weights exist or are needed');
+    assert.deepEqual(graph['3'].inputs.image, ['2', 0]);
+    assert.equal(graph['3'].inputs.crop, 'center', 'crop center canonical — not a choice');
+    assert.deepEqual(graph['4'].inputs.clip_vision_output, ['3', 0]);
+    assert.deepEqual(graph['5'].inputs.model, ['1', 0], 'diffusion model from bundle output 0');
+    assert.equal(graph['5'].inputs.shift, 1, 'aura-flow shift 1 canonical for hunyuan3d');
+    assert.equal(graph['6'].inputs.resolution, 1024, 'latent resolution exact');
+    assert.equal(graph['7'].inputs.cfg, 8, 'cfg 8 canonical');
+    assert.equal(graph['7'].inputs.sampler_name, 'euler');
+    assert.deepEqual(graph['7'].inputs.positive, ['4', 0]);
+    assert.deepEqual(graph['7'].inputs.negative, ['4', 1], 'negative is the conditioning node second output exactly');
+    assert.deepEqual(graph['8'].inputs.vae, ['1', 2], '3D vae from bundle output 2');
+    assert.equal(graph['8'].inputs.octree_resolution, 128, 'octree exact');
+    assert.equal(graph['9'].inputs.algorithm, 'surface net');
+    assert.deepEqual(graph['10'].inputs.mesh, ['9', 0]);
+    // structural honesty: NO text input anywhere — conditioning is visual only
+    const graphText = JSON.stringify(graph);
+    assert.ok(!graphText.includes('CLIPTextEncode'), 'no text encoder — there is no prompt in this architecture, structurally');
+    assert.equal(summary.inputHonesty.includes('no text prompt'), true, 'honesty disclosed in summary');
+    const validation = validateComfyGraph(graph);
+    assert.ok(validation.ok, `compiled img2model graph validates clean: ${validation.problems.join('; ')}`);
+  }
+
+  // 2. pure-function reproducibility + provenance structural guarantee
+  {
+    const a = compileImg2Model({ sourceImage: 'uas-src-aaa.png', seed: 7 });
+    const b = compileImg2Model({ sourceImage: 'uas-src-aaa.png', seed: 7 });
+    assert.equal(JSON.stringify(a.graph), JSON.stringify(b.graph), 'byte-reproducible');
+    const c = compileImg2Model({ sourceImage: 'uas-src-bbb.png', seed: 7 });
+    assert.notEqual(JSON.stringify(a.graph), JSON.stringify(c.graph), 'different source — different graph, provenance structural');
+  }
+
+  // 3. honest validation classes
+  {
+    assert.throws(() => compileImg2Model({}), /sourceImage/, 'missing source refused');
+    assert.throws(() => compileImg2Model({ sourceImage: '../evil.png' }), /sourceImage/, 'path traversal refused');
+    assert.throws(() => compileImg2Model({ sourceImage: 'x.png', resolution: 100 }), /resolution/);
+    assert.throws(() => compileImg2Model({ sourceImage: 'x.png', resolution: 8192 }), /resolution/, 'beyond-template resolution refused — honest cost');
+    assert.throws(() => compileImg2Model({ sourceImage: 'x.png', octreeResolution: 32 }), /octreeResolution/);
+    assert.throws(() => compileImg2Model({ sourceImage: 'x.png', threshold: 2 }), /threshold/);
+    assert.throws(() => compileImg2Model({ sourceImage: 'x.png', seed: -1 }), /seed/);
+  }
+
+  // 4. inventory verification never invents
+  {
+    const goodInfo = {
+      ImageOnlyCheckpointLoader: { input: { required: { ckpt_name: [['hunyuan3d-dit-v2_fp16.safetensors'], {}] } } },
+      CLIPVisionEncode: {}, Hunyuan3Dv2Conditioning: {}, EmptyLatentHunyuan3Dv2: {},
+      VAEDecodeHunyuan3D: {}, VoxelToMesh: {}, SaveGLB: {}, LoadImage: {}, ModelSamplingAuraFlow: {},
+    };
+    const ok = verifyModel3DAgainstInventory({ checkpoint: 'hunyuan3d-dit-v2_fp16.safetensors' }, goodInfo);
+    assert.ok(ok.ok, `canonical inventory passes: ${ok.problems.join('; ')}`);
+    const missing = verifyModel3DAgainstInventory({ checkpoint: 'nonexistent.safetensors' }, goodInfo);
+    assert.ok(!missing.ok, 'unknown checkpoint refused');
+    const noNodes = verifyModel3DAgainstInventory({ checkpoint: 'hunyuan3d-dit-v2_fp16.safetensors' }, {});
+    assert.ok(!noNodes.ok);
+    assert.match(noNodes.problems.join(' '), /VAEDecodeHunyuan3D/, 'missing node classes named exactly');
+  }
+
+  // 5. the GLB oracle round-trips the fixture exactly — and STL conversion is real geometry
+  {
+    const glb = makeGlb();
+    const parsed = parseGlb(glb);
+    assert.ok(parsed, 'fixture parses');
+    assert.equal(parsed.version, 2);
+    assert.ok(parsed.lengthExact, 'declared length == actual length');
+    assert.equal(parsed.vertexCount, 4, 'tetrahedron vertex count exact');
+    assert.equal(parsed.triangleCount, 4, 'tetrahedron triangle count exact');
+    assert.equal(parsed.positions[3], 1, 'vertex 1 x-position bit-exact');
+    assert.equal(parsed.indices[1], 2, 'index extraction exact');
+    const stl = glbToStl(parsed);
+    assert.equal(stl.length, 84 + 4 * 50, 'stl byte count exact by construction');
+    assert.equal(stl.readUInt32LE(80), 4, 'triangle count field exact');
+    // first triangle (0,2,1): vertices (0,0,0),(0,1,0),(1,0,0) — normal is -z exactly
+    assert.equal(stl.readFloatLE(84 + 8), -1, 'first triangle normal -z exact — winding honored');
+    assert.equal(stl.readFloatLE(84 + 12), 0, 'vertex a x exact');
+    // non-GLB honestly rejected
+    assert.equal(parseGlb(Buffer.from('not a glb')), null, 'garbage honestly rejected');
+    assert.equal(parseGlb(makePng(8, 8)), null, 'png bytes honestly rejected');
+  }
+
+  // 6. engine lifecycle — asset upload, compile, inventory-verify, submit, collect as model3d
+  {
+    const fake = await startFakeComfy();
+    const ctx = await createTestAgency({
+      overrides: { media: { comfyuiUrl: fake.url } },
+    });
+    try {
+      const media = ctx.agency.media;
+      const png = makePng(64, 48);
+      const imported = ctx.agency.mediaAssets.register(png, { mime: 'image/png', title: 'shape.png', source: 'imported', actor: 'test' });
+      const out = await media.generateModel3D({ assetId: imported.asset.id, resolution: 1024, octreeResolution: 128, steps: 8, seed: 42, actor: 'test' });
+      assert.ok(out.job.id, 'img2model job created through the real lifecycle');
+      assert.ok(out.inventory.ok, 'inventory verified');
+      assert.ok(/^uas-src-[0-9a-f]{24}\.png$/.test(out.uploadedAs), 'content-addressed upload exact');
+      const row = media.graphWithSource(out.graphId);
+      assert.ok(row.notes.includes(imported.asset.id), 'graph notes chain the source asset');
+      assert.equal(row.graph['2'].inputs.image, out.uploadedAs, 'LoadImage references the exact upload');
+
+      const collected = await media.collect(out.job.id, { actor: 'test' });
+      assert.ok(collected.assets.length, '3d output collected');
+      const asset = ctx.agency.mediaAssets.get(collected.assets[0].assetId);
+      assert.equal(asset.mime, 'model/gltf-binary', 'glb mime exact');
+      assert.equal(asset.kind, 'model3d', 'kind classified model3d');
+      assert.equal(asset.provenance.jobId, out.job.id, 'provenance chained');
+      // artifact extension honesty — glb not bin
+      assert.ok(asset.artifactPath.endsWith('.glb') || asset.artifact_path?.endsWith('.glb'), 'artifact written as .glb not .bin');
+      // the oracle parses what collection registered
+      const { buf } = ctx.agency.mediaAssets.readArtifact(asset.id);
+      const parsed = parseGlb(buf);
+      assert.ok(parsed, 'collected glb parses dependency-free');
+      assert.equal(parsed.vertexCount, 4);
+      assert.equal(parsed.triangleCount, 4);
+      // refusal honesty
+      const flac = ctx.agency.mediaAssets.register(makeFlac(48000, 2, 480000), { mime: 'audio/flac', title: 'x.flac', source: 'imported', actor: 'test' });
+      await assert.rejects(() => media.generateModel3D({ assetId: flac.asset.id, actor: 'test' }), /not an image/, 'audio asset honestly refused');
+      await assert.rejects(() => media.generateModel3D({ assetId: imported.asset.id, checkpoint: 'nonexistent.safetensors', actor: 'test' }), /inventory refusal/, 'unknown checkpoint refused before submission');
     } finally {
       await ctx.cleanup();
       await fake.close();

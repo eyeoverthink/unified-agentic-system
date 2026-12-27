@@ -324,6 +324,11 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     width: body.width, height: body.height, frames: body.frames, fps: body.fps,
     steps: body.steps, cfg: body.cfg, seed: body.seed, actor: 'operator',
   }));
+  add('POST', '/api/media/generate-model3d', ({ body }) => a.media.generateModel3D({
+    assetId: need(body.assetId, 'assetId required — image-to-3D creates from an existing asset, never from nothing'),
+    checkpoint: body.checkpoint, resolution: body.resolution, octreeResolution: body.octreeResolution,
+    numChunks: body.numChunks, steps: body.steps, cfg: body.cfg, seed: body.seed, threshold: body.threshold, actor: 'operator',
+  }));
   add('POST', '/api/media/generate-img2video', ({ body }) => a.media.generateImg2Video({
     assetId: need(body.assetId, 'assetId required — image-to-video creates from an existing asset, never from nothing'),
     prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),

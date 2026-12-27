@@ -7,6 +7,7 @@ import { compileTxt2Img, verifyAgainstInventory } from './txt2img.js';
 import { compileImg2Img } from './img2img.js';
 import { compileTxt2Music, verifyMusicAgainstInventory } from './txt2music.js';
 import { compileTxt2Video, compileImg2Video, verifyVideoAgainstInventory } from './txt2video.js';
+import { compileImg2Model, verifyModel3DAgainstInventory } from './img2model.js';
 
 export class MediaEngine {
   constructor({ store, assets, comfyui, ledger = null, bus = null }) {
@@ -269,6 +270,44 @@ export class MediaEngine {
   }
 
   /**
+   * Image-to-3D-model generation (milestone 80): a registry image becomes solid geometry.
+   * The deepest creative chain link — intent becomes a printable, measurable artifact design.
+   * Conditioning is visual only: there is no text prompt in this architecture, and that
+   * honesty is structural — compose txt2img first for text-to-3D. Geometry only, no texture
+   * (upstream limitation, disclosed everywhere).
+   */
+  async generateModel3D({ assetId, checkpoint, resolution, octreeResolution, numChunks, steps, cfg, seed, threshold, actor = 'operator' } = {}) {
+    if (!assetId) throw new Error('assetId is required — image-to-3D creates from an existing asset, never from nothing');
+    const { asset, buf } = this.assets.readArtifact(assetId); // throws on missing/integrity failure — honest refusal
+    if (asset.kind !== 'image') throw new Error(`asset ${assetId} is ${asset.kind || 'untyped'}, not an image — image-to-3D source must be image bytes`);
+    const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[asset.mime];
+    if (!ext) throw new Error(`asset mime ${asset.mime} unsupported — image-to-3D sources are png/jpeg/webp, verified formats only`);
+    const sourceName = `uas-src-${sha256(buf).slice(0, 24)}.${ext}`;
+    const compiled = compileImg2Model({ sourceImage: sourceName, checkpoint, resolution, octreeResolution, numChunks, steps, cfg, seed, threshold });
+    let inventory = null;
+    try {
+      const info = await this.comfyui.objectInfo();
+      inventory = verifyModel3DAgainstInventory({ checkpoint: compiled.summary.checkpoint }, info);
+      if (!inventory.ok) {
+        throw new Error(`server inventory refusal: ${inventory.problems.join('; ')}`);
+      }
+    } catch (e) {
+      if (e.message.startsWith('server inventory refusal')) throw e;
+      inventory = { ok: null, problems: [], note: 'server unreachable — inventory unverified; submission error will surface exactly' };
+    }
+    const upload = await this.comfyui.uploadImage({ name: sourceName, bytes: buf });
+    if (!upload?.name) throw new Error('upload response malformed — server did not confirm the source image name');
+    const saved = this.saveGraph({
+      name: `img2model r${compiled.summary.resolution} o${compiled.summary.octreeResolution}`,
+      graph: compiled.graph,
+      notes: `compiled from asset — source asset ${assetId} (${asset.sha256.slice(0, 12)}…), seed ${compiled.summary.seed}, resolution ${compiled.summary.resolution}, octree ${compiled.summary.octreeResolution}, ${compiled.summary.steps} steps — geometry only, no texture (upstream)`,
+      actor,
+    });
+    const submission = await this.generate({ graphId: saved.graph.id, actor });
+    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id, sourceAssetId: assetId, uploadedAs: upload.name };
+  }
+
+  /**
    * Submit a generation job to the configured ComfyUI server.
    * The graph is validated before submission; the job row is durable so outputs can be
    * collected later even if the IDE restarts.
@@ -348,13 +387,16 @@ export class MediaEngine {
       if (Array.isArray(out.images)) files.push(...out.images.map((f) => ({ ...f, kindHint: /\.(mp4|webm|mov|mkv)$/i.test(f.filename) || f.metadata?.kind === 'video' ? 'video' : 'image' })));
       if (Array.isArray(out.gifs)) files.push(...out.gifs.map((f) => ({ ...f, kindHint: 'video' })));
       if (Array.isArray(out.audio)) files.push(...out.audio.map((f) => ({ ...f, kindHint: 'audio' })));
+      if (Array.isArray(out['3d'])) files.push(...out['3d'].map((f) => ({ ...f, kindHint: 'model3d' })));
       for (const f of files) {
         const buf = await this.comfyui.viewFile({ filename: f.filename, subfolder: f.subfolder, type: f.type });
         const mime = f.kindHint === 'image'
           ? (/\.png$/i.test(f.filename) ? 'image/png' : /\.jpe?g$/i.test(f.filename) ? 'image/jpeg' : /\.webp$/i.test(f.filename) ? 'image/webp' : /\.gif$/i.test(f.filename) ? 'image/gif' : 'image/png')
           : f.kindHint === 'video'
             ? (/\.webm$/i.test(f.filename) ? 'video/webm' : 'video/mp4')
-            : (/\.flac$/i.test(f.filename) ? 'audio/flac' : /\.wav$/i.test(f.filename) ? 'audio/wav' : /\.ogg|\.opus$/i.test(f.filename) ? 'audio/ogg' : 'audio/mpeg');
+            : f.kindHint === 'model3d'
+              ? (/\.glb$/i.test(f.filename) ? 'model/gltf-binary' : 'model/gltf-binary')
+              : (/\.flac$/i.test(f.filename) ? 'audio/flac' : /\.wav$/i.test(f.filename) ? 'audio/wav' : /\.ogg|\.opus$/i.test(f.filename) ? 'audio/ogg' : 'audio/mpeg');
         const { asset } = this.assets.register(buf, {
           mime,
           title: f.filename,

@@ -225,6 +225,32 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
     });
 
     registry.register({
+      name: 'media_generate_model3d',
+      category: 'media',
+      risk: 'approval',
+      timeoutMs: 60000,
+      description: 'Generate a 3D model (GLB mesh) from a registry image — the deepest creative chain link: intent becomes printable, measurable geometry. Compiles the canonical hunyuan3d v2 workflow exactly (bundled checkpoint model+clipvision+vae, vision-encode conditioning, aura-flow sampling, voxel decode, surface net). STRUCTURAL HONESTY: conditioning is visual only — there is NO text prompt input in this architecture; compose txt2img first for text-to-3D. GEOMETRY ONLY — upstream does not yet support texture/material generation. COST: the heaviest generation class on this machine. Output parses dependency-free (vertex/triangle counts, bounds) and converts to STL deterministically for the fabrication lane.',
+      params: {
+        type: 'object',
+        required: ['assetId'],
+        properties: {
+          assetId: { type: 'string', minLength: 1, description: 'registry image asset id — png/jpeg/webp only, integrity-verified before upload' },
+          checkpoint: { type: 'string', description: 'default hunyuan3d-dit-v2_fp16.safetensors — bundled model+clipvision+vae, inventory-verified' },
+          resolution: { type: 'integer', description: 'latent grid density 256-4096, template default 3072 — drives cost directly' },
+          octreeResolution: { type: 'integer', description: 'voxel decode density 64-384, canonical 256' },
+          steps: { type: 'integer', description: '1-50, template canonical 20' },
+          cfg: { type: 'number', description: 'canonical 8' },
+          seed: { type: 'integer', description: 'fixed seeds are the reproducibility contract' },
+          threshold: { type: 'number', description: 'surface net isolevel [-1,1], canonical 0.6' },
+        },
+      },
+      run: async (params, ctx) => {
+        const out = await media.generateModel3D({ ...params, actor: ctx.agentId || 'operator' });
+        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId, uploadedAs: out.uploadedAs };
+      },
+    });
+
+    registry.register({
       name: 'media_job',
       category: 'media',
       timeoutMs: 120000,

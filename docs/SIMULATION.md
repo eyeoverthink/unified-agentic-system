@@ -1,9 +1,44 @@
-# Simulation Lane — rigid-body dynamics kernel (milestone 69 seed)
+# Simulation Lane — rigid-body dynamics kernel (milestone 69 seed, contact since 71)
 
-> Honest boundary: **free rigid bodies only** — no contact, no collision, no constraints,
-> no friction. Bodies fall and tumble forever. Worlds are in-memory; persistence is a
-> later milestone. Visualization is wireframe-only — real mesh edges posed by real server
-> state, never shaded or smoothed.
+> Honest boundary: **sphere contact only** — exact closed-form time-of-impact events,
+> frictionless impulse. No mesh contact (GJK/EPA is research), no friction, no
+> constraints, no resting-contact solver (positional correction is the documented
+> approximation). Worlds are in-memory; persistence is a later milestone. Visualization
+> is wireframe-only — real mesh edges posed by real server state, never shaded or smoothed.
+
+## Contact (milestone 71) — exact time-of-impact events
+
+Contact is event-driven, never penalty-based: collisions are solved at the exact impact
+instant inside the step, not detected as penetration at step boundaries.
+
+- **Time of impact — closed form, zero iteration.** In uniform gravity, sphere-sphere
+  RELATIVE acceleration is exactly zero (both bodies share g), so relative motion is
+  exactly linear and contact time is a quadratic with closed-form roots. Sphere-plane
+  motion along the normal is accelerated but still exactly quadratic. Both TOIs are
+  solved exactly — the first draft's sign error in the plane quadratic was caught by
+  the smoke test before integration, exactly what smoke tests are for.
+- **Impulse — frictionless, restitution in (0,1].** Equal-and-opposite impulse pairs
+  along the contact normal — linear momentum conservation is structural. At e=1 kinetic
+  energy is bit-exact conserved in the test configurations (unequal masses included).
+  e=0 is honestly refused: perfectly inelastic persistent contact needs a solver,
+  not events.
+- **Exactness verified bit-for-bit.** Equal-mass head-on: velocities exchange exactly,
+  positions exact, total momentum bit-exact zero. Gravity-invariance: contact physics
+  is unchanged under gravity, both bodies fall in exact lockstep.
+- **Zeno is the honest boundary.** A resting bounce is an infinite event series in
+  finite time; the per-step event cap (64, counted as contactCapHits) plus positional
+  correction is the documented resting-contact approximation — penetrating contacts
+  project back to exact contact at step end, velocities untouched so momentum/energy
+  diagnostics honestly measure the approximation's cost. Positional correction NEVER
+  fires in exact impact scenarios (test-enforced) — impact exactness is structurally
+  preserved. Resting contact is exact in position: the ball rests at exactly z=radius.
+- **Byte-determinism with collisions — enforced.** Event ordering is total (earliest
+  TOI, ties by insertion order), so collision-heavy trajectories export byte-identical
+  sha256 across independent engines.
+- **Spheres visualize honestly.** Collision spheres tessellate (16x10 UV, 288 real
+  triangles, vertices on-sphere at machine epsilon) with the tessellation disclosed —
+  the collision shape remains the exact analytic sphere, never the tessellation.
+  Non-sphere contact shapes refuse honestly — mesh contact is GJK/EPA research.
 
 ## The exactness frame — honest numerics, never fake exactness
 

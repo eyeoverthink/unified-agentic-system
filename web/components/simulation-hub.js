@@ -5,7 +5,7 @@
 // The view extent is FIXED world units (not auto-fit) so pixel positions are analytic
 // consequences of the simulation state — verifiable, not cosmetic.
 //
-// Honest boundary visible in the UI: free rigid bodies only — no contact or collision;
+// Honest boundary visible in the UI: sphere contact exact; no mesh contact, friction, or constraints;
 // kernel-stepped server-side, the canvas is a true projection of server state.
 
 const pretty = (v) => JSON.stringify(v, null, 2);
@@ -29,7 +29,7 @@ function quatRotate(q, v) {
  * analytic: world point p projects deterministically through rotate-tilt-scale,
  * so the verifier can assert exact lit-pixel neighborhoods from simulation state.
  */
-function drawWorld(canvas, bodies, worldExtent) {
+function drawWorld(canvas, bodies, worldExtent, groundPlane = null) {
   const ctx = canvas.getContext('2d');
   const W = canvas.width;
   const H = canvas.height;
@@ -52,6 +52,23 @@ function drawWorld(canvas, bodies, worldExtent) {
   };
 
   let edges = 0;
+  // ground plane as exact grid lines at the plane's own height — real geometric reference,
+  // never decoration: spheres visibly rest ON these lines when the positional correction holds them
+  if (groundPlane && Math.abs(groundPlane.normal[2]) > 0.999) {
+    const gz = groundPlane.point[2];
+    const half = worldExtent / 2;
+    const step = worldExtent / 8;
+    ctx.strokeStyle = '#2a4a3a';
+    ctx.lineWidth = 0.6;
+    ctx.beginPath();
+    for (let g = -half; g <= half + 1e-9; g += step) {
+      const a = map([-half, g, gz]); const b = map([half, g, gz]);
+      ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      const c = map([g, -half, gz]); const d = map([g, half, gz]);
+      ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]);
+    }
+    ctx.stroke();
+  }
   ctx.strokeStyle = '#7cd4fd';
   ctx.lineWidth = 0.8;
   ctx.beginPath();
@@ -87,21 +104,32 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
   container.innerHTML = `
     <div class="hub">
       <h2>Simulation</h2>
-      <p class="honesty">rigid-body dynamics — free bodies only: <strong>no contact, no collision, no constraints</strong>;
+      <p class="honesty">rigid-body dynamics — sphere contact exact: <strong>closed-form time-of-impact events, frictionless impulse</strong>;
+      no mesh contact, no friction, no constraints, resting contact is the honest positional-correction boundary.
       translation exact against the analytic parabola, angular momentum conserved structurally,
       asymmetric tumble honestly numeric (energy drift measured). the wireframe is the real mesh
       posed by real server-side simulation state — fixed world extent, pixel positions analytic.</p>
       <div class="row">
-        <button data-sim-busy id="sim-create">create world (gravity 0,0,-9.81)</button>
+        <button data-sim-busy id="sim-create">create world</button>
+        <label>restitution <input data-sim-busy id="sim-restitution" type="number" step="any" value="0.9" min="0.01" max="1" style="width:70px" title="Newton restitution in (0,1] — 1 perfectly elastic"></label>
+        <label><input data-sim-busy id="sim-ground" type="checkbox" checked> ground plane z=0</label>
         <span id="sim-world-label">no world</span>
       </div>
       <div class="row">
-        <input data-sim-busy id="sim-mesh-path" placeholder="mesh .stl/.obj path — e.g. a generated fabrication artifact" style="width:340px">
+        <input data-sim-busy id="sim-mesh-path" placeholder="mesh .stl/.obj path — or empty for a collision sphere" style="width:300px">
         <input data-sim-busy id="sim-density" type="number" step="any" value="2.5" title="density" style="width:70px">
         <input data-sim-busy id="sim-pos" value="0,0,100" title="position x,y,z" style="width:110px">
         <input data-sim-busy id="sim-vel" value="5,0,0" title="velocity x,y,z" style="width:90px">
         <input data-sim-busy id="sim-avel" value="0,0,3" title="angular velocity rad/s" style="width:90px">
         <button data-sim-busy id="sim-add-body">add body</button>
+      </div>
+      <div class="row">
+        <input data-sim-busy id="sim-sphere-mass" type="number" step="any" value="2" title="sphere mass" style="width:70px">
+        <input data-sim-busy id="sim-sphere-radius" type="number" step="any" value="8" title="sphere radius mm" style="width:70px">
+        <input data-sim-busy id="sim-sphere-pos" value="0,0,60" title="sphere position x,y,z" style="width:110px">
+        <input data-sim-busy id="sim-sphere-vel" value="0,0,0" title="sphere velocity x,y,z" style="width:90px">
+        <button data-sim-busy id="sim-add-sphere">add collision sphere</button>
+        <span class="dim">spheres bounce exactly — watch them fall, collide, and rest</span>
       </div>
       <div class="row">
         <button data-sim-busy id="sim-step">step 20 × 0.01s</button>
@@ -136,7 +164,7 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
     if (!ui.worldId) return;
     const rs = await api('/api/simulation/render', { method: 'POST', body: JSON.stringify({ worldId: ui.worldId }) });
     const canvas = container.querySelector('#sim-canvas');
-    const edges = drawWorld(canvas, rs.bodies, extent());
+    const edges = drawWorld(canvas, rs.bodies, extent(), rs.groundPlane);
     const note = container.querySelector('#sim-render-note');
     const renderable = rs.bodies.filter((b) => b.renderable).length;
     if (note) {
@@ -151,7 +179,15 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
     setBusy(true);
     setOutput('creating world…');
     try {
-      const w = await api('/api/simulation/worlds', { method: 'POST', body: JSON.stringify({}) });
+      const restitution = Number(container.querySelector('#sim-restitution')?.value) || 0.8;
+      const ground = container.querySelector('#sim-ground')?.checked;
+      const w = await api('/api/simulation/worlds', {
+        method: 'POST',
+        body: JSON.stringify({
+          restitution,
+          groundPlane: ground ? { point: [0, 0, 0], normal: [0, 0, 1] } : undefined,
+        }),
+      });
       ui.worldId = w.id;
       const label = container.querySelector('#sim-world-label');
       if (label) label.textContent = `world ${w.id}`;
@@ -181,6 +217,28 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
       setOutput({ added: body.id, mass: body.mass, meshDerived: body.meshDerived, inertiaBody: body.inertiaBody });
       await redraw();
     } catch (e) { setOutput(`add body failed: ${e.message}`); }
+    setBusy(false);
+  });
+
+  container.querySelector('#sim-add-sphere')?.addEventListener('click', async () => {
+    if (!ui.worldId) { setOutput('create a world first'); return; }
+    setBusy(true);
+    setOutput('adding collision sphere — solid-sphere inertia derived exact, tessellation disclosed…');
+    try {
+      const body = await api('/api/simulation/bodies', {
+        method: 'POST',
+        body: JSON.stringify({
+          worldId: ui.worldId,
+          mass: Number(container.querySelector('#sim-sphere-mass')?.value) || 1,
+          collisionShape: { kind: 'sphere', radius: Number(container.querySelector('#sim-sphere-radius')?.value) || 8 },
+          position: parseVec('#sim-sphere-pos'),
+          velocity: parseVec('#sim-sphere-vel'),
+          angularVelocity: [0, 0, 0],
+        }),
+      });
+      setOutput({ added: body.id, mass: body.mass, inertiaBody: body.inertiaBody, sphere: 'exact analytic collision shape — wireframe tessellation disclosed' });
+      await redraw();
+    } catch (e) { setOutput(`add sphere failed: ${e.message}`); }
     setBusy(false);
   });
 

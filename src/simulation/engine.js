@@ -1,15 +1,17 @@
 // Simulation engine — worlds of free rigid bodies, fixed-step deterministic.
-// The lane seed's honest boundary: no contact, no collision, no constraints.
+// Honest boundary: sphere contact exact (closed-form TOI events, frictionless); no mesh contact, no friction, no constraints.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { createBody, stepBody, angularMomentum, kineticEnergy, serializeBody } from './dynamics.js';
+import { sphereSphereToi, spherePlaneToi, sphereSphereImpulse, spherePlaneImpulse, solidSphereInertia, tessellateSphere } from './collision.js';
 import { massProperties, parseStl, parseObj, objToTriangles } from '../fabrication/mesh.js';
 
 const MAX_BODIES = 64;
 const MAX_STEPS_PER_CALL = 100_000;
 const MAX_DT = 1;
 const MAX_RENDER_TRIANGLES = 4000;
+const MAX_CONTACT_EVENTS_PER_STEP = 64;
 
 function newId(prefix) {
   return `${prefix}-${randomUUID().slice(0, 8)}`;
@@ -28,24 +30,43 @@ export class SimulationEngine {
   }
 
   /** create an empty world with uniform gravity (default earth-standard, honestly constant). */
-  createWorld({ gravity = [0, 0, -9.81], actor = 'operator' } = {}) {
+  createWorld({ gravity = [0, 0, -9.81], restitution = 0.8, groundPlane = null, actor = 'operator' } = {}) {
     if (!Array.isArray(gravity) || gravity.length !== 3 || !gravity.every((v) => Number.isFinite(v))) {
       throw new Error('gravity must be a finite [x,y,z] vector — uniform only (no fields, no inverse-square yet)');
     }
+    if (!Number.isFinite(restitution) || restitution <= 0 || restitution > 1) {
+      throw new Error('restitution must be in (0, 1] — e=0 is the resting-contact problem (a solver, not events), honestly refused');
+    }
+    if (groundPlane != null) {
+      const ok = groundPlane && Array.isArray(groundPlane.point) && groundPlane.point.length === 3
+        && Array.isArray(groundPlane.normal) && groundPlane.normal.length === 3
+        && groundPlane.point.every((v) => Number.isFinite(v)) && groundPlane.normal.every((v) => Number.isFinite(v))
+        && Math.hypot(...groundPlane.normal) > 0;
+      if (!ok) throw new Error('groundPlane needs finite point + nonzero normal — it is static infinite-mass geometry, the only kind the event model supports');
+      const m = Math.hypot(...groundPlane.normal);
+      groundPlane = { point: [...groundPlane.point], normal: groundPlane.normal.map((v) => v / m) };
+    }
     const id = newId('sim');
-    const world = { id, gravity: [...gravity], bodies: new Map(), time: 0, steps: 0 };
+    const world = { id, gravity: [...gravity], restitution, groundPlane, bodies: new Map(), time: 0, steps: 0, contactEvents: 0 };
     this.worlds.set(id, world);
     this.ledger?.append('simulation.createWorld', { id, gravity }, actor);
-    return { id, gravity: world.gravity, boundary: 'free rigid bodies only — no contact, collision, or constraints; fixed-step byte-deterministic; momentum conserved structurally, energy drift honestly measured' };
+    return { id, gravity: world.gravity, boundary: 'sphere contact exact (closed-form TOI events, frictionless); no mesh contact, friction, or constraints; fixed-step byte-deterministic; momentum conserved structurally, energy drift honestly measured' };
   }
 
   /**
    * add a rigid body — either from explicit mass/inertia or from fabrication mesh triangles
    * (the m68 mass-properties coupling: exact geometry-derived inertia, density-scaled).
    */
-  addBody({ worldId, mass, inertiaBody = null, meshTriangles = null, meshFilePath = null, density = 1, position, velocity, orientation, angularVelocity, label = null, actor = 'operator' }) {
+  addBody({ worldId, mass, inertiaBody = null, meshTriangles = null, meshFilePath = null, density = 1, position, velocity, orientation, angularVelocity, collisionShape = null, label = null, actor = 'operator' }) {
     const world = this.#world(worldId);
     if (world.bodies.size >= MAX_BODIES) throw new Error(`world body cap (${MAX_BODIES}) — the seed is small on purpose`);
+    if (collisionShape != null) {
+      if (collisionShape.kind !== 'sphere') throw new Error(`collision shape '${collisionShape.kind}' unsupported — spheres only; mesh contact is GJK/EPA research, honestly not a seed`);
+      if (!Number.isFinite(collisionShape.radius) || collisionShape.radius <= 0) throw new Error('sphere collision radius must be positive finite');
+      collisionShape = { kind: 'sphere', radius: collisionShape.radius };
+      // exact derivation convenience: a solid sphere's inertia is closed-form — offer it when the caller gives mass without inertia
+      if (mass !== undefined && inertiaBody == null && !meshTriangles && !meshFilePath) inertiaBody = solidSphereInertia(mass, collisionShape.radius);
+    }
     let m = mass; let ib = inertiaBody; let props = null;
     if (meshFilePath && !meshTriangles) {
       // the realistic agent workflow: generate a fabrication part, then simulate it — exact
@@ -81,9 +102,19 @@ export class SimulationEngine {
       renderMesh = { triangles: kept, totalTriangles: total, downsampled: stride > 1, stride };
     }
     if (m === undefined || !ib) throw new Error('a body needs mass + inertiaBody, or meshTriangles/meshFilePath to derive them exactly');
+    // collision spheres without explicit meshes tessellate for visualization — real triangles on the
+    // sphere surface, the tessellation honestly disclosed (the collision shape remains analytic)
+    if (!renderMesh && collisionShape?.kind === 'sphere') {
+      const tess = tessellateSphere(collisionShape.radius);
+      renderMesh = {
+        triangles: tess.triangles.map((t) => [...t.a, ...t.b, ...t.c]),
+        totalTriangles: tess.triangles.length, downsampled: false, stride: 1,
+        tessellation: tess.tessellation,
+      };
+    }
     const body = createBody({ mass: m, inertiaBody: ib, position, velocity, orientation, angularVelocity });
     const id = newId('body');
-    world.bodies.set(id, { id, label: label || id, renderMesh, ...body });
+    world.bodies.set(id, { id, label: label || id, renderMesh, collisionShape, ...body });
     this.ledger?.append('simulation.addBody', { worldId, id, mass: m, meshDerived: Boolean(props) }, actor);
     return {
       id, label: label || id, mass: m, inertiaBody: body.inertiaBody,
@@ -92,14 +123,19 @@ export class SimulationEngine {
     };
   }
 
-  /** advance the world fixed-step. every body independent (no interaction — honest boundary). */
+  /** advance the world fixed-step. bodies without collision shapes are independent (the free-body boundary);
+   *  collision-enabled spheres interact through exact time-of-impact events — the honest boundary is declared in capabilities(). */
   step({ worldId, dt, steps = 1, actor = 'operator' }) {
     const world = this.#world(worldId);
     if (!Number.isFinite(dt) || dt <= 0 || dt > MAX_DT) throw new Error(`dt must be in (0, ${MAX_DT}] — fixed-step determinism is a feature, not a limitation`);
     if (!Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS_PER_CALL) throw new Error(`steps must be an integer in [1, ${MAX_STEPS_PER_CALL}]`);
+    const colliding = [...world.bodies.values()].some((b) => b.collisionShape);
     for (let i = 0; i < steps; i++) {
-      for (const [id, body] of world.bodies) {
-        world.bodies.set(id, { ...stepBody(body, dt, world.gravity), id: body.id, label: body.label });
+      if (colliding) this.#stepWithContact(world, dt);
+      else {
+        for (const [id, body] of world.bodies) {
+          world.bodies.set(id, { ...stepBody(body, dt, world.gravity), id: body.id, label: body.label });
+        }
       }
       world.steps += 1;
     }
@@ -108,6 +144,135 @@ export class SimulationEngine {
     world.time += steps * dt;
     this.ledger?.append('simulation.step', { worldId, dt, steps, time: world.time }, actor);
     return { worldId, time: world.time, totalSteps: world.steps };
+  }
+
+  /**
+   * exact time-of-impact event-driven advance — one step of dt, contact-resolved.
+   * Events are solved in closed form (quadratic TOIs — sphere-sphere relative acceleration is
+   * exactly zero under uniform gravity; sphere-plane motion is exactly quadratic), applied at
+   * the impact instant rather than the step boundary, and ordered totally (earliest TOI, ties
+   * by insertion order) so the sequence is a pure function of state — byte-deterministic.
+   * The cap is the honest Zeno boundary: a resting bounce is an infinite event series in finite
+   * time — impact scenarios are exact, persistent contact is future solver work, and hitting
+   * the cap is counted and disclosed in state rather than silent.
+   */
+  #stepWithContact(world, dt) {
+    const advanceAll = (span) => {
+      if (span <= 0) return;
+      for (const [id, body] of world.bodies) {
+        world.bodies.set(id, { ...stepBody(body, span, world.gravity), id: body.id, label: body.label });
+      }
+    };
+    let remaining = dt;
+    let events = 0;
+    while (remaining > 0 && events < MAX_CONTACT_EVENTS_PER_STEP) {
+      const bodies = [...world.bodies.values()];
+      const spheres = bodies.filter((b) => b.collisionShape?.kind === 'sphere');
+      let best = null;
+      for (let i = 0; i < spheres.length; i++) {
+        for (let j = i + 1; j < spheres.length; j++) {
+          const hit = sphereSphereToi(spheres[i], spheres[j], remaining);
+          if (hit && (!best || hit.toi < best.toi)) best = { ...hit, kind: 'pair', a: spheres[i], b: spheres[j] };
+        }
+        if (world.groundPlane) {
+          const hit = spherePlaneToi(spheres[i], world.groundPlane, world.gravity, remaining);
+          if (hit && (!best || hit.toi < best.toi)) best = { ...hit, kind: 'plane', a: spheres[i] };
+        }
+      }
+      if (!best) break; // clean remainder — the terminal advance below finishes the step exactly
+      if (best.toi > 0) {
+        advanceAll(best.toi);
+        remaining -= best.toi;
+      }
+      events += 1;
+      world.contactEvents += 1;
+      // re-read post-advance state — the impulse must act on contact-instant velocities exactly
+      const reA = world.bodies.get(best.a.id);
+      let imp = null;
+      if (best.kind === 'pair') {
+        const reB = world.bodies.get(best.b.id);
+        // normal recomputed at the exact contact instant — line of centers, a-from-b orientation
+        const r = [reA.position[0] - reB.position[0], reA.position[1] - reB.position[1], reA.position[2] - reB.position[2]];
+        const rm = Math.hypot(r[0], r[1], r[2]);
+        const n = rm > 0 ? [r[0] / rm, r[1] / rm, r[2] / rm] : best.normal;
+        imp = sphereSphereImpulse(reA, reB, n, world.restitution);
+        if (imp) {
+          world.bodies.set(reA.id, { ...reA, velocity: [reA.velocity[0] + imp.dvA[0], reA.velocity[1] + imp.dvA[1], reA.velocity[2] + imp.dvA[2]] });
+          world.bodies.set(reB.id, { ...reB, velocity: [reB.velocity[0] + imp.dvB[0], reB.velocity[1] + imp.dvB[1], reB.velocity[2] + imp.dvB[2]] });
+        }
+      } else {
+        imp = spherePlaneImpulse(reA, world.groundPlane.normal, world.restitution);
+        if (imp) {
+          world.bodies.set(reA.id, { ...reA, velocity: [reA.velocity[0] + imp.dv[0], reA.velocity[1] + imp.dv[1], reA.velocity[2] + imp.dv[2]] });
+        }
+      }
+      // zero-TOI event without an impulse is degenerate (grazing tangency or resting contact —
+      // outside the event model honestly): re-detection would spin forever, so the event scan
+      // ends and the remainder advances ballistically. Impact scenarios never take this path.
+      if (!imp && best.toi === 0) break;
+    }
+    if (events >= MAX_CONTACT_EVENTS_PER_STEP) world.contactCapHits = (world.contactCapHits || 0) + 1;
+    advanceAll(remaining); // the remainder always advances — contact never freezes time
+    this.#positionalCorrection(world);
+  }
+
+  /**
+   * positional correction at step end — the documented resting-contact approximation.
+   * Exact impact scenarios never penetrate at step end (the impulse fires at the exact contact
+   * instant), so this never touches proven-exact trajectories. The Zeno boundary is real though:
+   * as bounces decay toward rest, micro-penetration accumulates below the event resolution and
+   * bodies would visibly sink — wrong output. The correction projects penetrating contacts back
+   * to exact contact positionally (pairs split by inverse-mass ratio), leaving velocities untouched
+   * so the momentum/energy diagnostics honestly measure whatever the approximation costs.
+   * Counted and disclosed in state as positionalCorrections — never silent.
+   */
+  #positionalCorrection(world) {
+    const spheres = [...world.bodies.values()].filter((b) => b.collisionShape?.kind === 'sphere');
+    let corrections = 0;
+    for (let i = 0; i < spheres.length; i++) {
+      const a = world.bodies.get(spheres[i].id);
+      if (world.groundPlane) {
+        const pl = world.groundPlane;
+        const d = (a.position[0] - pl.point[0]) * pl.normal[0]
+          + (a.position[1] - pl.point[1]) * pl.normal[1]
+          + (a.position[2] - pl.point[2]) * pl.normal[2] - a.collisionShape.radius;
+        if (d < 0) {
+          world.bodies.set(a.id, { ...a, position: [
+            a.position[0] - pl.normal[0] * d,
+            a.position[1] - pl.normal[1] * d,
+            a.position[2] - pl.normal[2] * d,
+          ] });
+          corrections += 1;
+        }
+      }
+      for (let j = i + 1; j < spheres.length; j++) {
+        const b = world.bodies.get(spheres[j].id);
+        const r = [a.position[0] - b.position[0], a.position[1] - b.position[1], a.position[2] - b.position[2]];
+        const dist = Math.hypot(r[0], r[1], r[2]);
+        const R = a.collisionShape.radius + b.collisionShape.radius;
+        if (dist < R && dist > 0) {
+          const overlap = R - dist;
+          const n = [r[0] / dist, r[1] / dist, r[2] / dist];
+          const totalInv = 1 / a.mass + 1 / b.mass;
+          const shareA = (1 / a.mass) / totalInv;
+          const shareB = (1 / b.mass) / totalInv;
+          const curA = world.bodies.get(a.id);
+          const curB = world.bodies.get(b.id);
+          world.bodies.set(a.id, { ...curA, position: [
+            curA.position[0] + n[0] * overlap * shareA,
+            curA.position[1] + n[1] * overlap * shareA,
+            curA.position[2] + n[2] * overlap * shareA,
+          ] });
+          world.bodies.set(b.id, { ...curB, position: [
+            curB.position[0] - n[0] * overlap * shareB,
+            curB.position[1] - n[1] * overlap * shareB,
+            curB.position[2] - n[2] * overlap * shareB,
+          ] });
+          corrections += 1;
+        }
+      }
+    }
+    if (corrections) world.positionalCorrections = (world.positionalCorrections || 0) + corrections;
   }
 
   /** observe the world state — measurement surfaces included honestly (energy/momentum diagnostics). */
@@ -120,13 +285,20 @@ export class SimulationEngine {
         position: [...body.position], velocity: [...body.velocity],
         orientation: [...body.orientation], angularVelocity: [...body.angularVelocity],
         mass: body.mass,
+        collisionShape: body.collisionShape ? { ...body.collisionShape } : null,
         diagnostics: {
           angularMomentum: angularMomentum(body),
           kineticEnergy: kineticEnergy(body),
+          linearMomentum: [body.mass * body.velocity[0], body.mass * body.velocity[1], body.mass * body.velocity[2]],
         },
       });
     }
-    return { worldId, time: world.time, steps: world.steps, gravity: [...world.gravity], bodies };
+    return {
+      worldId, time: world.time, steps: world.steps, gravity: [...world.gravity], bodies,
+      restitution: world.restitution, groundPlane: world.groundPlane ? { point: [...world.groundPlane.point], normal: [...world.groundPlane.normal] } : null,
+      contactEvents: world.contactEvents, contactCapHits: world.contactCapHits || 0,
+      positionalCorrections: world.positionalCorrections || 0,
+    };
   }
 
   /**
@@ -182,12 +354,16 @@ export class SimulationEngine {
         renderable: Boolean(body.renderMesh),
       });
     }
-    return { worldId, time: world.time, steps: world.steps, bodies };
+    return {
+      worldId, time: world.time, steps: world.steps, bodies,
+      groundPlane: world.groundPlane ? { point: [...world.groundPlane.point], normal: [...world.groundPlane.normal] } : null,
+      restitution: world.restitution,
+    };
   }
 
   capabilities() {
     return {
-      boundary: 'free rigid bodies only — no contact, collision, constraints, or friction; bodies fall and tumble forever (contact is the next frontier)',
+      boundary: 'sphere contact only — exact closed-form time-of-impact events, frictionless impulse with restitution in (0,1]; no mesh contact (GJK/EPA research), no friction, no constraints, no resting-contact solver (the Zeno cap is the honest boundary — impact scenarios exact, persistent contact future work); e=0 honestly refused',
       exactness: 'velocity Verlet translation exact vs the analytic parabola at machine epsilon; angular momentum conserved structurally (never integrated); symmetric-body rotation exact by closed-form exponential composition; asymmetric tumble honestly numeric with energy drift measured and disclosed',
       determinism: 'fixed-step IEEE-double in code-fixed evaluation order — byte-identical trajectories sha256-enforced across independent engines',
       massPropertiesCoupling: 'bodies derive exact inertia from fabrication mesh artifacts (milestone 68 closed-form polyhedral integration), full symmetric tensor with products of inertia first-class',

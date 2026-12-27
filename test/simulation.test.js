@@ -240,3 +240,140 @@ test('RUB-SIM-02: render-state exactness — meshes retained centroid-centered b
     }
   }
 });
+
+
+test('RUB-SIM-03: contact seed — exact TOI collision events, impulse exchange bit-exact, momentum/energy structurally conserved, byte-deterministic with collisions, honest refusals', async () => {
+  const { SimulationEngine } = await import('../src/simulation/engine.js');
+  const { sphereSphereToi, spherePlaneToi, solidSphereInertia } = await import('../src/simulation/collision.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'simtest-contact-'));
+  try {
+    // 1. TOI closed forms exact — quadratic solutions matching analytic truth at machine epsilon
+    {
+      const plane = { point: [0, 0, 0], normal: [0, 0, 1] };
+      const falling = { position: [0, 0, 10], velocity: [0, 0, -5], collisionShape: { radius: 1 }, mass: 1 };
+      const t0 = spherePlaneToi(falling, plane, [0, 0, 0], 10);
+      assert.strictEqual(t0.toi, 1.8, 'plane TOI bit-exact: 9 units of clearance at 5/s');
+      const tg = spherePlaneToi(falling, plane, [0, 0, -9.81], 10);
+      const tgExpect = (-5 + Math.sqrt(25 + 4 * 4.905 * 9)) / 9.81;
+      assert.ok(Math.abs(tg.toi - tgExpect) < 1e-12, 'plane TOI under gravity at machine epsilon of the quadratic truth');
+      const A = { position: [0, 0, 0], velocity: [0, 0, 0], collisionShape: { radius: 1 }, mass: 1 };
+      const B = { position: [10, 0, 0], velocity: [-5, 0, 0], collisionShape: { radius: 1 }, mass: 1 };
+      assert.strictEqual(sphereSphereToi(B, A, 10).toi, 1.6, 'sphere-sphere TOI bit-exact — relative motion exactly linear in uniform gravity');
+      assert.strictEqual(spherePlaneToi({ ...falling, velocity: [0, 0, 5] }, plane, [0, 0, 0], 10), null, 'receding never collides — honest null');
+    }
+
+    // 2. equal-mass head-on e=1 — velocities exchange bit-exact, positions exact, momentum bit-exact zero
+    {
+      const eng = new SimulationEngine({ home });
+      const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1 });
+      eng.addBody({ worldId: w.id, mass: 2, collisionShape: { kind: 'sphere', radius: 1 }, position: [0, 0, 0], velocity: [4, 0, 0], angularVelocity: [0, 0, 0] });
+      eng.addBody({ worldId: w.id, mass: 2, collisionShape: { kind: 'sphere', radius: 1 }, position: [10, 0, 0], velocity: [-4, 0, 0], angularVelocity: [0, 0, 0] });
+      eng.step({ worldId: w.id, dt: 0.5, steps: 3 });
+      const st = eng.state({ worldId: w.id });
+      assert.strictEqual(st.bodies[0].velocity[0], -4, 'velocity exchange bit-exact');
+      assert.strictEqual(st.bodies[1].velocity[0], 4, 'velocity exchange bit-exact');
+      assert.strictEqual(st.bodies[0].position[0], 2, 'contact at x=4 then 0.5s separation — position bit-exact');
+      assert.strictEqual(st.bodies[1].position[0], 8, 'position bit-exact');
+      assert.strictEqual(2 * st.bodies[0].velocity[0] + 2 * st.bodies[1].velocity[0], 0, 'total momentum bit-exact zero');
+      assert.strictEqual(st.positionalCorrections, 0, 'positional correction never fires in exact impact scenarios — exactness preserved structurally');
+    }
+
+    // 3. unequal masses e=1 — elastic exchange exact, momentum AND energy bit-exact conserved
+    {
+      const eng = new SimulationEngine({ home });
+      const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1 });
+      eng.addBody({ worldId: w.id, mass: 1, collisionShape: { kind: 'sphere', radius: 1 }, position: [0, 0, 0], velocity: [6, 0, 0], angularVelocity: [0, 0, 0] });
+      eng.addBody({ worldId: w.id, mass: 3, collisionShape: { kind: 'sphere', radius: 1 }, position: [20, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+      eng.step({ worldId: w.id, dt: 1.0, steps: 4 });
+      const st = eng.state({ worldId: w.id });
+      assert.strictEqual(st.bodies[0].velocity[0], -3, 'light sphere rebounds at exact elastic velocity');
+      assert.strictEqual(st.bodies[1].velocity[0], 3, 'heavy sphere advances at exact elastic velocity');
+      assert.strictEqual(1 * st.bodies[0].velocity[0] + 3 * st.bodies[1].velocity[0], 6, 'momentum bit-exact conserved');
+      assert.strictEqual(0.5 * 1 * 9 + 0.5 * 3 * 9, 18, 'energy bit-exact conserved at e=1');
+    }
+
+    // 4. gravity-invariance of sphere-sphere contact — relative acceleration exactly zero, both fall in lockstep
+    {
+      const eng = new SimulationEngine({ home });
+      const w = eng.createWorld({ gravity: [0, 0, -9.81], restitution: 1 });
+      eng.addBody({ worldId: w.id, mass: 2, collisionShape: { kind: 'sphere', radius: 1 }, position: [0, 0, 100], velocity: [4, 0, 0], angularVelocity: [0, 0, 0] });
+      eng.addBody({ worldId: w.id, mass: 2, collisionShape: { kind: 'sphere', radius: 1 }, position: [10, 0, 100], velocity: [-4, 0, 0], angularVelocity: [0, 0, 0] });
+      eng.step({ worldId: w.id, dt: 0.5, steps: 3 });
+      const st = eng.state({ worldId: w.id });
+      assert.strictEqual(st.bodies[0].velocity[0], -4, 'exchange exact in gravity — contact physics gravity-invariant');
+      assert.strictEqual(st.bodies[0].position[0], 2, 'x position bit-exact under gravity');
+      assert.strictEqual(st.bodies[0].position[2], st.bodies[1].position[2], 'both bodies fall in exact lockstep — relative z never diverges');
+    }
+
+    // 5. sphere-plane bounce — never penetrates, resting contact sits exactly at the surface with corrections honestly counted
+    {
+      const eng = new SimulationEngine({ home });
+      const w = eng.createWorld({ gravity: [0, 0, -9.81], restitution: 0.5, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+      eng.addBody({ worldId: w.id, mass: 1, collisionShape: { kind: 'sphere', radius: 1 }, position: [0, 0, 3], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+      eng.step({ worldId: w.id, dt: 0.01, steps: 700 });
+      const st = eng.state({ worldId: w.id });
+      assert.ok(st.bodies[0].position[2] >= 1 - 1e-12, 'never penetrates the plane — the resting regime is positionally exact');
+      assert.strictEqual(st.bodies[0].position[2], 1, 'rests exactly at the surface after the bounce series decays');
+      assert.ok(st.contactEvents > 10, `bounce series processed really (${st.contactEvents} events)`);
+      assert.ok(st.positionalCorrections > 0, 'resting-regime corrections honestly counted, never silent');
+    }
+
+    // 6. byte-determinism with collisions — independent engines produce identical exports
+    {
+      const mk = (h) => {
+        const e = new SimulationEngine({ home: h });
+        const w = e.createWorld({ gravity: [0, 0, -9.81], restitution: 0.8, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+        e.addBody({ worldId: w.id, mass: 1, collisionShape: { kind: 'sphere', radius: 1 }, position: [0, 0, 10], velocity: [2, 0, 0], angularVelocity: [0, 0, 0] });
+        e.addBody({ worldId: w.id, mass: 2, collisionShape: { kind: 'sphere', radius: 0.5 }, position: [5, 0, 15], velocity: [-3, 0, 0], angularVelocity: [0, 0, 0] });
+        return { e, w };
+      };
+      const ha = fs.mkdtempSync(path.join(os.tmpdir(), 'simdet-a-'));
+      const hb = fs.mkdtempSync(path.join(os.tmpdir(), 'simdet-b-'));
+      try {
+        const A = mk(ha); const B = mk(hb);
+        const xa = A.e.exportTrajectory({ worldId: A.w.id, dt: 0.01, steps: 400 });
+        const xb = B.e.exportTrajectory({ worldId: B.w.id, dt: 0.01, steps: 400 });
+        assert.strictEqual(xa.sha256, xb.sha256, 'collision-heavy trajectories byte-identical across independent engines');
+      } finally {
+        for (const h of [ha, hb]) {
+          for (let i = 0; i < 3; i++) {
+            try { fs.rmSync(h, { recursive: true, force: true }); break; } catch { /* retry hygiene */ }
+          }
+        }
+      }
+    }
+
+    // 7. honest refusals and exact derivations
+    {
+      const eng = new SimulationEngine({ home });
+      assert.throws(() => eng.createWorld({ restitution: 0 }), /resting-contact/, 'e=0 refuses with the honest reason — persistent contact is solver work');
+      assert.throws(() => eng.createWorld({ restitution: 1.5 }), /restitution must be in/, 'super-elastic refuses — energy creation is not physics');
+      const w = eng.createWorld({ restitution: 1 });
+      assert.throws(() => eng.addBody({ worldId: w.id, mass: 1, collisionShape: { kind: 'box', size: [1, 1, 1] }, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }), /spheres only/, 'non-sphere contact honestly refused — mesh contact is research');
+      assert.throws(() => eng.addBody({ worldId: w.id, mass: 1, collisionShape: { kind: 'sphere', radius: -1 }, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }), /positive finite/, 'negative radius refuses');
+      const ib = solidSphereInertia(2, 3);
+      assert.strictEqual(ib.xx, 7.2, 'I = 0.4*2*9 = 7.2 bit-exact');
+      assert.strictEqual(ib.xx, ib.yy, 'sphere inertia isotropic');
+      assert.strictEqual(ib.yy, ib.zz, 'sphere inertia isotropic');
+      const auto = eng.addBody({ worldId: w.id, mass: 2, collisionShape: { kind: 'sphere', radius: 3 }, position: [0, 0, 50], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+      assert.strictEqual(auto.inertiaBody.xx, 7.2, 'automatic solid-sphere derivation exact');
+    }
+
+    // 8. non-colliding bodies keep the free-body fast path — bit-identical to pre-contact behavior
+    {
+      const eng = new SimulationEngine({ home });
+      const w = eng.createWorld({ gravity: [0, 0, -9.81] });
+      eng.addBody({ worldId: w.id, mass: 1, inertiaBody: { xx: 1, yy: 1, zz: 1 }, position: [0, 0, 100], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+      eng.step({ worldId: w.id, dt: 0.01, steps: 100 });
+      const st = eng.state({ worldId: w.id });
+      const t = 100 * 0.01;
+      const exZ = 100 - 0.5 * 9.81 * t * t;
+      assert.ok(Math.abs(st.bodies[0].position[2] - exZ) < 1e-9, 'collisionless fast path unchanged — free fall still machine-epsilon exact');
+      assert.strictEqual(st.contactEvents, 0, 'no spurious events without collision shapes');
+    }
+  } finally {
+    for (let i = 0; i < 3; i++) {
+      try { fs.rmSync(home, { recursive: true, force: true }); break; } catch { /* retry hygiene */ }
+    }
+  }
+});

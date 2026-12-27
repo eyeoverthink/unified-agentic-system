@@ -13,8 +13,8 @@
 //   determinism: all arithmetic is IEEE double in evaluation order fixed by this code —
 //     identical inputs produce byte-identical trajectories, sha256-enforced.
 //
-// HONEST BOUNDARY: free rigid bodies only — no contact, no collision, no constraints, no
-// friction. Bodies fall and tumble forever. Contact is the next kernel frontier.
+// HONEST BOUNDARY: this kernel integrates free-body ballistics only — contact lives in
+// collision.js as exact event overlays since milestone 71; no friction, no constraints.
 
 /** quaternion multiply (Hamilton) — q = a * b applies b then a. */
 export function quatMul(a, b) {

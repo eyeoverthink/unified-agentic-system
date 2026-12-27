@@ -113,9 +113,10 @@ async function main() {
     // capabilities honestly declare the boundary
     const capRes = await fetch(`http://127.0.0.1:${port}/api/simulation`, { headers: { authorization: `Bearer ${agency.cfg.apiToken}` } });
     const caps = (await capRes.json()).capabilities;
-    if (!/no contact/.test(caps.boundary)) throw new Error('contact boundary not honestly declared');
+    if (!/no mesh contact/.test(caps.boundary)) throw new Error('mesh-contact boundary not honestly declared');
+    if (!/time-of-impact/.test(caps.boundary)) throw new Error('exact contact frame not honestly declared');
     if (!/machine epsilon/.test(caps.exactness)) throw new Error('exactness frame not honestly declared');
-    done('honest boundary visible in capabilities — no contact, exactness frame disclosed');
+    done('honest boundary visible in capabilities — mesh contact refused, exact contact frame disclosed');
 
     // fabrication -> simulation pipeline through the real wire: generate a boolean part,
     // then derive a body's exact mass properties from the artifact file bytes
@@ -177,6 +178,59 @@ async function main() {
     if (diskHash !== eA.sha256) throw new Error('export file bytes do not hash to the reported sha256');
     done(`byte-determinism proven through the export route — identical sha256 (${eA.sha256.slice(0, 16)}) across independent worlds, file bytes exact`);
 
+    // contact seed through the real wire: exact time-of-impact collision events
+    const cw = await api('/api/simulation/worlds', { restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+    await api('/api/simulation/bodies', {
+      worldId: cw.id, mass: 2, collisionShape: { kind: 'sphere', radius: 1 },
+      position: [0, 0, 50], velocity: [4, 0, 0], angularVelocity: [0, 0, 0], label: 'A',
+    });
+    await api('/api/simulation/bodies', {
+      worldId: cw.id, mass: 2, collisionShape: { kind: 'sphere', radius: 1 },
+      position: [10, 0, 50], velocity: [-4, 0, 0], angularVelocity: [0, 0, 0], label: 'B',
+    });
+    await api('/api/simulation/step', { worldId: cw.id, dt: 0.5, steps: 3 });
+    const cst = await api('/api/simulation/state', { worldId: cw.id });
+    const [cA, cB] = cst.bodies;
+    if (cA.velocity[0] !== -4 || cB.velocity[0] !== 4) throw new Error(`collision exchange inexact through the wire: ${cA.velocity[0]}, ${cB.velocity[0]}`);
+    if (cA.position[0] !== 2 || cB.position[0] !== 8) throw new Error('contact positions inexact through the wire');
+    if (cst.contactEvents < 1) throw new Error('no contact events recorded — the collision never happened');
+    if (cst.positionalCorrections !== 0) throw new Error('positional correction fired in an exact impact scenario — exactness compromised');
+    if (!cA.collisionShape || cA.collisionShape.radius !== 1) throw new Error('collision shape not honestly surfaced in state');
+    done('contact exact through the real wire — velocity exchange bit-exact, positions bit-exact, correction never fired');
+
+    // momentum conservation structural through the wire — equal/opposite impulse pairs conserve exactly
+    const pTotal = 2 * cA.velocity[0] + 2 * cB.velocity[0];
+    if (pTotal !== 0) throw new Error(`momentum drifted through collision: ${pTotal}`);
+    done('linear momentum bit-exact conserved through collision — impulse pairs structurally equal/opposite');
+
+    // sphere-plane resting contact: the ball rests exactly at the surface, corrections honestly counted
+    const rw = await api('/api/simulation/worlds', { restitution: 0.5, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+    await api('/api/simulation/bodies', {
+      worldId: rw.id, mass: 1, collisionShape: { kind: 'sphere', radius: 1 },
+      position: [0, 0, 3], velocity: [0, 0, 0], angularVelocity: [0, 0, 0], label: 'ball',
+    });
+    await api('/api/simulation/step', { worldId: rw.id, dt: 0.01, steps: 700 });
+    const rst = await api('/api/simulation/state', { worldId: rw.id });
+    if (rst.bodies[0].position[2] !== 1) throw new Error(`resting contact inexact: z=${rst.bodies[0].position[2]} — ball should rest exactly at surface`);
+    if (rst.positionalCorrections < 1) throw new Error('resting-regime corrections not honestly counted');
+    done('sphere-plane resting contact exact through the wire — ball rests exactly at z=1, corrections honestly counted');
+
+    // byte-determinism with collisions through the export route
+    const mkCollisionTwin = async () => {
+      const w = await api('/api/simulation/worlds', { restitution: 0.8, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+      await api('/api/simulation/bodies', {
+        worldId: w.id, mass: 1, collisionShape: { kind: 'sphere', radius: 1 },
+        position: [0, 0, 10], velocity: [2, 0, 0], angularVelocity: [0, 0, 0],
+      });
+      return w.id;
+    };
+    const ctA = await mkCollisionTwin();
+    const ctB = await mkCollisionTwin();
+    const ceA = await api('/api/simulation/export', { worldId: ctA, dt: 0.01, steps: 300 });
+    const ceB = await api('/api/simulation/export', { worldId: ctB, dt: 0.01, steps: 300 });
+    if (ceA.sha256 !== ceB.sha256) throw new Error('collision trajectories diverged across independent worlds — determinism broken');
+    done(`collision byte-determinism through the export route — identical sha256 (${ceA.sha256.slice(0, 16)}) with real contact events`);
+
     // honest refusals through the wire
     const expectRefusal = async (pathName, body, pattern, label) => {
       const res = await fetch(`http://127.0.0.1:${port}${pathName}`, {
@@ -191,7 +245,9 @@ async function main() {
     await expectRefusal('/api/simulation/step', { worldId: world.id, dt: 0 }, /fixed-step/, 'zero dt');
     await expectRefusal('/api/simulation/step', { worldId: 'nonexistent', dt: 0.01 }, /world not found/, 'missing world');
     await expectRefusal('/api/simulation/bodies', { worldId: world.id, mass: -1, inertiaBody: { xx: 1, yy: 1, zz: 1 } }, /positive finite/, 'negative mass');
-    done('honest refusals through the wire — bad inputs never silently simulate');
+    await expectRefusal('/api/simulation/worlds', { restitution: 0 }, /resting-contact/, 'zero restitution');
+    await expectRefusal('/api/simulation/bodies', { worldId: world.id, mass: 1, collisionShape: { kind: 'box', size: [1, 1, 1] }, position: [0, 0, 50], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }, /spheres only/, 'mesh contact');
+    done('honest refusals through the wire — bad inputs never silently simulate, contact boundaries hold remotely');
 
     // signed ledger evidence
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'simulation.%'").map((r) => r.kind));
@@ -218,9 +274,9 @@ async function main() {
     done('authenticated workbench');
 
     await evaluate(cdp, `document.querySelector('.nav-btn[data-tab="simulation"]')?.click()`);
-    const simReady = await waitFor(cdp, `document.getElementById('sim-canvas') && document.body.innerText.includes('no contact')`, 8000);
+    const simReady = await waitFor(cdp, `document.getElementById('sim-canvas') && document.body.innerText.includes('no mesh contact')`, 8000);
     if (!simReady) throw new Error('simulation tab did not render with its honest boundary');
-    done('simulation tab render — honesty boundary visible (no contact/collision)');
+    done('simulation tab render — honesty boundary visible (exact sphere contact, no mesh contact)');
 
     // static exact positioning proof: body at the origin in the UI's own world — world origin
     // projects to canvas center (320,240) by the FIXED-extent projection — the analytic pixel
@@ -331,10 +387,77 @@ async function main() {
     }
     done(`motion pixel-proofed — wireframe centroid moves in the analytically-predicted projection direction (measured dy/dx ${measuredRatio.toFixed(3)} vs exact ${expectedDyDx.toFixed(3)})`);
 
+    // contact-to-pixel proof — the milestone crown: a collision sphere falls, bounces, and RESTS
+    // on the ground plane, and the wireframe centroid lands at the analytically-predicted canvas
+    // position. the chain is fully real: closed-form TOI events -> positional resting state ->
+    // tessellated mesh posed by server state -> real canvas bitmap. sphere radius 8 rests at
+    // z=8 exactly; x=y=0 projects px=0, py=-8*sinE; canvas pixel cy = 240 + 8*sinE*scale.
+    await evaluate(cdp, `(() => {
+      document.getElementById('sim-restitution').value = '0.5';
+      document.getElementById('sim-ground').checked = true;
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#sim-create');
+    await sleep(300);
+    await evaluate(cdp, `(() => {
+      document.getElementById('sim-sphere-radius').value = '8';
+      document.getElementById('sim-sphere-mass').value = '2';
+      document.getElementById('sim-sphere-pos').value = '0,0,60';
+      document.getElementById('sim-sphere-vel').value = '0,0,0';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#sim-add-sphere');
+    await sleep(400);
+    // tessellated sphere renders immediately — real triangles on the sphere surface
+    const sphereLit = await evaluate(cdp, `(() => {
+      const canvas = document.getElementById('sim-canvas');
+      const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      let count = 0;
+      for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+        const idx = (y * canvas.width + x) * 4;
+        if (data[idx + 2] > 100) count++;
+      }
+      return count;
+    })()`);
+    if (sphereLit < 30) throw new Error(`tessellated sphere not rendering — only ${sphereLit} lit pixels`);
+    done(`collision sphere wireframe real — ${sphereLit} lit pixels from tessellated mesh triangles (real geometry, tessellation disclosed)`);
+
+    // step through the real wire until rest — fall 52 units, bounce decay with e=0.5
+    const worldLabel = await evaluate(cdp, `document.getElementById('sim-world-label')?.textContent || ''`);
+    const worldIdMatch = worldLabel.match(/world\s+(\S+)/);
+    if (!worldIdMatch) throw new Error('could not read the UI world id for the resting proof');
+    await api('/api/simulation/step', { worldId: worldIdMatch[1], dt: 0.01, steps: 1200 });
+    await clickWhenReady(cdp, '#sim-refresh');
+    await sleep(400);
+    const restProbe = await evaluate(cdp, `(() => {
+      const canvas = document.getElementById('sim-canvas');
+      const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      let sx = 0; let sy = 0; let count = 0;
+      for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+        const idx = (y * canvas.width + x) * 4;
+        if (data[idx + 2] > 100) { sx += x; sy += y; count++; }
+      }
+      return { x: count ? sx / count : 0, y: count ? sy / count : 0, count };
+    })()`);
+    // analytic target: scale = min(640-40, 480-40)/240 = 440/240 = 1.83333; sinE = 1/sqrt(3)
+    const scale = 440 / 240;
+    const sinE = Math.sin(Math.atan(1 / Math.SQRT2));
+    const expectedCy = 240 + 8 * sinE * scale;
+    const restDy = Math.abs(restProbe.y - expectedCy);
+    const restDx = Math.abs(restProbe.x - 320);
+    if (restProbe.count < 30) throw new Error('resting sphere not rendering');
+    if (restDx > 12 || restDy > 12) {
+      throw new Error(`resting centroid off analytic target: measured (${restProbe.x.toFixed(1)}, ${restProbe.y.toFixed(1)}) vs exact (320, ${expectedCy.toFixed(1)}) — contact-to-pixel chain broken`);
+    }
+    // server-state cross-check: the sphere really rests at z=8 exactly
+    const restState = await api('/api/simulation/state', { worldId: worldIdMatch[1] });
+    if (restState.bodies[0].position[2] !== 8) throw new Error(`server state not at exact rest: z=${restState.bodies[0].position[2]}`);
+    done(`contact-to-pixel proof — sphere rests exactly at z=8 server-side, wireframe centroid at analytically-predicted canvas position (measured (${restProbe.x.toFixed(1)}, ${restProbe.y.toFixed(1)}) vs exact (320, ${expectedCy.toFixed(1)}), within honest tessellation-edge tolerance)`);
+
     console.log(JSON.stringify({
       ok: true,
       verified,
-      honesty: 'Rigid-body dynamics proven end-to-end: free fall exact against the analytic parabola at machine epsilon, angular momentum bit-exact conserved structurally, byte-identical trajectories sha256-enforced, fabrication mesh coupling exact. Visualization proven from real canvas bitmap readback: origin body renders at canvas center, motion moves pixels in the analytically-predicted projection direction. Honestly out of scope and declared: no contact/collision/constraints, in-memory worlds, uniform gravity only. Asymmetric tumble numerics second-order midpoint — energy drift measured and disclosed, never claimed exact.',
+      honesty: 'Rigid-body dynamics proven end-to-end: free fall exact against the analytic parabola at machine epsilon, angular momentum bit-exact conserved structurally, byte-identical trajectories sha256-enforced, fabrication mesh coupling exact. Visualization proven from real canvas bitmap readback: origin body renders at canvas center, motion moves pixels in the analytically-predicted projection direction. Contact proven end-to-end: velocity exchange bit-exact through the wire, resting contact exact at the surface, collision trajectories byte-deterministic, and the contact-to-pixel chain pixel-proofed. Honestly out of scope and declared: no mesh contact, no friction, no constraints, in-memory worlds, uniform gravity only. Asymmetric tumble numerics second-order midpoint — energy drift measured and disclosed, never claimed exact.',
     }, null, 2));
   } catch (error) {
     console.error(`verify-simulation: FAIL — ${error.message}`);

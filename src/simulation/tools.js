@@ -5,9 +5,16 @@ export function registerSimulationTools(registry, { simulation }) {
 
   reg({
     name: 'simulation_create_world',
-    description: 'Create a rigid-body simulation world with uniform gravity (default earth-standard [0,0,-9.81]). Honest boundary: free rigid bodies only — no contact, collision, or constraints; fixed-step byte-deterministic; angular momentum conserved structurally (never integrated), energy drift honestly measured; worlds are in-memory for the seed.',
-    params: { type: 'object', properties: { gravity: { type: 'array', items: { type: 'number' }, description: 'uniform acceleration [x,y,z] — default [0,0,-9.81]' } } },
-    run: (params = {}, ctx = {}) => simulation.createWorld({ gravity: params.gravity, actor: ctx.agentId || 'agent' }),
+    description: 'Create a rigid-body simulation world with uniform gravity (default earth-standard [0,0,-9.81]). Contact: spheres collide exactly — closed-form time-of-impact events (zero iteration), frictionless impulse with restitution in (0,1]; e=0 honestly refused (resting contact is solver work). Honest boundary: no mesh contact, no friction, no constraints, Zeno cap on resting bounces; fixed-step byte-deterministic; angular momentum conserved structurally (never integrated), energy drift honestly measured; worlds are in-memory for the seed.',
+    params: {
+      type: 'object',
+      properties: {
+        gravity: { type: 'array', items: { type: 'number' }, description: 'uniform acceleration [x,y,z] — default [0,0,-9.81]' },
+        restitution: { type: 'number', description: 'Newton restitution in (0,1] — default 0.8; 1 is perfectly elastic' },
+        groundPlane: { type: 'object', description: 'optional static infinite-mass plane {point:[x,y,z], normal:[x,y,z]} — spheres bounce off it exactly' },
+      },
+    },
+    run: (params = {}, ctx = {}) => simulation.createWorld({ gravity: params.gravity, restitution: params.restitution ?? 0.8, groundPlane: params.groundPlane ?? null, actor: ctx.agentId || 'agent' }),
   });
 
   reg({
@@ -25,6 +32,7 @@ export function registerSimulationTools(registry, { simulation }) {
         velocity: { type: 'array', items: { type: 'number' } },
         orientation: { type: 'array', items: { type: 'number' } },
         angularVelocity: { type: 'array', items: { type: 'number' } },
+        collisionShape: { type: 'object', description: "optional {kind:'sphere', radius} — spheres only; mesh contact honestly unsupported. Solid-sphere inertia derived exact when mass given without inertiaBody" },
         label: { type: 'string' },
       },
       required: ['worldId'],

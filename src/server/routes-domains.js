@@ -118,6 +118,7 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
   add('POST', '/api/desktop/sessions/:id/clipboard-write-image', async ({ params, body }) => a.desktopBridge.clipboardWriteImage(params.id, { ...body, actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/clipboard-read-image', async ({ params }) => a.desktopBridge.clipboardReadImage(params.id, { actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/copy-template-to-clipboard', async ({ params, body }) => a.desktopBridge.copyTemplateToClipboard(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/paste-own-clipboard-image', async ({ params, body }) => a.desktopBridge.pasteOwnClipboardImage(params.id, { ...(body || {}), actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/move', async ({ params, body }) => a.desktopBridge.move(params.id, { ...body, actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/click', async ({ params, body }) => a.desktopBridge.click(params.id, { ...body, actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/type', async ({ params, body }) => a.desktopBridge.type(params.id, { ...body, actor: 'operator' }));

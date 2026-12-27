@@ -369,6 +369,21 @@ export function registerSkydiveTools(registry, { skydive, desktop }) {
   });
 
   registry.register({
+    name: 'desktop_paste_own_clipboard_image',
+    category: 'desktop',
+    description: 'Paste with structural provenance consent: injects Ctrl+V only when THIS session wrote the clipboard within the freshness window AND the current clipboard content still matches the write hash byte-exactly. Foreign replacement refuses, missing provenance refuses, stale provenance refuses — the agent can paste exactly what it copied and nothing else, ever. Refusals never consume the interaction budget. The chord goes to the focused window — click the target first (desktop_act_on_template) so paste lands where intended.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        freshnessMs: { type: 'number', description: 'override the 120s provenance freshness window' },
+      },
+      required: ['sessionId'],
+    },
+    run: ({ sessionId, freshnessMs }) => desktop.pasteOwnClipboardImage(sessionId, { freshnessMs: freshnessMs || undefined, actor: 'agent' }),
+  });
+
+  registry.register({
     name: 'desktop_inspect',
     category: 'desktop',
     risk: 'read',

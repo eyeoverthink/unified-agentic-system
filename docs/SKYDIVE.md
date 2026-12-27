@@ -223,11 +223,17 @@ processes (write in one process, read the identical sha256 in another); the bitm
 application paste with exact pixel colors. The clipboard is a shared resource — writes and reads
 retry briefly under contention rather than failing on first touch.
 
-The paste chord boundary is unchanged and deliberate: autonomous printable characters and clipboard
-chords (Ctrl+V/C/X) remain reserved for Vaughn. What the agent can do is place exact pixels onto
-the clipboard recognition-grounded — the paste itself in a target application stays operator-driven.
-Exfiltration shape is structurally bounded: copy can only move what is already visible on the
-approved desktop, and every write/read is in the signed action log.
+Since milestone 67 the paste half closes with structural consent: `pasteOwnClipboardImage`
+(route `/api/desktop/sessions/:id/paste-own-clipboard-image`, tool `desktop_paste_own_clipboard_image`)
+injects Ctrl+V only when the session itself wrote the clipboard within a freshness window AND the
+current clipboard content re-verifies byte-exact against the write hash immediately before injection.
+The catastrophic failure class of autonomous paste is exfiltration — a blind chord carries whatever
+the clipboard holds — and the gate makes it structurally impossible: the agent can paste exactly
+what it copied and nothing else, ever. Foreign replacement refuses, missing provenance refuses,
+stale provenance refuses, and refusals never consume the interaction budget. The chord lands in
+the focused window — recognition-grounded click first, then paste. Operators wanting free paste
+use `key('ctrl+v')` directly, as before. Copy can only move what is already visible on the
+approved desktop, and every write/read/paste is in the signed action log.
 
 ## Measured desktop planner reality
 

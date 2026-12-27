@@ -13,6 +13,7 @@ const LANES = [
   { id: 'template', script: 'scripts/verify-template.mjs', lane: 'Pixel-exact template recognition: real capture decode + byte-equality matching (observation-only)' },
   { id: 'template-interaction', script: 'scripts/verify-template-interaction.mjs', lane: 'Template-grounded interaction: recognize-then-click closed loop, refusal contracts (input-active)', args: ['--i-understand'] },
   { id: 'clipboard-image', script: 'scripts/verify-clipboard-image.mjs', lane: 'Pixel-exact clipboard images: byte-exact roundtrip, cross-process proof, recognition-grounded copy, paste loop (clipboard-active)', args: ['--i-understand'], note: 'writes exact test images to the real Windows clipboard — invoking verify:all is the operator acknowledgment' },
+  { id: 'paste-provenance', script: 'scripts/verify-paste-provenance.mjs', lane: 'Provenance-gated paste: copy-paste loop closed with structural consent, refusal contracts (input+clipboard-active)', args: ['--i-understand'] },
   { id: 'absorb', script: 'scripts/verify-absorb.mjs', lane: 'Absorb web capture/knowledge lane' },
   { id: 'agents-teaching', script: 'scripts/verify-agents-teaching.mjs', lane: 'Agent spawning + user-centric teaching' },
   { id: 'media', script: 'scripts/verify-media.mjs', lane: 'Media hub + ComfyUI bridge (fake server harness)' },

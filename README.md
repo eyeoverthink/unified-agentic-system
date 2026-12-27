@@ -616,6 +616,7 @@ Results below are from the whole-program matrix run of the final verification pa
 | `verify:template` | **PASS** — real-capture PNG decode exact against harness ground-truth colors, independent-capture match byte-exact at absolute coordinates, one-bit corruption reduces matches to exactly zero, foreign template honest zero |
 | `verify:template-interaction` | **PASS** — recognize-then-click closed loop: click exact at client pixel (30,30) per harness ground truth, panelB uncontaminated, zero-match and ambiguity refusals structural with budget untouched, matchIndex disambiguation exact |
 | `verify:clipboard-image` | **PASS** — byte-exact PNG roundtrip through the real system clipboard, cross-process byte-exactness by independent-process hash, DIB paste compatibility exact pixels, foreign-content and conversion honesty, recognition-grounded copy byte-equal the on-screen region, full paste loop byte-exact in capture, budget accounting exact |
+| `verify:paste-provenance` | **PASS** — copy-paste loop closed: write -> recognition-grounded click -> provenance-gated paste -> rendered pixels byte-exact in capture; no-provenance, foreign-replacement and stale-provenance refusals structural with budget untouched |
 | `node bin/uas.js bench` (local Ollama) | historical project baseline **7 / 8 PASS**; model benchmarking, not part of the lane matrix |
 
 "One-time evidence" means exactly what it says: the proof was executed and recorded once (fleet accountability ledger), but it depends on live machines/network/models and is not a repeatable offline gate.

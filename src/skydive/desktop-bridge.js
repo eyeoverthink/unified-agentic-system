@@ -968,11 +968,17 @@ export class DesktopBridge {
     }
     // clipboard write is a user-visible mutation — it replaces whatever the clipboard held —
     // so it consumes interaction budget through the standard consent path, exactly like input.
-    return this.#input(sessionId, 'clipboard-write-image', { pngBase64: value }, {
+    const writtenHash = sha256(Buffer.from(value, 'base64'));
+    const result = await this.#input(sessionId, 'clipboard-write-image', { pngBase64: value }, {
       width: decoded.width,
       height: decoded.height,
-      sha256: sha256(Buffer.from(value, 'base64')),
+      sha256: writtenHash,
     }, { actor, captureAfter: false });
+    // paste provenance: the structural consent foundation of pasteOwnClipboardImage. recorded
+    // only after the write resolves — a provenance without a completed write would be a lie.
+    const session = this.#live(sessionId);
+    session.clipboardProvenance = { sha256: writtenHash, ts: Date.now(), width: decoded.width, height: decoded.height };
+    return result;
   }
 
   async clipboardReadImage(sessionId, { actor = 'operator' } = {}) {
@@ -1057,6 +1063,55 @@ export class DesktopBridge {
       template: found.template,
       totalMatches: found.totalMatches,
       exactness: 'recognition byte-exact — the copied bytes equal the on-screen match region exactly',
+    };
+  }
+
+  /**
+   * Provenance-gated paste — the structural consent completion of the copy-paste loop.
+   * The catastrophic failure class of autonomous paste is exfiltration: a blind Ctrl+V carries
+   * whatever the clipboard holds, which may be user content copied anywhere. The gate is
+   * structural, never advisory:
+   *   1. the session must itself have written the clipboard within the freshness window;
+   *   2. the CURRENT clipboard content is re-read and its hash must equal the provenance hash —
+   *      any foreign replacement since the write refuses the paste;
+   *   3. only then is the chord injected, budgeted like any input.
+   * The result: an agent can paste exactly what it copied and nothing else, ever.
+   * Operators wanting free paste use key('ctrl+v') directly, as before — this method is the
+   * provenance path for every actor, uniform by design.
+   */
+  async pasteOwnClipboardImage(sessionId, { actor = 'operator', freshnessMs = 120000 } = {}) {
+    const session = this.#live(sessionId);
+    const provenance = session.clipboardProvenance;
+    if (!provenance) {
+      this.#record(session, 'paste-refused', { reason: 'no-provenance' }, { actor, ok: false });
+      throw new Error('paste refuses: this session has not written the clipboard — provenance-gated paste can only carry what the session itself wrote');
+    }
+    const age = Date.now() - provenance.ts;
+    if (age > freshnessMs) {
+      this.#record(session, 'paste-refused', { reason: 'stale-provenance', ageMs: age }, { actor, ok: false });
+      throw new Error(`paste refuses: clipboard write provenance is ${Math.round(age / 1000)}s old — beyond the ${Math.round(freshnessMs / 1000)}s freshness window; copy again before pasting`);
+    }
+    const current = await this.clipboardReadImage(sessionId, { actor });
+    if (!current.hasImage || !current.pngExact || current.sha256 !== provenance.sha256) {
+      this.#record(session, 'paste-refused', {
+        reason: 'content-replaced',
+        provenanceSha256: provenance.sha256,
+        currentSha256: current.sha256 || null,
+      }, { actor, ok: false });
+      throw new Error('paste refuses: clipboard content changed since this session wrote it — never pasting foreign content');
+    }
+    const result = await this.#input(sessionId, 'key', { key: 'ctrl+v' }, {
+      chord: 'ctrl+v',
+      provenanceSha256: provenance.sha256,
+      provenanceAgeMs: age,
+    }, { actor });
+    this.#record(session, 'paste-own-clipboard-image', {
+      provenanceSha256: provenance.sha256, width: provenance.width, height: provenance.height, provenanceAgeMs: age,
+    }, { actor });
+    return {
+      ...result,
+      provenance: { sha256: provenance.sha256, width: provenance.width, height: provenance.height, ageMs: age },
+      exactness: 'content verified byte-exact against session provenance immediately before injection',
     };
   }
 

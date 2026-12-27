@@ -5,7 +5,7 @@
 // The view extent is FIXED world units (not auto-fit) so pixel positions are analytic
 // consequences of the simulation state — verifiable, not cosmetic.
 //
-// Honest boundary visible in the UI: sphere + convex-mesh contact exact; non-convex refused, no friction/constraints;
+// Honest boundary visible in the UI: sphere + convex-mesh contact exact, all pairs; impulse-domain friction exact when modeled in; non-convex refused, no constraints;
 // kernel-stepped server-side, the canvas is a true projection of server state.
 
 const pretty = (v) => JSON.stringify(v, null, 2);
@@ -104,8 +104,9 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
   container.innerHTML = `
     <div class="hub">
       <h2>Simulation</h2>
-      <p class="honesty">rigid-body dynamics — sphere + convex-mesh contact: <strong>exact closed-form time-of-impact events, frictionless impulse with angular coupling</strong>;
-      non-convex meshes refused, sphere-mesh contact exact, no friction/constraints, resting contact is the honest positional-correction boundary.
+      <p class="honesty">rigid-body dynamics — sphere + convex-mesh contact: <strong>exact closed-form time-of-impact events across all shape pairs, impulse with angular coupling</strong>;
+      exact impulse-domain Coulomb friction when modeled in (per body/plane, default frictionless; stick/slip closed-form — impact-domain only, no sustained-contact force),
+      non-convex meshes refused, no constraints, resting contact is the honest positional-correction boundary.
       translation exact against the analytic parabola, angular momentum conserved structurally,
       asymmetric tumble honestly numeric (energy drift measured). the wireframe is the real mesh
       posed by real server-side simulation state — fixed world extent, pixel positions analytic.</p>
@@ -113,6 +114,7 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
         <button data-sim-busy id="sim-create">create world</button>
         <label>restitution <input data-sim-busy id="sim-restitution" type="number" step="any" value="0.9" min="0.01" max="1" style="width:70px" title="Newton restitution in (0,1] — 1 perfectly elastic"></label>
         <label><input data-sim-busy id="sim-ground" type="checkbox" checked> ground plane z=0</label>
+        <label title="ground plane Coulomb friction — exact impulse-domain stick/slip at impacts; 0 frictionless">plane &mu; <input data-sim-busy id="sim-plane-friction" type="number" step="any" value="0" min="0" style="width:60px"></label>
         <span id="sim-world-label">no world</span>
       </div>
       <div class="row">
@@ -121,6 +123,7 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
         <input data-sim-busy id="sim-pos" value="0,0,100" title="position x,y,z" style="width:110px">
         <input data-sim-busy id="sim-vel" value="5,0,0" title="velocity x,y,z" style="width:90px">
         <input data-sim-busy id="sim-avel" value="0,0,3" title="angular velocity rad/s" style="width:90px">
+        <input data-sim-busy id="sim-mesh-friction" type="number" step="any" value="0" min="0" title="body Coulomb friction — exact impulse-domain at impacts; 0 frictionless" style="width:60px">
         <label title="convex mesh contact — hull verified exact at creation, non-convex honestly refused"><input data-sim-busy id="sim-mesh-collide" type="checkbox" checked> collide</label>
         <button data-sim-busy id="sim-add-body">add body</button>
       </div>
@@ -129,6 +132,7 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
         <input data-sim-busy id="sim-sphere-radius" type="number" step="any" value="8" title="sphere radius mm" style="width:70px">
         <input data-sim-busy id="sim-sphere-pos" value="0,0,60" title="sphere position x,y,z" style="width:110px">
         <input data-sim-busy id="sim-sphere-vel" value="0,0,0" title="sphere velocity x,y,z" style="width:90px">
+        <input data-sim-busy id="sim-sphere-friction" type="number" step="any" value="0" min="0" title="sphere Coulomb friction — exact impulse-domain at impacts; 0 frictionless" style="width:60px">
         <button data-sim-busy id="sim-add-sphere">add collision sphere</button>
         <span class="dim">spheres bounce exactly — watch them fall, collide, and rest</span>
       </div>
@@ -186,7 +190,7 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
         method: 'POST',
         body: JSON.stringify({
           restitution,
-          groundPlane: ground ? { point: [0, 0, 0], normal: [0, 0, 1] } : undefined,
+          groundPlane: ground ? { point: [0, 0, 0], normal: [0, 0, 1], friction: Number(container.querySelector('#sim-plane-friction')?.value) || 0 } : undefined,
         }),
       });
       ui.worldId = w.id;
@@ -214,6 +218,7 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
           velocity: parseVec('#sim-vel'),
           angularVelocity: parseVec('#sim-avel'),
           collisionShape: meshFilePath && container.querySelector('#sim-mesh-collide')?.checked ? { kind: 'mesh' } : undefined,
+          friction: Number(container.querySelector('#sim-mesh-friction')?.value) || 0,
         }),
       });
       setOutput({ added: body.id, mass: body.mass, meshDerived: body.meshDerived, inertiaBody: body.inertiaBody });
@@ -236,6 +241,7 @@ export function renderSimulationHub(container, { state, api, onRefresh }) {
           position: parseVec('#sim-sphere-pos'),
           velocity: parseVec('#sim-sphere-vel'),
           angularVelocity: [0, 0, 0],
+          friction: Number(container.querySelector('#sim-sphere-friction')?.value) || 0,
         }),
       });
       setOutput({ added: body.id, mass: body.mass, inertiaBody: body.inertiaBody, sphere: 'exact analytic collision shape — wireframe tessellation disclosed' });

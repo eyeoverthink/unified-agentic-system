@@ -319,6 +319,55 @@ async function main() {
     if (smState.positionalCorrections !== 0) throw new Error('correction fired in an exact sphere-mesh impact');
     done('sphere-mesh elastic collision bit-exact through the wire — both velocities exact vs the 1D analytic solution, correction never fired');
 
+    // friction through the wire — exact impulse-domain Coulomb (milestone 74).
+    // stick regime, hand-derived anchors: sphere m=2 r=1, vx=1 vz=-10, mu=1, e=1 →
+    // rolling emerges: vx' = wy' = 5/7 exactly, vz' = +10 (contact-point velocity zeroed,
+    // NOT center velocity — the ball rolls). zero-gravity so post-impact flight is clean.
+    const frWorld = await api('/api/simulation/worlds', { restitution: 1, gravity: [0, 0, 0], groundPlane: { point: [0, 0, 0], normal: [0, 0, 1], friction: 1 } });
+    await api('/api/simulation/bodies', {
+      worldId: frWorld.id, mass: 2, collisionShape: { kind: 'sphere', radius: 1 }, friction: 1,
+      position: [0, 0, 11], velocity: [1, 0, -10], angularVelocity: [0, 0, 0], label: 'rolling ball',
+    });
+    await api('/api/simulation/step', { worldId: frWorld.id, dt: 0.1, steps: 15 });
+    const frState = await api('/api/simulation/state', { worldId: frWorld.id });
+    if (frState.contactEvents < 1) throw new Error('friction impact never fired through the wire');
+    const frBall = frState.bodies[0];
+    if (frBall.velocity[0] !== 5 / 7) throw new Error(`stick rolling velocity inexact: ${frBall.velocity[0]} vs hand-derived ${5 / 7}`);
+    if (frBall.velocity[2] !== 10) throw new Error(`normal restitution inexact under friction: ${frBall.velocity[2]}`);
+    if (Math.abs(frBall.angularVelocity[1] - 5 / 7) > 1e-14) throw new Error(`stick spin outside machine epsilon: ${frBall.angularVelocity[1]}`);
+    if (Math.abs(frBall.velocity[0] - frBall.angularVelocity[1]) > 1e-14) throw new Error('the rolling constraint itself violated — contact-point velocity not zeroed');
+    if (frBall.friction !== 1) throw new Error('friction property not honestly exposed in state');
+    done('friction stick exact through the wire — rolling constraint emerged (vx = wy = 5/7 bit-exact/machine-epsilon), spin coupled, friction property exposed');
+
+    // slip regime through the wire — center vx' = 98 exactly (contact point 93), spin wy' = 5 exactly
+    const slWorld = await api('/api/simulation/worlds', { restitution: 1, gravity: [0, 0, 0], groundPlane: { point: [0, 0, 0], normal: [0, 0, 1], friction: 0.1 } });
+    await api('/api/simulation/bodies', {
+      worldId: slWorld.id, mass: 2, collisionShape: { kind: 'sphere', radius: 1 }, friction: 0.1,
+      position: [0, 0, 11], velocity: [100, 0, -10], angularVelocity: [0, 0, 0], label: 'slipping ball',
+    });
+    await api('/api/simulation/step', { worldId: slWorld.id, dt: 0.1, steps: 11 });
+    const slState = await api('/api/simulation/state', { worldId: slWorld.id });
+    const slBall = slState.bodies[0];
+    if (slBall.velocity[0] !== 98) throw new Error(`slip center velocity inexact: ${slBall.velocity[0]} vs hand-derived 98`);
+    if (slBall.angularVelocity[1] !== 5) throw new Error(`slip spin inexact: ${slBall.angularVelocity[1]} vs hand-derived 5`);
+    done('friction slip exact through the wire — center velocity 98 and spin 5 bit-exact vs hand-derived anchors');
+
+    // friction byte-determinism through the export route
+    const mkFrTwin = async () => {
+      const w = await api('/api/simulation/worlds', { restitution: 0.9, gravity: [0, 0, -9.81], groundPlane: { point: [0, 0, 0], normal: [0, 0, 1], friction: 0.7 } });
+      await api('/api/simulation/bodies', {
+        worldId: w.id, mass: 2, collisionShape: { kind: 'sphere', radius: 1 }, friction: 0.7,
+        position: [0, 0, 15], velocity: [4, 1, -2], angularVelocity: [0, 0, 0],
+      });
+      return w.id;
+    };
+    const ftA = await mkFrTwin();
+    const ftB = await mkFrTwin();
+    const feA = await api('/api/simulation/export', { worldId: ftA, dt: 0.05, steps: 100 });
+    const feB = await api('/api/simulation/export', { worldId: ftB, dt: 0.05, steps: 100 });
+    if (feA.sha256 !== feB.sha256) throw new Error('friction trajectories diverged — determinism broken');
+    done(`friction byte-determinism through the export route — identical sha256 (${feA.sha256.slice(0, 16)}) with stick/slip events`);
+
     // honest refusals through the wire
     const expectRefusal = async (pathName, body, pattern, label) => {
       const res = await fetch(`http://127.0.0.1:${port}${pathName}`, {

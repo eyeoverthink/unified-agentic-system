@@ -1,11 +1,12 @@
 // Simulation engine — worlds of free rigid bodies, fixed-step deterministic.
-// Honest boundary: sphere contact exact (closed-form TOI events, frictionless); no mesh contact, no friction, no constraints.
+// Honest boundary: sphere + convex-mesh contact exact across all shape pairs (closed-form TOI events); impulse-domain Coulomb friction exact (opt-in, impact-domain only — no sustained-contact force); no constraints; non-convex meshes refused.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { createBody, stepBody, angularMomentum, kineticEnergy, serializeBody, omegaFromMomentum, quatRotate } from './dynamics.js';
 import { sphereSphereToi, spherePlaneToi, sphereSphereImpulse, spherePlaneImpulse, solidSphereInertia, tessellateSphere } from './collision.js';
 import { extractConvex, meshToi, meshPlaneToi, contactFeatures, meshImpulse, meshPlaneImpulse, poseHull, sphereMeshToi } from './meshcontact.js';
+import { mixFriction } from './friction.js';
 import { massProperties, parseStl, parseObj, objToTriangles } from '../fabrication/mesh.js';
 
 const MAX_BODIES = 64;
@@ -79,25 +80,28 @@ export class SimulationEngine {
         && Math.hypot(...groundPlane.normal) > 0;
       if (!ok) throw new Error('groundPlane needs finite point + nonzero normal — it is static infinite-mass geometry, the only kind the event model supports');
       const m = Math.hypot(...groundPlane.normal);
-      groundPlane = { point: [...groundPlane.point], normal: groundPlane.normal.map((v) => v / m) };
+      const planeFriction = groundPlane.friction ?? 0;
+      if (!Number.isFinite(planeFriction) || planeFriction < 0) throw new Error('groundPlane.friction must be a non-negative finite coefficient');
+      groundPlane = { point: [...groundPlane.point], normal: groundPlane.normal.map((v) => v / m), friction: planeFriction };
     }
     const id = newId('sim');
     const world = { id, gravity: [...gravity], restitution, groundPlane, bodies: new Map(), time: 0, steps: 0, contactEvents: 0 };
     this.worlds.set(id, world);
     this.ledger?.append('simulation.createWorld', { id, gravity }, actor);
-    return { id, gravity: world.gravity, boundary: 'sphere contact exact (closed-form TOI events, frictionless); no mesh contact, friction, or constraints; fixed-step byte-deterministic; momentum conserved structurally, energy drift honestly measured' };
+    return { id, gravity: world.gravity, boundary: 'sphere + convex-mesh contact exact across all shape pairs (closed-form TOI events); impulse-domain Coulomb friction exact when modeled in (default 0 — frictionless); no constraints; fixed-step byte-deterministic; momentum conserved structurally, energy drift honestly measured' };
   }
 
   /**
    * add a rigid body — either from explicit mass/inertia or from fabrication mesh triangles
    * (the m68 mass-properties coupling: exact geometry-derived inertia, density-scaled).
    */
-  addBody({ worldId, mass, inertiaBody = null, meshTriangles = null, meshFilePath = null, density = 1, position, velocity, orientation, angularVelocity, collisionShape = null, label = null, actor = 'operator' }) {
+  addBody({ worldId, mass, inertiaBody = null, meshTriangles = null, meshFilePath = null, density = 1, position, velocity, orientation, angularVelocity, collisionShape = null, friction = 0, label = null, actor = 'operator' }) {
     const world = this.#world(worldId);
     if (world.bodies.size >= MAX_BODIES) throw new Error(`world body cap (${MAX_BODIES}) — the seed is small on purpose`);
+    if (!Number.isFinite(friction) || friction < 0) throw new Error('friction must be a non-negative finite coefficient — Coulomb mu, exact in the impulse domain at contact events');
     if (collisionShape != null) {
       if (collisionShape.kind !== 'sphere' && collisionShape.kind !== 'mesh') {
-        throw new Error(`collision shape '${collisionShape.kind}' unsupported — 'sphere' or 'mesh' only; non-convex decomposition and sphere-mesh pairs are honestly out of the seed`);
+        throw new Error(`collision shape '${collisionShape.kind}' unsupported — 'sphere' or 'mesh' only; non-convex decomposition is honestly out of scope`);
       }
       if (collisionShape.kind === 'sphere') {
         if (!Number.isFinite(collisionShape.radius) || collisionShape.radius <= 0) throw new Error('sphere collision radius must be positive finite');
@@ -167,7 +171,7 @@ export class SimulationEngine {
     }
     const body = createBody({ mass: m, inertiaBody: ib, position, velocity, orientation, angularVelocity });
     const id = newId('body');
-    world.bodies.set(id, { id, label: label || id, renderMesh, collisionShape, ...body });
+    world.bodies.set(id, { id, label: label || id, renderMesh, collisionShape, friction, ...body });
     this.ledger?.append('simulation.addBody', { worldId, id, mass: m, meshDerived: Boolean(props) }, actor);
     return {
       id, label: label || id, mass: m, inertiaBody: body.inertiaBody,
@@ -304,10 +308,23 @@ export class SimulationEngine {
         const r = [reA.position[0] - reB.position[0], reA.position[1] - reB.position[1], reA.position[2] - reB.position[2]];
         const rm = Math.hypot(r[0], r[1], r[2]);
         const n = rm > 0 ? [r[0] / rm, r[1] / rm, r[2] / rm] : best.normal;
-        imp = sphereSphereImpulse(reA, reB, n, world.restitution);
+        const pairMu = mixFriction(reA.friction ?? 0, reB.friction ?? 0);
+        // friction needs rotational state — copies, never mutation of the world records;
+        // spheres are isotropic so inverse inertia is orientation-independent (exact by symmetry)
+        const impA = pairMu > 0 ? { ...reA, omega: omegaFromMomentum(reA), invInertiaWorld: worldInvInertia(reA) } : reA;
+        const impB = pairMu > 0 ? { ...reB, omega: omegaFromMomentum(reB), invInertiaWorld: worldInvInertia(reB) } : reB;
+        imp = sphereSphereImpulse(impA, impB, n, world.restitution, pairMu);
         if (imp) {
-          world.bodies.set(reA.id, { ...reA, velocity: [reA.velocity[0] + imp.dvA[0], reA.velocity[1] + imp.dvA[1], reA.velocity[2] + imp.dvA[2]] });
-          world.bodies.set(reB.id, { ...reB, velocity: [reB.velocity[0] + imp.dvB[0], reB.velocity[1] + imp.dvB[1], reB.velocity[2] + imp.dvB[2]] });
+          const nextA = { ...reA, velocity: [reA.velocity[0] + imp.dvA[0], reA.velocity[1] + imp.dvA[1], reA.velocity[2] + imp.dvA[2]] };
+          const nextB = { ...reB, velocity: [reB.velocity[0] + imp.dvB[0], reB.velocity[1] + imp.dvB[1], reB.velocity[2] + imp.dvB[2]] };
+          if (imp.dLA) {
+            nextA.angularMomentumWorld = [reA.angularMomentumWorld[0] + imp.dLA[0], reA.angularMomentumWorld[1] + imp.dLA[1], reA.angularMomentumWorld[2] + imp.dLA[2]];
+            nextB.angularMomentumWorld = [reB.angularMomentumWorld[0] + imp.dLB[0], reB.angularMomentumWorld[1] + imp.dLB[1], reB.angularMomentumWorld[2] + imp.dLB[2]];
+            nextA.angularVelocity = omegaFromMomentum(nextA);
+            nextB.angularVelocity = omegaFromMomentum(nextB);
+          }
+          world.bodies.set(reA.id, nextA);
+          world.bodies.set(reB.id, nextB);
         }
       } else if (best.kind === 'sphere-mesh') {
         // exact feature contact: normal oriented mesh -> sphere in the mesh-relative frame,
@@ -327,7 +344,7 @@ export class SimulationEngine {
         const invM = worldInvInertia(reM);
         const bodyS = { mass: reS.mass, position: reS.position, velocity: reS.velocity, omega: omegaS, invInertiaWorld: invS };
         const bodyM = { mass: reM.mass, position: reM.position, velocity: reM.velocity, omega: omegaM, invInertiaWorld: invM };
-        imp = meshImpulse(bodyS, bodyM, contactWorld, best.normal, world.restitution);
+        imp = meshImpulse(bodyS, bodyM, contactWorld, best.normal, world.restitution, mixFriction(reS.friction ?? 0, reM.friction ?? 0));
         if (imp) {
           const newLS = [reS.angularMomentumWorld[0] + imp.deltaLA[0], reS.angularMomentumWorld[1] + imp.deltaLA[1], reS.angularMomentumWorld[2] + imp.deltaLA[2]];
           const newLM = [reM.angularMomentumWorld[0] + imp.deltaLB[0], reM.angularMomentumWorld[1] + imp.deltaLB[1], reM.angularMomentumWorld[2] + imp.deltaLB[2]];
@@ -369,7 +386,7 @@ export class SimulationEngine {
             const invB = worldInvInertia(reB);
             const bodyAish = { mass: freshA.mass, position: freshA.position, velocity: freshA.velocity, omega: omegaA, invInertiaWorld: invA };
             const bodyBish = { mass: reB.mass, position: reB.position, velocity: reB.velocity, omega: omegaB, invInertiaWorld: invB };
-            imp = meshImpulse(bodyAish, bodyBish, feat.point, feat.normal, world.restitution);
+            imp = meshImpulse(bodyAish, bodyBish, feat.point, feat.normal, world.restitution, mixFriction(freshA.friction ?? 0, reB.friction ?? 0));
             if (imp) {
               const newLA = [freshA.angularMomentumWorld[0] + imp.deltaLA[0], freshA.angularMomentumWorld[1] + imp.deltaLA[1], freshA.angularMomentumWorld[2] + imp.deltaLA[2]];
               const newLB = [reB.angularMomentumWorld[0] + imp.deltaLB[0], reB.angularMomentumWorld[1] + imp.deltaLB[1], reB.angularMomentumWorld[2] + imp.deltaLB[2]];
@@ -415,7 +432,7 @@ export class SimulationEngine {
             const cy = touching.reduce((acc, p) => acc + p.v[1], 0) / touching.length;
             const cz = touching.reduce((acc, p) => acc + p.v[2], 0) / touching.length;
             const bodyAish = { mass: freshA.mass, position: freshA.position, velocity: freshA.velocity, omega: omegaA, invInertiaWorld: invA };
-            imp = meshPlaneImpulse(bodyAish, [cx, cy, cz], un, world.restitution);
+            imp = meshPlaneImpulse(bodyAish, [cx, cy, cz], un, world.restitution, mixFriction(freshA.friction ?? 0, world.groundPlane.friction ?? 0));
             if (imp) {
               const newLA = [freshA.angularMomentumWorld[0] + imp.deltaL[0], freshA.angularMomentumWorld[1] + imp.deltaL[1], freshA.angularMomentumWorld[2] + imp.deltaL[2]];
               const nextA = {
@@ -429,9 +446,16 @@ export class SimulationEngine {
           }
         }
       } else {
-        imp = spherePlaneImpulse(reA, world.groundPlane.normal, world.restitution);
+        const planeMu = mixFriction(reA.friction ?? 0, world.groundPlane.friction ?? 0);
+        const impBody = planeMu > 0 ? { ...reA, omega: omegaFromMomentum(reA), invInertiaWorld: worldInvInertia(reA) } : reA;
+        imp = spherePlaneImpulse(impBody, world.groundPlane.normal, world.restitution, planeMu);
         if (imp) {
-          world.bodies.set(reA.id, { ...reA, velocity: [reA.velocity[0] + imp.dv[0], reA.velocity[1] + imp.dv[1], reA.velocity[2] + imp.dv[2]] });
+          const nextA = { ...reA, velocity: [reA.velocity[0] + imp.dv[0], reA.velocity[1] + imp.dv[1], reA.velocity[2] + imp.dv[2]] };
+          if (imp.dL) {
+            nextA.angularMomentumWorld = [reA.angularMomentumWorld[0] + imp.dL[0], reA.angularMomentumWorld[1] + imp.dL[1], reA.angularMomentumWorld[2] + imp.dL[2]];
+            nextA.angularVelocity = omegaFromMomentum(nextA);
+          }
+          world.bodies.set(reA.id, nextA);
         }
       }
       // zero-TOI event without an impulse is degenerate (grazing tangency or resting contact —
@@ -539,7 +563,7 @@ export class SimulationEngine {
         id: body.id, label: body.label,
         position: [...body.position], velocity: [...body.velocity],
         orientation: [...body.orientation], angularVelocity: [...body.angularVelocity],
-        mass: body.mass,
+        mass: body.mass, friction: body.friction ?? 0,
         collisionShape: body.collisionShape?.kind === 'mesh'
           ? { kind: 'mesh', vertices: body.collisionShape.hull.vertices.length, faces: body.collisionShape.hull.faces.length, convexity: 'verified exact at creation' }
           : body.collisionShape ? { ...body.collisionShape } : null,
@@ -552,7 +576,7 @@ export class SimulationEngine {
     }
     return {
       worldId, time: world.time, steps: world.steps, gravity: [...world.gravity], bodies,
-      restitution: world.restitution, groundPlane: world.groundPlane ? { point: [...world.groundPlane.point], normal: [...world.groundPlane.normal] } : null,
+      restitution: world.restitution, groundPlane: world.groundPlane ? { point: [...world.groundPlane.point], normal: [...world.groundPlane.normal], friction: world.groundPlane.friction ?? 0 } : null,
       contactEvents: world.contactEvents, contactCapHits: world.contactCapHits || 0,
       positionalCorrections: world.positionalCorrections || 0,
     };
@@ -620,7 +644,7 @@ export class SimulationEngine {
 
   capabilities() {
     return {
-      boundary: 'sphere + convex-mesh contact — exact closed-form time-of-impact events (mesh-mesh TOI honestly numeric: fixed-iteration bisection on exact SAT predicates, bracket ~1e-14s disclosed; orientation frozen during scan, exact in non-rotating scenarios), frictionless impulse with restitution in (0,1] and full angular coupling (L += r x J exactly); non-convex meshes honestly refused, sphere-mesh contact exact since 73 (closed-form feature quadratics — face linear, edge/vertex quadratic, zero iteration), no friction, no constraints, no mesh-mesh positional correction; e=0 honestly refused',
+      boundary: 'sphere + convex-mesh contact — exact closed-form time-of-impact events (mesh-mesh TOI honestly numeric: fixed-iteration bisection on exact SAT predicates, bracket ~1e-14s disclosed; orientation frozen during scan, exact in non-rotating scenarios), frictionless impulse with restitution in (0,1] and full angular coupling (L += r x J exactly); non-convex meshes honestly refused, sphere-mesh contact exact since 73 (closed-form feature quadratics — face linear, edge/vertex quadratic, zero iteration), impulse-domain Coulomb friction exact since 74 (opt-in per body/plane, stick solved exactly through the 3x3 coupled system, slip closed-form with rotational normal-tangent coupling included, pair mixing sqrt disclosed; impact-domain only — no sustained-contact friction force), no constraints, no mesh-mesh positional correction; e=0 honestly refused',
       exactness: 'velocity Verlet translation exact vs the analytic parabola at machine epsilon; angular momentum conserved structurally (never integrated); symmetric-body rotation exact by closed-form exponential composition; asymmetric tumble honestly numeric with energy drift measured and disclosed',
       determinism: 'fixed-step IEEE-double in code-fixed evaluation order — byte-identical trajectories sha256-enforced across independent engines',
       massPropertiesCoupling: 'bodies derive exact inertia from fabrication mesh artifacts (milestone 68 closed-form polyhedral integration), full symmetric tensor with products of inertia first-class',

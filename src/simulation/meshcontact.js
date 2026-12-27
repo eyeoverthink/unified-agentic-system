@@ -15,13 +15,16 @@
 //   ROTATION DURING SCAN: the TOI scan freezes orientation at step-start (linear scan only);
 //     the orientation error inside one step is bounded by omega·dt and honestly disclosed.
 //     Non-rotating scenarios — the exactness test configurations — are exact end-to-end.
-//   RESPONSE: frictionless impulse at the contact point WITH full angular coupling —
+//   RESPONSE: impulse at the contact point WITH full angular coupling — frictionless by default,
+//     exact Coulomb stick/slip when friction is modeled in (friction.js, milestone 74) —
 //     angular momentum updates exactly (L += r × J), composing with the kernel's L-first
 //     architecture. Restitution e in (0,1]; e=0 refused as with spheres.
 //   FEATURES: deepest penetrating vertex against the most anti-parallel opposing face;
 //     symmetric multi-vertex contacts (box flat on plane) collapse to their centroid —
 //     which is exactly correct for the symmetric case, and the disclosed approximation
 //     otherwise. Edge-edge closest points are closed-form when no vertex penetrates.
+
+import { frictionalImpulse } from './friction.js';
 
 function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
 function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
@@ -328,11 +331,11 @@ function closestPointsOnSegments(p1, q1, p2, q2) {
 
 function clamp(x, lo, hi) { return x < lo ? lo : x > hi ? hi : x; }
 
-/** frictionless rigid contact impulse with full angular coupling — exact given contact
+/** rigid contact impulse with full angular coupling — exact given contact; frictionless fast path byte-compat, exact Coulomb when mu > 0
  *  geometry. Mutates nothing: returns the impulse vector and both angular momentum deltas.
  *  bodies: { mass, position, velocity, omega, invInertiaWorld } rows; invInertiaWorld is
  *  the 3x3 world-frame inverse inertia (flat 9, row-major). */
-export function meshImpulse(bodyA, bodyB, point, normal, restitution) {
+export function meshImpulse(bodyA, bodyB, point, normal, restitution, mu = 0) {
   const n = norm(normal);
   const rA = sub(point, bodyA.position);
   const rB = sub(point, bodyB.position);
@@ -340,6 +343,25 @@ export function meshImpulse(bodyA, bodyB, point, normal, restitution) {
   const vRel = sub(velAtPoint(bodyA, rA), velAtPoint(bodyB, rB));
   const vn = dot(vRel, n);
   if (vn >= 0) return null; // separating — no impulse
+  if (mu > 0) {
+    const vt = sub(vRel, scale(n, vn));
+    if (vt[0] !== 0 || vt[1] !== 0 || vt[2] !== 0) {
+      const res = frictionalImpulse(vRel, n, [
+        { mass: bodyA.mass, invInertiaWorld: bodyA.invInertiaWorld, r: rA },
+        { mass: bodyB.mass, invInertiaWorld: bodyB.invInertiaWorld, r: rB },
+      ], restitution, mu);
+      if (!res) return null;
+      const J = res.impulse;
+      return {
+        impulse: J,
+        deltaVelA: scale(J, 1 / bodyA.mass),
+        deltaVelB: scale(J, -1 / bodyB.mass),
+        deltaLA: cross(rA, J),
+        deltaLB: scale(cross(rB, J), -1),
+        friction: res.stick ? 'stick' : 'slip',
+      };
+    }
+  }
   const angularTerm = (body, r) => {
     const rn = cross(r, n);
     const iw = matVec(body.invInertiaWorld, rn);
@@ -358,14 +380,30 @@ export function meshImpulse(bodyA, bodyB, point, normal, restitution) {
   };
 }
 
-/** frictionless impulse against a static infinite-mass plane — the degenerate meshImpulse
+/** impulse against a static infinite-mass plane (frictionless fast path / exact Coulomb) — the degenerate meshImpulse
  *  with 1/mB = 0 and no plane response. exact given the contact geometry. */
-export function meshPlaneImpulse(body, point, planeNormal, restitution) {
+export function meshPlaneImpulse(body, point, planeNormal, restitution, mu = 0) {
   const n = norm(planeNormal);
   const r = sub(point, body.position);
   const velAtPoint = add(body.velocity, cross(body.omega, r));
   const vn = dot(velAtPoint, n);
   if (vn >= 0) return null; // separating
+  if (mu > 0) {
+    const vt = sub(velAtPoint, scale(n, vn));
+    if (vt[0] !== 0 || vt[1] !== 0 || vt[2] !== 0) {
+      const res = frictionalImpulse(velAtPoint, n, [
+        { mass: body.mass, invInertiaWorld: body.invInertiaWorld, r },
+      ], restitution, mu);
+      if (!res) return null;
+      const J = res.impulse;
+      return {
+        impulse: J,
+        deltaVel: scale(J, 1 / body.mass),
+        deltaL: cross(r, J),
+        friction: res.stick ? 'stick' : 'slip',
+      };
+    }
+  }
   const rn = cross(r, n);
   const iw = matVec(body.invInertiaWorld, rn);
   const kn = 1 / body.mass + dot(n, cross(iw, r));

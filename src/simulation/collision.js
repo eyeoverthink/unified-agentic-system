@@ -1,20 +1,24 @@
 // collision.js — exact time-of-impact contact kernel for the simulation lane.
 //
 // Exactness frame, honestly declared up front:
-//   SHAPES: spheres only. A sphere is rotation-invariant, so frictionless contact never
-//     couples to rotation — the rotational exactness frame of the dynamics kernel is untouched.
-//     Mesh/mesh and mesh/sphere contact is honestly unsupported (GJK/EPA is research, not a seed).
+//   SHAPES: spheres. Frictionless contact never couples to rotation — but milestone-74
+//     friction does: a sphere spins from tangential impact exactly (isotropic inertia,
+//     orientation-independent inverse — exact by spherical symmetry).
+//     Mesh contact lives in meshcontact.js since milestones 72-73.
 //   MOTION: in uniform gravity, sphere-sphere RELATIVE acceleration is exactly zero (both bodies
 //     share g), so the time of impact is a quadratic in t with zero constant-order error —
 //     closed form. Sphere-plane motion along the plane normal is accelerated, but still exactly
 //     quadratic. Both TOIs are solved in closed form, never iterated.
-//   RESPONSE: frictionless impulse along the contact normal, Newton restitution e in (0,1].
+//   RESPONSE: impulse along the contact normal, Newton restitution e in (0,1]; Coulomb
+//     friction in the impulse domain when modeled in (friction.js — exact stick/slip).
 //     e=0 is the resting-contact problem (persistent contact needs a solver, not events) and
-//     is honestly refused. Tangential velocity is exactly preserved — no friction exists here.
+//     is honestly refused. Without friction tangential velocity is exactly preserved.
 //   ZENO: a bouncing ball at rest is an infinite event series in finite time. The event cap
 //     is the honest boundary — impact scenarios are exact, resting contact is future work.
 //   DETERMINISM: event ordering is total — earliest TOI, ties broken by deterministic pair
 //     ordering — so the event sequence is a pure function of initial state. Byte-deterministic.
+
+import { frictionalImpulse } from './friction.js';
 
 /** solve a t^2 + b t + c = 0 for the smallest root in (0, tMax]; null when none. */
 function earliestPositiveRoot(a, b, c, tMax) {
@@ -85,10 +89,60 @@ function normalizeOr(v, fallback) {
 }
 
 /**
- * frictionless impulse pair for two spheres at contact — equal and opposite along the normal.
- * returns the velocity deltas as exact pairs: [dvA, dvB] with j = -(1+e) vn / (1/ma + 1/mb).
+ * impulse pair for two spheres at contact — equal and opposite along the normal when
+ * frictionless; the exact Coulomb extension when mu > 0 (milestone 74).
+ * BIT-COMPAT STRATIFICATION: mu = 0 (or exactly normal incidence) takes the original
+ * scalar path byte-for-byte — every pre-friction exactness proof is untouched.
+ * The friction path uses contact-point velocities (rotation couples: a sphere CAN spin
+ * from tangential impact) and returns angular deltas alongside linear ones.
+ * bodies carry omega + invInertiaWorld when friction is modeled (isotropic for spheres:
+ * invInertiaWorld is orientation-independent — exact by spherical symmetry).
  */
-export function sphereSphereImpulse(a, b, normal, restitution) {
+export function sphereSphereImpulse(a, b, normal, restitution, mu = 0) {
+  if (mu > 0) {
+    const ra = a.collisionShape.radius;
+    const rb = b.collisionShape.radius;
+    // contact offsets: contact point at the sphere surfaces along the line of centers
+    const rA = [-normal[0] * ra, -normal[1] * ra, -normal[2] * ra];
+    const rB = [normal[0] * rb, normal[1] * rb, normal[2] * rb];
+    const velAt = (body, r) => {
+      const wcr = [
+        body.omega[1] * r[2] - body.omega[2] * r[1],
+        body.omega[2] * r[0] - body.omega[0] * r[2],
+        body.omega[0] * r[1] - body.omega[1] * r[0],
+      ];
+      return [body.velocity[0] + wcr[0], body.velocity[1] + wcr[1], body.velocity[2] + wcr[2]];
+    };
+    const vA = velAt(a, rA);
+    const vB = velAt(b, rB);
+    const vRel = [vA[0] - vB[0], vA[1] - vB[1], vA[2] - vB[2]];
+    const vnC = vRel[0] * normal[0] + vRel[1] * normal[1] + vRel[2] * normal[2];
+    const vt = [vRel[0] - vnC * normal[0], vRel[1] - vnC * normal[1], vRel[2] - vnC * normal[2]];
+    if (vt[0] !== 0 || vt[1] !== 0 || vt[2] !== 0) {
+      const res = frictionalImpulse(vRel, normal, [
+        { mass: a.mass, invInertiaWorld: a.invInertiaWorld, r: rA },
+        { mass: b.mass, invInertiaWorld: b.invInertiaWorld, r: rB },
+      ], restitution, mu);
+      if (!res) return null;
+      const J = res.impulse;
+      return {
+        dvA: [J[0] / a.mass, J[1] / a.mass, J[2] / a.mass],
+        dvB: [-J[0] / b.mass, -J[1] / b.mass, -J[2] / b.mass],
+        dLA: [
+          rA[1] * J[2] - rA[2] * J[1],
+          rA[2] * J[0] - rA[0] * J[2],
+          rA[0] * J[1] - rA[1] * J[0],
+        ],
+        dLB: [
+          -(rB[1] * J[2] - rB[2] * J[1]),
+          -(rB[2] * J[0] - rB[0] * J[2]),
+          -(rB[0] * J[1] - rB[1] * J[0]),
+        ],
+        impulse: Math.hypot(J[0], J[1], J[2]),
+        friction: res.stick ? 'stick' : 'slip',
+      };
+    }
+  }
   const vn = (a.velocity[0] - b.velocity[0]) * normal[0]
     + (a.velocity[1] - b.velocity[1]) * normal[1]
     + (a.velocity[2] - b.velocity[2]) * normal[2];
@@ -101,8 +155,37 @@ export function sphereSphereImpulse(a, b, normal, restitution) {
   };
 }
 
-/** frictionless impulse for a sphere against a static plane — reflection scaled by restitution. */
-export function spherePlaneImpulse(body, normal, restitution) {
+/** impulse for a sphere against a static plane — reflection scaled by restitution;
+ *  exact Coulomb stick/slip when mu > 0 (sphere spins from oblique impact exactly). */
+export function spherePlaneImpulse(body, normal, restitution, mu = 0) {
+  if (mu > 0) {
+    const r = [-normal[0] * body.collisionShape.radius, -normal[1] * body.collisionShape.radius, -normal[2] * body.collisionShape.radius];
+    const wcr = [
+      body.omega[1] * r[2] - body.omega[2] * r[1],
+      body.omega[2] * r[0] - body.omega[0] * r[2],
+      body.omega[0] * r[1] - body.omega[1] * r[0],
+    ];
+    const vRel = [body.velocity[0] + wcr[0], body.velocity[1] + wcr[1], body.velocity[2] + wcr[2]];
+    const vnC = vRel[0] * normal[0] + vRel[1] * normal[1] + vRel[2] * normal[2];
+    const vt = [vRel[0] - vnC * normal[0], vRel[1] - vnC * normal[1], vRel[2] - vnC * normal[2]];
+    if (vt[0] !== 0 || vt[1] !== 0 || vt[2] !== 0) {
+      const res = frictionalImpulse(vRel, normal, [
+        { mass: body.mass, invInertiaWorld: body.invInertiaWorld, r },
+      ], restitution, mu);
+      if (!res) return null;
+      const J = res.impulse;
+      return {
+        dv: [J[0] / body.mass, J[1] / body.mass, J[2] / body.mass],
+        dL: [
+          r[1] * J[2] - r[2] * J[1],
+          r[2] * J[0] - r[0] * J[2],
+          r[0] * J[1] - r[1] * J[0],
+        ],
+        impulse: Math.hypot(J[0], J[1], J[2]),
+        friction: res.stick ? 'stick' : 'slip',
+      };
+    }
+  }
   const vn = body.velocity[0] * normal[0] + body.velocity[1] * normal[1] + body.velocity[2] * normal[2];
   if (vn >= 0) return null;
   const k = -(1 + restitution) * vn;

@@ -5,7 +5,7 @@ export function registerSimulationTools(registry, { simulation }) {
 
   reg({
     name: 'simulation_create_world',
-    description: 'Create a rigid-body simulation world with uniform gravity (default earth-standard [0,0,-9.81]). Contact: spheres collide exactly — closed-form time-of-impact events (zero iteration), frictionless impulse with restitution in (0,1]; e=0 honestly refused (resting contact is solver work). Honest boundary: no mesh contact, no friction, no constraints, Zeno cap on resting bounces; fixed-step byte-deterministic; angular momentum conserved structurally (never integrated), energy drift honestly measured; worlds are in-memory for the seed.',
+    description: 'Create a rigid-body simulation world with uniform gravity (default earth-standard [0,0,-9.81]). Contact: all shape pairs collide exactly — closed-form time-of-impact events (spheres zero-iteration, mesh-mesh SAT bisection honestly numeric), restitution in (0,1]; e=0 honestly refused (resting contact is solver work). Friction: exact impulse-domain Coulomb when modeled in (friction on bodies/plane, default 0) — stick solved exactly, slip closed-form; impact-domain only, no sustained-contact force. Honest boundary: non-convex meshes refused, no constraints, Zeno cap on resting bounces; fixed-step byte-deterministic; angular momentum conserved structurally (never integrated), energy drift honestly measured; worlds are in-memory for the seed.',
     params: {
       type: 'object',
       properties: {
@@ -31,6 +31,7 @@ export function registerSimulationTools(registry, { simulation }) {
         position: { type: 'array', items: { type: 'number' } },
         velocity: { type: 'array', items: { type: 'number' } },
         orientation: { type: 'array', items: { type: 'number' } },
+        friction: { type: 'number', description: 'Coulomb coefficient — exact impulse-domain friction at contact events (default 0 frictionless); pair mixing is sqrt, disclosed' },
         angularVelocity: { type: 'array', items: { type: 'number' } },
         collisionShape: { type: 'object', description: "optional {kind:'sphere', radius} or {kind:'mesh'} (requires meshTriangles/meshFilePath; convex hull verified exact, non-convex honestly refused; sphere-mesh contact exact (closed-form feature quadratics)). Solid-sphere inertia derived exact when mass given without inertiaBody" },
         label: { type: 'string' },

@@ -1,11 +1,31 @@
-# Simulation Lane — rigid-body dynamics kernel (milestone 69 seed, contact since 71, mesh contact since 72-73)
+# Simulation Lane — rigid-body dynamics kernel (milestone 69 seed, contact since 71, mesh contact since 72-73, friction since 74)
 
-> Honest boundary: **spheres + convex polyhedra, all pairs exact** — sphere-sphere,
-> sphere-plane, sphere-mesh, mesh-mesh, mesh-plane all resolve at exact event times,
-> frictionless impulse with full angular coupling. Non-convex meshes honestly refused
-> (decomposition future work), no friction, no constraints, no mesh-mesh positional
-> correction. Worlds are in-memory; persistence is a later milestone.
+> Honest boundary: **spheres + convex polyhedra, all pairs exact** — every shape pair
+> resolves at exact event times, impulse with full angular coupling, exact impulse-domain
+> Coulomb friction when modeled in (opt-in per body/plane, default frictionless).
+> Non-convex meshes honestly refused (decomposition future work), no constraints,
+> no sustained-contact friction force (impulse model — resting solver future),
+> no mesh-mesh positional correction. Worlds are in-memory; persistence is a later milestone.
 > Visualization is wireframe-only — real mesh edges posed by real server state.
+
+## Coulomb friction (milestone 74) — exact stick/slip in the impulse domain
+
+Contact is instantaneous in the event model, so friction acts at impact events exactly —
+never as a sustained force. What exists is exact for what it models: oblique impacts,
+spin-surface coupling (the superball class), stick/slip transitions.
+- **stick** solved exactly: the 3x3 effective-mass system K J = v' - v in closed cofactor
+  form, K carrying full rotational coupling of both bodies. Target exact: tangential
+  contact velocity zero, normal velocity -e vn. Accepted inside the Coulomb cone |jt| <= mu jn.
+- **slip** closed-form: direction fixed opposite pre-impact slip (disclosed modeling choice),
+  the coupled scalar solve keeps the rotational normal-tangent coupling term exactly —
+  engines that drop it are approximate; this kernel is not.
+- **the rolling constraint emerges**: stick zeroes the CONTACT-POINT velocity, not the
+  center velocity — spheres and crates roll after oblique stick impacts, verified bit-exact
+  against hand-derived closed-form anchors (5/7, 98/5, 10/7, 4.8 families).
+- **bit-compat stratification**: mu = 0 or exact normal incidence takes the pre-friction
+  scalar path byte-for-byte — every pre-friction exactness proof untouched.
+- **mixing** sqrt(muA muB) — disclosed, not derived (no physical theory governs mixing).
+- energy honesty: friction dissipates, never creates — verified.
 
 ## Sphere-mesh contact (milestone 73) — exact feature quadratics, the pass-through hole closed
 

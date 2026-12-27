@@ -640,3 +640,159 @@ test('RUB-SIM-05 — sphere-mesh contact closure: exact feature quadratics, elas
 
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+
+test('RUB-SIM-06: exact impulse-domain Coulomb friction — stick/slip closed-form vs hand-derived anchors, rolling emergence, spin coupling, bit-compat preserved', async () => {
+  const { SimulationEngine } = await import('../src/simulation/engine.js');
+  const { contactMassMatrix, mixFriction } = await import('../src/simulation/friction.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'simfric-test-'));
+
+  // 1. the contact mass matrix of a sphere directly above its contact point is exactly diagonal
+  //    (hand-derived: diag(7/2m, 7/2m, 1/m) for solid sphere I = 2mr^2/5) — the exactness foundation
+  {
+    const m = 2, r = 1;
+    const I = (2 * m * r * r) / 5;
+    const K = contactMassMatrix([{ mass: m, invInertiaWorld: [1 / I, 0, 0, 0, 1 / I, 0, 0, 0, 1 / I], r: [0, 0, -r] }]);
+    assert.strictEqual(K[0], 1.75, 'Kxx exact');
+    assert.strictEqual(K[4], 1.75, 'Kyy exact');
+    assert.strictEqual(K[8], 0.5, 'Kzz exact');
+    assert.ok(K[1] === 0 && K[2] === 0 && K[3] === 0 && K[5] === 0 && K[6] === 0 && K[7] === 0, 'off-diagonal exactly zero');
+  }
+
+  // 2. STICK regime — oblique impact, high friction: the rolling constraint emerges exactly.
+  //    hand solve: Jx = -4/7, vx' = wy' = 5/7 (contact-point velocity zeroed exactly, NOT center
+  //    velocity — the ball rolls). verified bitwise where the arithmetic path is exact.
+  {
+    const eng = new SimulationEngine({ home: path.join(home, 'stick') });
+    const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1], friction: 1 } });
+    eng.addBody({ worldId: w.id, mass: 2, position: [0, 0, 11], velocity: [1, 0, -10], angularVelocity: [0, 0, 0], collisionShape: { kind: 'sphere', radius: 1 }, friction: 1 });
+    eng.step({ worldId: w.id, dt: 0.1, steps: 15 });
+    const body = eng.state({ worldId: w.id }).bodies[0];
+    assert.strictEqual(body.velocity[0], 5 / 7, 'stick rolling velocity bit-exact vs hand-derived 5/7');
+    assert.strictEqual(body.velocity[2], 10, 'normal restitution exact');
+    assert.ok(Math.abs(body.angularVelocity[1] - 5 / 7) < 1e-14, 'spin matches rolling constraint at machine epsilon');
+    assert.ok(Math.abs(body.velocity[0] - body.angularVelocity[1]) < 1e-14, 'vx = wy — the rolling constraint itself');
+  }
+
+  // 3. SLIP regime — fast tangential, low friction: slip impulse magnitude exactly mu.jn.
+  //    hand solve: jn = 40 exact, Jx = -4 exact, center vx' = 98 exactly (contact point 93 —
+  //    center vs contact-point velocity honestly distinguished), spin wy' = 5 exactly.
+  {
+    const eng = new SimulationEngine({ home: path.join(home, 'slip') });
+    const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1], friction: 0.1 } });
+    eng.addBody({ worldId: w.id, mass: 2, position: [0, 0, 11], velocity: [100, 0, -10], angularVelocity: [0, 0, 0], collisionShape: { kind: 'sphere', radius: 1 }, friction: 0.1 });
+    eng.step({ worldId: w.id, dt: 0.1, steps: 11 });
+    const body = eng.state({ worldId: w.id }).bodies[0];
+    assert.strictEqual(body.velocity[0], 98, 'slip center velocity bit-exact vs hand-derived 98');
+    assert.strictEqual(body.velocity[2], 10, 'normal restitution exact in slip');
+    assert.strictEqual(body.angularVelocity[1], 5, 'slip spin bit-exact vs hand-derived 5');
+  }
+
+  // 4. SUPERBALL — backspin converts to forward motion exactly. hand solve: Jx = 20/7,
+  //    vx' = wy' = 10/7 — spin-to-translation coupling through friction, bit-exact.
+  {
+    const eng = new SimulationEngine({ home: path.join(home, 'superball') });
+    const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1], friction: 1 } });
+    eng.addBody({ worldId: w.id, mass: 2, position: [0, 0, 11], velocity: [0, 0, -10], angularVelocity: [0, 5, 0], collisionShape: { kind: 'sphere', radius: 1 }, friction: 1 });
+    eng.step({ worldId: w.id, dt: 0.1, steps: 12 });
+    const body = eng.state({ worldId: w.id }).bodies[0];
+    assert.strictEqual(body.velocity[0], 10 / 7, 'superball forward conversion bit-exact vs hand-derived 10/7');
+    assert.ok(Math.abs(body.angularVelocity[1] - 10 / 7) < 1e-13, 'superball spin residual matches at machine epsilon');
+    assert.strictEqual(body.velocity[2], 10, 'normal restitution exact');
+  }
+
+  // 5. friction DISSIPATES in both regimes — energy honesty: stick kills the slip-mode energy,
+  //    never creates
+  {
+    const eng = new SimulationEngine({ home: path.join(home, 'energy') });
+    const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1], friction: 1 } });
+    eng.addBody({ worldId: w.id, mass: 2, position: [0, 0, 11], velocity: [1, 0, -10], angularVelocity: [0, 0, 0], collisionShape: { kind: 'sphere', radius: 1 }, friction: 1 });
+    const world = eng.worlds.get(w.id);
+    const keOf = () => {
+      const b = [...world.bodies.values()][0];
+      const lin = 0.5 * b.mass * (b.velocity[0] ** 2 + b.velocity[1] ** 2 + b.velocity[2] ** 2);
+      const I = (2 * b.mass * 1 * 1) / 5;
+      const wv = b.angularVelocity;
+      return lin + 0.5 * I * (wv[0] ** 2 + wv[1] ** 2 + wv[2] ** 2);
+    };
+    const ke0 = keOf();
+    eng.step({ worldId: w.id, dt: 0.1, steps: 15 });
+    const ke1 = keOf();
+    assert.ok(ke1 < ke0, 'stick dissipates exactly the slip-mode energy — never creates');
+    assert.ok(ke0 - ke1 < 1, 'dissipation bounded — e=1 keeps the bounce energy');
+  }
+
+  // 6. sphere-sphere friction: linear momentum bit-exact conserved (equal-opposite impulses),
+  //    spins emerge from oblique impact
+  {
+    const eng = new SimulationEngine({ home: path.join(home, 'ss') });
+    const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1 });
+    eng.addBody({ worldId: w.id, mass: 2, position: [0, 0, 0], velocity: [10, 3, 0], angularVelocity: [0, 0, 0], collisionShape: { kind: 'sphere', radius: 1 }, friction: 0.5, label: 'a' });
+    eng.addBody({ worldId: w.id, mass: 2, position: [10, 1, 0], velocity: [-10, 0, 0], angularVelocity: [0, 0, 0], collisionShape: { kind: 'sphere', radius: 1 }, friction: 0.5, label: 'b' });
+    eng.step({ worldId: w.id, dt: 0.1, steps: 10 });
+    const st = eng.state({ worldId: w.id });
+    const [a, b] = st.bodies;
+    assert.strictEqual(2 * a.velocity[0] + 2 * b.velocity[0], 0, 'x momentum bit-exact conserved with friction');
+    assert.strictEqual(2 * a.velocity[1] + 2 * b.velocity[1], 6, 'y momentum bit-exact conserved with friction');
+    assert.ok(st.contactEvents > 0, 'the impact fired');
+    assert.ok(a.angularVelocity.some((x) => x !== 0) || b.angularVelocity.some((x) => x !== 0), 'spins emerged through friction');
+  }
+
+  // 7. mesh friction — crate oblique drop sticks into rolling: vx' = wy' = 4.8 exactly
+  //    (hand solve: Jx = -25.6 inside cone mu.jn = 64 — symmetric flat contact, face-centroid application)
+  {
+    const { box } = await import('../src/fabrication/generate.js');
+    const tris = box({ width: 2, depth: 2, height: 2 });
+    const eng = new SimulationEngine({ home: path.join(home, 'mesh') });
+    const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1], friction: 0.8 } });
+    eng.addBody({ worldId: w.id, meshTriangles: tris, density: 1, position: [0, 0, 6], velocity: [8, 0, -5], angularVelocity: [0, 0, 0], collisionShape: { kind: 'mesh' }, friction: 0.8 });
+    eng.step({ worldId: w.id, dt: 0.1, steps: 12 });
+    const body = eng.state({ worldId: w.id }).bodies[0];
+    assert.ok(Math.abs(body.velocity[0] - 4.8) < 1e-12, 'crate stick rolling velocity machine-exact vs hand-derived 4.8');
+    assert.ok(Math.abs(body.angularVelocity[1] - 4.8) < 1e-12, 'crate spin matches rolling at machine epsilon');
+  }
+
+  // 8. BIT-COMPAT — the frictionless default untouched: byte-determinism intact, zero friction
+  //    everywhere reproduces the pre-friction arithmetic (the stratification proof)
+  {
+    const build = (eng) => {
+      const w = eng.createWorld({ gravity: [0, 0, -9.81], restitution: 0.8, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1] } });
+      eng.addBody({ worldId: w.id, mass: 1, position: [0, 0, 20], velocity: [0, 0, 0], angularVelocity: [0, 0, 0], collisionShape: { kind: 'sphere', radius: 1 } });
+      return w.id;
+    };
+    const engA = new SimulationEngine({ home: path.join(home, 'compat-a') });
+    const engB = new SimulationEngine({ home: path.join(home, 'compat-b') });
+    const eA = engA.exportTrajectory({ worldId: build(engA), dt: 0.05, steps: 100 });
+    const eB = engB.exportTrajectory({ worldId: build(engB), dt: 0.05, steps: 100 });
+    assert.strictEqual(eA.sha256, eB.sha256, 'byte-determinism holds');
+    const body = engA.state({ worldId: engA.worlds.keys().next().value }).bodies[0];
+    assert.strictEqual(body.friction, 0, 'friction defaults to zero — frictionless arithmetic untouched');
+    assert.ok(body.angularVelocity.every((x) => x === 0), 'frictionless bounce never spins');
+  }
+
+  // 9. validation honesty — negative friction refused; pair mixing is the disclosed geometric mean
+  {
+    const eng = new SimulationEngine({ home: path.join(home, 'validate') });
+    const w = eng.createWorld({ gravity: [0, 0, 0], restitution: 1 });
+    assert.throws(() => eng.addBody({ worldId: w.id, mass: 1, friction: -0.5, position: [0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }), /non-negative/, 'negative friction honestly refused');
+    assert.strictEqual(mixFriction(0.5, 0.5), 0.5, 'equal coefficients mix to themselves exactly');
+    assert.strictEqual(mixFriction(0, 1), 0, 'any frictionless surface zeroes the pair exactly');
+  }
+
+  // 10. the bowling-ball attractor — sliding-to-rolling transition through micro-impact friction:
+  //     a sliding ball on a frictional plane decelerates EXACTLY to the textbook rolling velocity
+  //     5/7 v0 (momentum conservation fixes the attractor, independent of restitution details),
+  //     then rolls without further deceleration — sustained tribology EMERGES from exact impacts,
+  //     never modeled as a force. the crown of the impulse-domain frame.
+  {
+    const eng = new SimulationEngine({ home: path.join(home, 'bowling') });
+    const w = eng.createWorld({ gravity: [0, 0, -9.81], restitution: 0.5, groundPlane: { point: [0, 0, 0], normal: [0, 0, 1], friction: 0.5 } });
+    eng.addBody({ worldId: w.id, mass: 2, position: [0, 0, 1.0001], velocity: [10, 0, 0], angularVelocity: [0, 0, 0], collisionShape: { kind: 'sphere', radius: 1 }, friction: 0.5 });
+    eng.step({ worldId: w.id, dt: 0.1, steps: 50 });
+    const body = eng.state({ worldId: w.id }).bodies[0];
+    assert.ok(Math.abs(body.velocity[0] - 50 / 7) < 1e-9, `sliding converges to the textbook rolling velocity 5/7 v0 — got ${body.velocity[0]}`);
+    assert.ok(Math.abs(body.velocity[0] - body.angularVelocity[1]) < 1e-9, 'the rolling constraint holds at the attractor');
+  }
+
+  fs.rmSync(home, { recursive: true, force: true });
+});

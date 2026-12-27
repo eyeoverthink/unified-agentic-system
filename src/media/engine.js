@@ -6,6 +6,7 @@ import { validateComfyGraph } from './comfyui.js';
 import { compileTxt2Img, verifyAgainstInventory } from './txt2img.js';
 import { compileImg2Img } from './img2img.js';
 import { compileTxt2Music, verifyMusicAgainstInventory } from './txt2music.js';
+import { compileTxt2Video, verifyVideoAgainstInventory } from './txt2video.js';
 
 export class MediaEngine {
   constructor({ store, assets, comfyui, ledger = null, bus = null }) {
@@ -199,6 +200,35 @@ export class MediaEngine {
   }
 
   /**
+   * Video intent-first generation (milestone 78): a prompt compiles into the canonical
+   * wan2.2 ti2v workflow exactly — umt5/wan encoder, SD3-shifted sampling, temporal VAE,
+   * fps-packed container output. The cost is honest: minutes-scale even warm on this
+   * hardware, disclosed everywhere rather than hidden.
+   */
+  async generateVideo({ prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, actor = 'operator' } = {}) {
+    const compiled = compileTxt2Video({ prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed });
+    let inventory = null;
+    try {
+      const info = await this.comfyui.objectInfo();
+      inventory = verifyVideoAgainstInventory({ unet: compiled.summary.unet, clip: compiled.summary.clip, vae: compiled.summary.vae }, info);
+      if (!inventory.ok) {
+        throw new Error(`server inventory refusal: ${inventory.problems.join('; ')}`);
+      }
+    } catch (e) {
+      if (e.message.startsWith('server inventory refusal')) throw e;
+      inventory = { ok: null, problems: [], note: 'server unreachable — inventory unverified; submission error will surface exactly' };
+    }
+    const saved = this.saveGraph({
+      name: `txt2video ${compiled.summary.width}x${compiled.summary.height}x${compiled.summary.frames}`,
+      graph: compiled.graph,
+      notes: `compiled from intent — seed ${compiled.summary.seed}, ${compiled.summary.frames} frames at ${compiled.summary.fps}fps (${compiled.summary.durationSeconds.toFixed(2)}s), ${compiled.summary.steps} steps`,
+      actor,
+    });
+    const submission = await this.generate({ graphId: saved.graph.id, actor });
+    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id };
+  }
+
+  /**
    * Submit a generation job to the configured ComfyUI server.
    * The graph is validated before submission; the job row is durable so outputs can be
    * collected later even if the IDE restarts.
@@ -273,14 +303,17 @@ export class MediaEngine {
     const collected = [];
     for (const [nodeId, out] of Object.entries(outputs)) {
       const files = [];
-      if (Array.isArray(out.images)) files.push(...out.images.map((f) => ({ ...f, kindHint: 'image' })));
+      // SaveVideo emits into the images array with video extensions and metadata.kind 'video' —
+      // the extension is the truth either way, never the array it arrived in.
+      if (Array.isArray(out.images)) files.push(...out.images.map((f) => ({ ...f, kindHint: /\.(mp4|webm|mov|mkv)$/i.test(f.filename) || f.metadata?.kind === 'video' ? 'video' : 'image' })));
       if (Array.isArray(out.gifs)) files.push(...out.gifs.map((f) => ({ ...f, kindHint: 'video' })));
       if (Array.isArray(out.audio)) files.push(...out.audio.map((f) => ({ ...f, kindHint: 'audio' })));
       for (const f of files) {
         const buf = await this.comfyui.viewFile({ filename: f.filename, subfolder: f.subfolder, type: f.type });
         const mime = f.kindHint === 'image'
           ? (/\.png$/i.test(f.filename) ? 'image/png' : /\.jpe?g$/i.test(f.filename) ? 'image/jpeg' : /\.webp$/i.test(f.filename) ? 'image/webp' : /\.gif$/i.test(f.filename) ? 'image/gif' : 'image/png')
-          : f.kindHint === 'video' ? 'video/mp4'
+          : f.kindHint === 'video'
+            ? (/\.webm$/i.test(f.filename) ? 'video/webm' : 'video/mp4')
             : (/\.flac$/i.test(f.filename) ? 'audio/flac' : /\.wav$/i.test(f.filename) ? 'audio/wav' : /\.ogg|\.opus$/i.test(f.filename) ? 'audio/ogg' : 'audio/mpeg');
         const { asset } = this.assets.register(buf, {
           mime,

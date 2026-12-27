@@ -17,6 +17,7 @@ Media Hub is the foundation of the creation lane: a hashed media asset registry,
 | Intent-first generation: prompt compiled to canonical txt2img workflow — pure function of parameters, byte-reproducible | Real | RUB-MEDIA-04 + verify-media UI proof |
 | img2img: registry asset + intent compiles to canonical img2img workflow — source content-addressed, upload real, dimensions follow source honestly | Real | RUB-MEDIA-05 + verify-media UI proof |
 | Creative loop: generated outputs feed back as img2img inputs, provenance chained across generations | Real | `verify:media --live` crown |
+| txt2video: prompt compiles to canonical wan2.2 ti2v workflow — sd3-shifted uni_pc sampling, temporal geometry exact, dimensions/duration oracle-verified, byte/bitstream-deterministic | Real | RUB-MEDIA-07 + `verify:media --live` crown |
 | Music generation: style tags + optional lyrics compile to canonical ACE-Step 1.5 workflow — dual-clip, aura-flow, sample-exact duration, byte-deterministic | Real | RUB-MEDIA-06 + `verify:media --live` crown |
 | Inventory verification: checkpoint/sampler checked against the server's own inventory, refusal honest, never substituted | Real | RUB-MEDIA-04 + UI refusal proof |
 | Live real generation: pixels dimension-exact, non-blank, byte-identical across same-seed generations | Real | `verify:media --live` crown |
@@ -57,6 +58,17 @@ The music lane gains generative creation: style tags (genre, instruments, mood) 
 - **Negative prompting is not part of the ace-step architecture** — honestly absent in music mode, not hidden.
 - Honestly absent: cover/repaint (upstream ComfyUI futures), reference-audio conditioning, lora loading.
 
+## Generate video — wan2.2 ti2v (milestone 78)
+
+The video lane gains generative creation: a prompt compiles into the canonical wan2.2 text/image-to-video workflow as a pure byte-reproducible function. The structure is the upstream template exactly, oracle-verified live — umt5xxl encoder loaded as type `wan`, ModelSamplingSD3 shift 8 between unet and sampler, `Wan22ImageToVideoLatent` with the optional `start_image` honestly absent for text-to-video, uni_pc/simple sampling at cfg 5, temporal-VAE decode, fps-packed mp4 output. Honest constraints:
+
+- **Cost is the headline honesty**: video diffusion is the most expensive generation class — minutes-scale even at minimal size (320x320x17 frames) on this GPU, tens of minutes at template scale. The UI says so; the caps reflect hardware truth.
+- **Geometry exactness**: width/height must be multiples of 32, frames must be 4n+1 — the temporal VAE structure constraints, validated exactly as the server validates. Duration is honestly `frames / fps`.
+- **Oracle verification dependency-free**: mp4 mvhd duration + tkhd dimensions parsed from raw bytes — no ffprobe dependency. Duration exactness holds to the millisecond-timescale quantization step, nothing looser.
+- **Determinism measured**: same seed reproduces across independent generations; if container metadata differs, the encoded bitstream (mdat payload) is the content truth — the documented image-metadata lesson applied, never silently weakened.
+- **Negative prompting applies** — video architectures use negative conditioning, unlike ace-step music.
+- Honestly absent: image-to-video start frames (the optional input is wired in the node, the compile path is future work), first-last-frame control, controlnet/inpaint video variants (wan2.2_fun models inventoried), audio tracks on output, frame interpolation.
+
 ## This machine's real ComfyUI server (observed 2025-12-25)
 
 A live server was detected at `http://127.0.0.1:8188` (ComfyUI `0.44.0`, Windows, 68 GB RAM host):
@@ -70,7 +82,8 @@ This means image, video, music, and 3D generation lanes are all physically prese
 
 ## Honest boundaries — what Media Hub does NOT do yet
 
-- **No editing timeline.** There is no multi-track video/audio editor, no cutting, no transitions, no keyframed effects. Asset registry + generation only.
+- **No editing timeline.** There is no multi-track video/audio editor, no cutting, no transitions, no keyframed effects. Asset registry + generation only. (Generation exists; editing is the absence.)
+- **No image-to-video yet.** wan2.2 ti2v compiles text-to-video; the optional start_image input, controlnet variants, and audio-on-video are future graph work — never faked.
 - **No audio waveform/vector tooling.** Audio files register and classify, but there is no spectrogram, trimming, or mixing surface.
 - **No model/weight training.** LoRA training (Unsloth-style) is a separate planned milestone, not part of this one.
 - **No automatic generation.** Submitting a prompt to ComfyUI is always operator-confirmed in the UI (`confirm()` dialog) or explicit through the API. Nothing generates in the background.

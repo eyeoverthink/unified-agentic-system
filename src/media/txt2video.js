@@ -1,0 +1,147 @@
+// txt2video.js — exact prompt-to-video-workflow compiler for the media lane (milestone 78).
+//
+// The capability this closes: the IDE edits video exactly (timeline lane) but could not CREATE
+// video from intent. wan2.2 ti2v on the operator's own ComfyUI server closes that: a prompt
+// becomes moving pixels. The compiled graph is a pure function of the parameters — byte-
+// reproducible, hashable, inventory-verified against the server's own models.
+//
+// The canonical structure is derived from the official ComfyUI wan2.2 ti2v template
+// (Comfy-Org/workflow_templates) and oracle-verified against the live server:
+//   * umt5xxl text encoder loaded as type 'wan' — dual encoder both positive and negative
+//     (video architectures USE negative conditioning, unlike ace-step).
+//   * ModelSamplingSD3 shift 8 between unet and sampler — canonical, not a choice.
+//   * Wan22ImageToVideoLatent creates the video latent; start_image is OPTIONAL — its absence
+//     is the honest text-to-video path, its presence the image-to-video path (future work).
+//   * uni_pc/simple/20-steps cfg 5 are the template canonicals; steps exposed honestly.
+//   * frames decode through the temporal VAE into images; CreateVideo packs them at fps;
+//     SaveVideo writes the container.
+//
+// Honesty frame:
+//   COST: video diffusion is the most expensive generation class on this hardware —
+//   minutes to tens of minutes even for small clips on the 6GB GPU. The compiler discloses
+//   this everywhere; the caps exist because of hardware truth, not arbitrary limits.
+//   GEOMETRY: width/height must be multiples of 32 (the node's own step), length multiple
+//   of 4 plus 1 (temporal VAE structure) — validated exactly as the server validates.
+//   DETERMINISM: fixed seed reproduces — video diffusion is deterministic given seed+graph
+//   on the same server, same contract as images.
+//   NOT INCLUDED (honest absences): image-to-video start frames, first-last-frame control,
+//   controlnet/inpaint video variants, audio tracks on output — each deliberate future
+//   graph work, never faked here.
+
+export const TXT2VIDEO_LIMITS = Object.freeze({
+  minDim: 32,
+  maxDim: 1280,
+  minFrames: 5,
+  maxFrames: 121,
+  minSteps: 1,
+  maxSteps: 40,
+  minCfg: 0,
+  maxCfg: 30,
+  minFps: 1,
+  maxFps: 60,
+  maxPromptChars: 4000,
+});
+
+function fail(problems) {
+  const err = new Error(`txt2video parameters invalid: ${problems.join('; ')}`);
+  err.problems = problems;
+  return err;
+}
+
+/**
+ * compile a canonical wan2.2 text-to-video workflow — pure function of the parameters.
+ * Required: prompt. Everything else defaults honestly and visibly.
+ * Returns { graph, summary } — the graph ready for validateComfyGraph + submitPrompt.
+ */
+export function compileTxt2Video({
+  prompt,
+  negative = '',
+  unet = 'wan2.2_ti2v_5B_fp16.safetensors',
+  clip = 'umt5_xxl_fp8_e4m3fn_scaled.safetensors',
+  vae = 'wan2.2_vae.safetensors',
+  width = 640,
+  height = 352,
+  frames = 33,
+  fps = 16,
+  steps = 20,
+  cfg = 5,
+  seed = 0,
+  filenamePrefix = 'uas-video',
+} = {}) {
+  const problems = [];
+  if (typeof prompt !== 'string' || !prompt.trim()) problems.push('prompt is required — generation without intent is meaningless');
+  if (typeof prompt === 'string' && prompt.length > TXT2VIDEO_LIMITS.maxPromptChars) problems.push(`prompt is ${prompt.length} chars; cap is ${TXT2VIDEO_LIMITS.maxPromptChars}`);
+  if (typeof negative === 'string' && negative.length > TXT2VIDEO_LIMITS.maxPromptChars) problems.push(`negative prompt is ${negative.length} chars; cap is ${TXT2VIDEO_LIMITS.maxPromptChars}`);
+  for (const [name, v] of [['unet', unet], ['clip', clip], ['vae', vae]]) {
+    if (typeof v !== 'string' || !/^[\w.-]{1,128}$/.test(v)) problems.push(`${name} must be a simple path-safe model filename — inventory names come from the server, never invented`);
+  }
+  for (const [name, v] of [['width', width], ['height', height]]) {
+    if (!Number.isInteger(v) || v < TXT2VIDEO_LIMITS.minDim || v > TXT2VIDEO_LIMITS.maxDim) problems.push(`${name} must be an integer in [${TXT2VIDEO_LIMITS.minDim}, ${TXT2VIDEO_LIMITS.maxDim}]`);
+    else if (v % 32 !== 0) problems.push(`${name} must be a multiple of 32 — the video VAE geometry constraint, exactly as the server validates`);
+  }
+  if (!Number.isInteger(frames) || frames < TXT2VIDEO_LIMITS.minFrames || frames > TXT2VIDEO_LIMITS.maxFrames) problems.push(`frames must be an integer in [${TXT2VIDEO_LIMITS.minFrames}, ${TXT2VIDEO_LIMITS.maxFrames}] — longer clips are honest hardware cost, the cap is the template maximum`);
+  else if ((frames - 1) % 4 !== 0) problems.push('frames must be 4n+1 — the temporal VAE structure constraint exactly (5, 9, …, 33, …, 121)');
+  if (!Number.isFinite(fps) || fps < TXT2VIDEO_LIMITS.minFps || fps > TXT2VIDEO_LIMITS.maxFps) problems.push(`fps must be finite in [${TXT2VIDEO_LIMITS.minFps}, ${TXT2VIDEO_LIMITS.maxFps}]`);
+  if (!Number.isInteger(steps) || steps < TXT2VIDEO_LIMITS.minSteps || steps > TXT2VIDEO_LIMITS.maxSteps) problems.push(`steps must be an integer in [${TXT2VIDEO_LIMITS.minSteps}, ${TXT2VIDEO_LIMITS.maxSteps}]`);
+  if (!Number.isFinite(cfg) || cfg < TXT2VIDEO_LIMITS.minCfg || cfg > TXT2VIDEO_LIMITS.maxCfg) problems.push(`cfg must be finite in [${TXT2VIDEO_LIMITS.minCfg}, ${TXT2VIDEO_LIMITS.maxCfg}]`);
+  if (!Number.isInteger(seed) || seed < 0 || seed > Number.MAX_SAFE_INTEGER) problems.push('seed must be a non-negative safe integer — fixed seeds are the reproducibility contract');
+  if (typeof filenamePrefix !== 'string' || !/^[\w.-]{1,64}$/.test(filenamePrefix)) problems.push('filenamePrefix must be a simple path-safe token');
+  if (problems.length) throw fail(problems);
+
+  // canonical node ids — stable by construction, so compiled graphs diff meaningfully.
+  const graph = {
+    '1': { class_type: 'UNETLoader', inputs: { unet_name: unet, weight_dtype: 'default' } },
+    '2': { class_type: 'CLIPLoader', inputs: { clip_name: clip, type: 'wan', device: 'default' } },
+    '3': { class_type: 'VAELoader', inputs: { vae_name: vae } },
+    '4': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
+    '5': { class_type: 'CLIPTextEncode', inputs: { text: negative, clip: ['2', 0] } },
+    '6': { class_type: 'Wan22ImageToVideoLatent', inputs: { vae: ['3', 0], width, height, length: frames, batch_size: 1 } },
+    '7': { class_type: 'ModelSamplingSD3', inputs: { model: ['1', 0], shift: 8 } },
+    '8': {
+      class_type: 'KSampler',
+      inputs: {
+        seed, steps, cfg,
+        sampler_name: 'uni_pc', scheduler: 'simple', denoise: 1,
+        model: ['7', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['6', 0],
+      },
+    },
+    '9': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+    '10': { class_type: 'CreateVideo', inputs: { images: ['9', 0], fps } },
+    '11': { class_type: 'SaveVideo', inputs: { video: ['10', 0], filename_prefix: filenamePrefix, format: 'auto', codec: 'auto' } },
+  };
+  return {
+    graph,
+    summary: {
+      unet, clip, vae, width, height, frames, fps, steps, cfg, seed,
+      durationSeconds: frames / fps,
+      promptChars: prompt.length, negativeChars: negative.length,
+      sampler: 'uni_pc/simple — wan2.2 canonical, not a choice',
+      costHonesty: 'video diffusion is minutes-scale even warm on this hardware — the most expensive generation class',
+      structure: 'canonical wan2.2 ti2v — unet/umt5-clip/vae/dual-encode/video-latent/sd3-sampling/sample/decode/pack/save, no hidden processing',
+    },
+  };
+}
+
+/**
+ * verify compile parameters against a live server's own inventory — never invent capabilities.
+ */
+export function verifyVideoAgainstInventory({ unet, clip, vae }, objectInfo) {
+  const problems = [];
+  const unets = objectInfo?.UNETLoader?.input?.required?.unet_name?.[0];
+  if (Array.isArray(unets) && unets.length && !unets.includes(unet)) {
+    problems.push(`unet '${unet}' not in server inventory (${unets.length} available) — no substitution made, honestly refused`);
+  }
+  const clips = objectInfo?.CLIPLoader?.input?.required?.clip_name?.[0];
+  if (Array.isArray(clips) && clips.length && !clips.includes(clip)) {
+    problems.push(`clip '${clip}' not in server inventory — no substitution made, honestly refused`);
+  }
+  const vaes = objectInfo?.VAELoader?.input?.required?.vae_name?.[0];
+  if (Array.isArray(vaes) && vaes.length && !vaes.includes(vae)) {
+    problems.push(`vae '${vae}' not in server inventory — no substitution made, honestly refused`);
+  }
+  const nodes = objectInfo || {};
+  for (const need of ['Wan22ImageToVideoLatent', 'ModelSamplingSD3', 'CreateVideo', 'SaveVideo']) {
+    if (!(need in nodes)) problems.push(`server lacks node class ${need} — the canonical wan2.2 graph cannot execute without it, honestly refused`);
+  }
+  return { ok: problems.length === 0, problems };
+}

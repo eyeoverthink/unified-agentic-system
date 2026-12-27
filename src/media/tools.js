@@ -167,6 +167,36 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
     });
 
     registry.register({
+      name: 'media_generate_video',
+      category: 'media',
+      risk: 'approval',
+      timeoutMs: 60000,
+      description: 'Generate video from a text prompt — compiles the canonical wan2.2 ti2v workflow exactly (umt5/wan encoder, SD3-shifted sampling, temporal VAE; pure function, byte-reproducible), inventory-verified against the server honestly. COST IS HONEST: minutes-scale even warm on this hardware — the most expensive generation class. Dimensions must be multiples of 32, frames 4n+1 — the temporal VAE constraints exactly. image-to-video start frames, controlnet variants, audio tracks honestly absent.',
+      params: {
+        type: 'object',
+        required: ['prompt'],
+        properties: {
+          prompt: { type: 'string', minLength: 1, description: 'what should move — the video intent' },
+          negative: { type: 'string', description: 'negative prompt — video architectures use negative conditioning, unlike music' },
+          unet: { type: 'string', description: 'diffusion model — default wan2.2_ti2v_5B_fp16.safetensors, inventory-verified' },
+          clip: { type: 'string', description: 'default umt5_xxl_fp8_e4m3fn_scaled.safetensors' },
+          vae: { type: 'string', description: 'default wan2.2_vae.safetensors' },
+          width: { type: 'integer', description: 'multiple of 32, 32-1280 — temporal VAE geometry' },
+          height: { type: 'integer', description: 'multiple of 32' },
+          frames: { type: 'integer', description: '4n+1, 5-121 — duration is frames/fps honestly' },
+          fps: { type: 'number', description: '1-60' },
+          steps: { type: 'integer', description: '1-40, template canonical 20' },
+          cfg: { type: 'number', description: 'template canonical 5' },
+          seed: { type: 'integer', description: 'fixed seeds are the reproducibility contract' },
+        },
+      },
+      run: async (params, ctx) => {
+        const out = await media.generateVideo({ ...params, actor: ctx.agentId || 'operator' });
+        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId };
+      },
+    });
+
+    registry.register({
       name: 'media_job',
       category: 'media',
       timeoutMs: 120000,

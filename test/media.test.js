@@ -45,6 +45,60 @@ export function parseFlac(buf) {
   return { sampleRate, channels, bits, totalSamples, durationSeconds: sampleRate ? totalSamples / sampleRate : 0 };
 }
 
+// Minimal mp4 fixture — ftyp + moov/mvhd + trak/tkhd byte structure the oracle parses.
+function makeMp4({ width = 320, height = 320, timescale = 1000, duration = 1063 } = {}) {
+  const ftyp = Buffer.alloc(32, 0);
+  ftyp.writeUInt32BE(32, 0);
+  ftyp.write('ftyp', 4, 'ascii');
+  ftyp.write('isom', 8, 'ascii');
+  const mvhd = Buffer.alloc(108, 0);
+  mvhd.writeUInt32BE(108, 0);
+  mvhd.write('mvhd', 4, 'ascii');
+  // version(1)+flags(3) zero, creation(4)+modification(4) zero, then timescale/duration
+  // header(8) version/flags(4) creation(4) modification(4) then timescale at 20, duration at 24
+  mvhd.writeUInt32BE(timescale, 20);
+  mvhd.writeUInt32BE(duration, 24);
+  const tkhd = Buffer.alloc(92, 0);
+  tkhd.writeUInt32BE(92, 0);
+  tkhd.write('tkhd', 4, 'ascii');
+  // version/flags(4) creation(4) mod(4) trackid(4) reserved(4) duration(4) reserved(8)
+  // layer(2) altgroup(2) volume(2) reserved(2) matrix(36) width(4) height(4) — offsets from tkhd start
+  const widthOff = 4 + 4 + 4 + 4 + 4 + 4 + 8 + 2 + 2 + 2 + 2 + 36 + 8; // +8 for size+type header
+  tkhd.writeUInt32BE(width * 65536, widthOff);
+  tkhd.writeUInt32BE(height * 65536, widthOff + 4);
+  const moov = Buffer.alloc(8, 0);
+  const moovBody = Buffer.concat([mvhd, tkhd]);
+  moov.writeUInt32BE(8 + moovBody.length, 0);
+  moov.write('moov', 4, 'ascii');
+  return Buffer.concat([ftyp, moov, moovBody]);
+}
+
+// Dependency-free mp4 parse — duration/dimensions oracle for generated video.
+export function parseMp4(buf) {
+  if (buf.length < 32 || buf.toString('latin1', 4, 8) !== 'ftyp') return null;
+  const out = {};
+  const mi = buf.indexOf(Buffer.from('mvhd'));
+  if (mi >= 0) {
+    const version = buf[mi + 4];
+    if (version === 0) {
+      out.timescale = buf.readUInt32BE(mi + 16);
+      out.durationUnits = buf.readUInt32BE(mi + 20);
+    } else {
+      out.timescale = buf.readUInt32BE(mi + 24);
+      out.durationUnits = Number(buf.readBigUInt64BE(mi + 28));
+    }
+    out.durationSeconds = out.timescale ? out.durationUnits / out.timescale : 0;
+  }
+  const ti = buf.indexOf(Buffer.from('tkhd'));
+  if (ti >= 0) {
+    const version = buf[ti + 4];
+    const base = ti + 4 + 4 + (version === 1 ? 32 : 20) + 8 + 2 + 2 + 2 + 2 + 36;
+    out.width = buf.readUInt32BE(base) / 65536;
+    out.height = buf.readUInt32BE(base + 4) / 65536;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 const VALID_GRAPH = {
   3: { class_type: 'KSampler', inputs: { seed: 42, model: ['4', 0], positive: ['6', 0], negative: ['7', 0], latent_image: ['5', 0] } },
   4: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'test.safetensors' } },
@@ -68,15 +122,20 @@ async function startFakeComfy() {
       res.end(JSON.stringify({
         CheckpointLoaderSimple: { input: { required: { ckpt_name: [['realistic-test.safetensors', 'anime-test.safetensors'], {}] } } },
         LoraLoader: { input: { required: { lora_name: [['detail-test.safetensors'], {}] } } },
-        VAELoader: { input: { required: { vae_name: [['vae-test.safetensors', 'ace_1.5_vae.safetensors'], {}] } } },
-        UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors'], {}] } } },
+        VAELoader: { input: { required: { vae_name: [['vae-test.safetensors', 'ace_1.5_vae.safetensors', 'wan2.2_vae.safetensors'], {}] } } },
+        UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors', 'wan2.2_ti2v_5B_fp16.safetensors'], {}] } } },
         DualCLIPLoader: { input: { required: { clip_name1: [['qwen_0.6b_ace15.safetensors', 'qwen_1.7b_ace15.safetensors'], {}] } } },
+        CLIPLoader: { input: { required: { clip_name: [['umt5_xxl_fp8_e4m3fn_scaled.safetensors'], {}] } } },
         'TextEncodeAceStepAudio1.5': { input: { required: {} } },
         'EmptyAceStep1.5LatentAudio': { input: { required: {} } },
         ModelSamplingAuraFlow: { input: { required: {} } },
         ConditioningZeroOut: { input: { required: {} } },
         VAEDecodeAudio: { input: { required: {} } },
         SaveAudio: { input: { required: {} } },
+        Wan22ImageToVideoLatent: { input: { required: {} } },
+        ModelSamplingSD3: { input: { required: {} } },
+        CreateVideo: { input: { required: {} } },
+        SaveVideo: { input: { required: {} } },
         KSampler: { input: { required: {} } },
       }));
     } else if (u.pathname === '/queue') {
@@ -98,12 +157,15 @@ async function startFakeComfy() {
       res.writeHead(200, { 'content-type': 'application/json' });
       if (!job) { res.end(JSON.stringify({})); return; }
       const isAudio = Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveAudio');
+      const isVideo = Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveVideo');
       res.end(JSON.stringify({
         [id]: {
           status: { status_str: 'success', completed: true, messages: [] },
           outputs: isAudio
             ? { 10: { audio: [{ filename: 'verify-music_00001.flac', subfolder: '', type: 'output' }] } }
-            : { 9: { images: [{ filename: 'verify_00001_.png', subfolder: '', type: 'output' }] } },
+            : isVideo
+              ? { 11: { images: [{ filename: 'verify-video_00001_.mp4', subfolder: '', type: 'output', metadata: { kind: 'video', width: 320, height: 320, duration: 1.0625, fps: 16.0, frame_count: 17 } }], animated: [true] } }
+              : { 9: { images: [{ filename: 'verify_00001_.png', subfolder: '', type: 'output' }] } },
         },
       }));
     } else if (u.pathname === '/view') {
@@ -111,6 +173,11 @@ async function startFakeComfy() {
       if (/\.flac$/i.test(filename)) {
         res.writeHead(200, { 'content-type': 'audio/flac' });
         res.end(makeFlac(48000, 2, 480000));
+        return;
+      }
+      if (/\.mp4$/i.test(filename)) {
+        res.writeHead(200, { 'content-type': 'video/mp4' });
+        res.end(makeMp4());
         return;
       }
       res.writeHead(200, { 'content-type': 'image/png' });
@@ -630,6 +697,132 @@ test('RUB-MEDIA-06: txt2music compiler — canonical ace-step graph exact, dual-
       // honest refusal — unknown model before any submission
       await assert.rejects(
         () => media.generateMusic({ tags: 'x', unet: 'nonexistent.safetensors', actor: 'test' }),
+        /inventory refusal/,
+        'unknown unet refused before submission',
+      );
+    } finally {
+      await ctx.cleanup();
+      await fake.close();
+    }
+  }
+});
+
+test('RUB-MEDIA-07: txt2video compiler — canonical wan2.2 graph exact, temporal geometry honest, inventory verification never invents, video collection real', async () => {
+  const { compileTxt2Video, verifyVideoAgainstInventory } = await import('../src/media/txt2video.js');
+
+  // 1. the compiled graph is exactly the canonical wan2.2 ti2v structure — every node,
+  //    every link accounted for, per the official template and live oracle verification
+  {
+    const { graph, summary } = compileTxt2Video({ prompt: 'a cube rotating', negative: 'blurry', width: 640, height: 352, frames: 33, fps: 16, steps: 20, cfg: 5, seed: 42 });
+    assert.deepEqual(Object.keys(graph).sort((a, b) => Number(a) - Number(b)), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'], 'exactly eleven canonical nodes');
+    assert.equal(graph['1'].inputs.unet_name, 'wan2.2_ti2v_5B_fp16.safetensors');
+    assert.equal(graph['2'].class_type, 'CLIPLoader');
+    assert.equal(graph['2'].inputs.type, 'wan', 'umt5 loads as type wan — canonical');
+    assert.equal(graph['2'].inputs.clip_name, 'umt5_xxl_fp8_e4m3fn_scaled.safetensors');
+    assert.deepEqual(graph['4'].inputs.clip, ['2', 0]);
+    assert.deepEqual(graph['5'].inputs.clip, ['2', 0], 'negative encoder shares the clip — video architectures USE negative conditioning');
+    assert.equal(graph['6'].class_type, 'Wan22ImageToVideoLatent');
+    assert.equal(graph['6'].inputs.width, 640);
+    assert.equal(graph['6'].inputs.height, 352);
+    assert.equal(graph['6'].inputs.length, 33, 'frame count exact in the latent');
+    assert.ok(!('start_image' in graph['6'].inputs), 'no start_image — text-to-video is the honest absence of the optional input');
+    assert.deepEqual(graph['6'].inputs.vae, ['3', 0]);
+    assert.equal(graph['7'].class_type, 'ModelSamplingSD3');
+    assert.equal(graph['7'].inputs.shift, 8, 'sd3 shift 8 canonical for wan2.2 — not a choice');
+    assert.deepEqual(graph['8'].inputs.model, ['7', 0], 'sampler consumes the shifted model — never the raw unet');
+    assert.equal(graph['8'].inputs.sampler_name, 'uni_pc');
+    assert.equal(graph['8'].inputs.scheduler, 'simple');
+    assert.equal(graph['8'].inputs.cfg, 5, 'cfg 5 template canonical');
+    assert.deepEqual(graph['8'].inputs.latent_image, ['6', 0]);
+    assert.deepEqual(graph['9'].inputs.samples, ['8', 0]);
+    assert.equal(graph['10'].class_type, 'CreateVideo');
+    assert.equal(graph['10'].inputs.fps, 16, 'fps exact in the packing node');
+    assert.deepEqual(graph['10'].inputs.images, ['9', 0]);
+    assert.equal(graph['11'].class_type, 'SaveVideo');
+    assert.deepEqual(graph['11'].inputs.video, ['10', 0]);
+    assert.equal(summary.durationSeconds, 33 / 16, 'duration honestly derived frames/fps');
+    const validation = validateComfyGraph(graph);
+    assert.ok(validation.ok, `compiled video graph validates clean: ${validation.problems.join('; ')}`);
+    assert.equal(validation.stats.nodes, 11);
+  }
+
+  // 2. pure-function reproducibility
+  {
+    const a = compileTxt2Video({ prompt: 'x', seed: 7 });
+    const b = compileTxt2Video({ prompt: 'x', seed: 7 });
+    assert.equal(JSON.stringify(a.graph), JSON.stringify(b.graph), 'compiled graph byte-reproducible');
+    const c = compileTxt2Video({ prompt: 'x', seed: 8 });
+    assert.notEqual(JSON.stringify(a.graph), JSON.stringify(c.graph), 'different seed different graph');
+  }
+
+  // 3. honest validation — temporal/spatial geometry exact, every class refused
+  {
+    assert.throws(() => compileTxt2Video({}), /prompt is required/);
+    assert.throws(() => compileTxt2Video({ prompt: 'x', width: 500 }), /multiple of 32/, 'non-multiple-32 width refused — server geometry exactly');
+    assert.throws(() => compileTxt2Video({ prompt: 'x', height: 100 }), /multiple of 32/);
+    assert.throws(() => compileTxt2Video({ prompt: 'x', frames: 32 }), /4n\+1/, 'non-4n+1 frames refused — temporal VAE structure exactly');
+    assert.throws(() => compileTxt2Video({ prompt: 'x', frames: 3 }), /frames/);
+    assert.throws(() => compileTxt2Video({ prompt: 'x', frames: 200 }), /frames/, 'frames beyond template maximum refused — honest hardware cost');
+    assert.throws(() => compileTxt2Video({ prompt: 'x', unet: '../evil.safetensors' }), /unet/);
+    assert.throws(() => compileTxt2Video({ prompt: 'x', seed: -1 }), /seed/);
+    // boundary-valid values pass exactly: 4n+1 chain
+    for (const f of [5, 9, 33, 121]) {
+      assert.doesNotThrow(() => compileTxt2Video({ prompt: 'x', frames: f }), `frames ${f} valid`);
+    }
+  }
+
+  // 4. inventory verification never invents
+  {
+    const goodInfo = {
+      UNETLoader: { input: { required: { unet_name: [['wan2.2_ti2v_5B_fp16.safetensors'], {}] } } },
+      CLIPLoader: { input: { required: { clip_name: [['umt5_xxl_fp8_e4m3fn_scaled.safetensors'], {}] } } },
+      VAELoader: { input: { required: { vae_name: [['wan2.2_vae.safetensors'], {}] } } },
+      Wan22ImageToVideoLatent: {}, ModelSamplingSD3: {}, CreateVideo: {}, SaveVideo: {},
+    };
+    const ok = verifyVideoAgainstInventory({ unet: 'wan2.2_ti2v_5B_fp16.safetensors', clip: 'umt5_xxl_fp8_e4m3fn_scaled.safetensors', vae: 'wan2.2_vae.safetensors' }, goodInfo);
+    assert.ok(ok.ok, `canonical inventory passes: ${ok.problems.join('; ')}`);
+    const missing = verifyVideoAgainstInventory({ unet: 'nonexistent.safetensors', clip: 'umt5_xxl_fp8_e4m3fn_scaled.safetensors', vae: 'wan2.2_vae.safetensors' }, goodInfo);
+    assert.ok(!missing.ok, 'unknown unet refused');
+    const noNodes = verifyVideoAgainstInventory({ unet: 'wan2.2_ti2v_5B_fp16.safetensors', clip: 'umt5_xxl_fp8_e4m3fn_scaled.safetensors', vae: 'wan2.2_vae.safetensors' }, {});
+    assert.ok(!noNodes.ok);
+    assert.match(noNodes.problems.join(' '), /Wan22ImageToVideoLatent/, 'missing node classes named exactly');
+  }
+
+  // 5. engine lifecycle — compile+inventory-verify+version+submit+collect, video mime exact,
+  //    mp4 oracle parses what collection registered, provenance chained
+  {
+    const fake = await startFakeComfy();
+    const ctx = await createTestAgency({
+      overrides: { media: { comfyuiUrl: fake.url } },
+    });
+    try {
+      const media = ctx.agency.media;
+      const out = await media.generateVideo({ prompt: 'a test cube rotating', width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, actor: 'test' });
+      assert.ok(out.job.id, 'video job created through the real lifecycle');
+      assert.ok(out.inventory.ok, 'canonical inventory verified');
+      assert.equal(out.compiled.frames, 17);
+      assert.equal(out.compiled.durationSeconds, 17 / 16, 'duration honestly round-trips');
+
+      const collected = await media.collect(out.job.id, { actor: 'test' });
+      assert.ok(collected.assets.length, 'video output collected');
+      const asset = ctx.agency.mediaAssets.get(collected.assets[0].assetId);
+      assert.equal(asset.mime, 'video/mp4', 'mp4 mime exact even though the server emits into the images array — extension is truth');
+      assert.equal(asset.kind, 'video', 'kind classified video');
+      assert.equal(asset.provenance.jobId, out.job.id, 'provenance chains the job');
+
+      // the dependency-free oracle parses what collection registered
+      const { buf } = ctx.agency.mediaAssets.readArtifact(asset.id);
+      const parsed = parseMp4(buf);
+      assert.ok(parsed, 'mp4 parseable dependency-free');
+      assert.equal(parsed.width, 320, 'fixture dimensions exact');
+      assert.equal(parsed.height, 320);
+      assert.ok(Math.abs(parsed.durationSeconds - 1.063) < 0.001, 'fixture duration exact');
+
+      const again = await media.generateVideo({ prompt: 'a test cube rotating', width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, actor: 'test' });
+      assert.equal(again.graphId, out.graphId, 'identical intent reuses the exact same graph version');
+
+      await assert.rejects(
+        () => media.generateVideo({ prompt: 'x', unet: 'nonexistent.safetensors', actor: 'test' }),
         /inventory refusal/,
         'unknown unet refused before submission',
       );

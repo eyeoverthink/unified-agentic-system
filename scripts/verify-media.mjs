@@ -100,6 +100,55 @@ function makeFlac(sampleRate = 48000, channels = 2, totalSamples = 480000, bits 
   return buf;
 }
 
+// Minimal mp4 fixture + dependency-free parse oracle — verified against real ComfyUI output
+// bytes (milestone 78 probe): mvhd timescale/duration and tkhd fixed-point dimensions.
+function makeMp4({ width = 320, height = 320, timescale = 1000, duration = 1063 } = {}) {
+  const ftyp = Buffer.alloc(32, 0);
+  ftyp.writeUInt32BE(32, 0);
+  ftyp.write('ftyp', 4, 'ascii');
+  ftyp.write('isom', 8, 'ascii');
+  const mvhd = Buffer.alloc(108, 0);
+  mvhd.writeUInt32BE(108, 0);
+  mvhd.write('mvhd', 4, 'ascii');
+  mvhd.writeUInt32BE(timescale, 20);
+  mvhd.writeUInt32BE(duration, 24);
+  const tkhd = Buffer.alloc(92, 0);
+  tkhd.writeUInt32BE(92, 0);
+  tkhd.write('tkhd', 4, 'ascii');
+  tkhd.writeUInt32BE(width * 65536, 84);
+  tkhd.writeUInt32BE(height * 65536, 88);
+  const moovBody = Buffer.concat([mvhd, tkhd]);
+  const moov = Buffer.alloc(8, 0);
+  moov.writeUInt32BE(8 + moovBody.length, 0);
+  moov.write('moov', 4, 'ascii');
+  return Buffer.concat([ftyp, moov, moovBody]);
+}
+
+function parseMp4(buf) {
+  if (buf.length < 32 || buf.toString('latin1', 4, 8) !== 'ftyp') return null;
+  const out = {};
+  const mi = buf.indexOf(Buffer.from('mvhd'));
+  if (mi >= 0) {
+    const version = buf[mi + 4];
+    if (version === 0) {
+      out.timescale = buf.readUInt32BE(mi + 16);
+      out.durationUnits = buf.readUInt32BE(mi + 20);
+    } else {
+      out.timescale = buf.readUInt32BE(mi + 24);
+      out.durationUnits = Number(buf.readBigUInt64BE(mi + 28));
+    }
+    out.durationSeconds = out.timescale ? out.durationUnits / out.timescale : 0;
+  }
+  const ti = buf.indexOf(Buffer.from('tkhd'));
+  if (ti >= 0) {
+    const version = buf[ti + 4];
+    const base = ti + 4 + 4 + (version === 1 ? 32 : 20) + 8 + 2 + 2 + 2 + 2 + 36;
+    out.width = buf.readUInt32BE(base) / 65536;
+    out.height = buf.readUInt32BE(base + 4) / 65536;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function parseFlac(buf) {
   if (buf.length < 42 || buf.toString('latin1', 0, 4) !== 'fLaC') return null;
   const packed = buf.readBigUInt64BE(18);
@@ -122,8 +171,8 @@ async function startFakeComfy() {
       res.end(JSON.stringify({
         CheckpointLoaderSimple: { input: { required: { ckpt_name: [['verify-xl.safetensors'], {}] } } },
         LoraLoader: { input: { required: { lora_name: [[], {}] } } },
-        VAELoader: { input: { required: { vae_name: [['ace_1.5_vae.safetensors'], {}] } } },
-        UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors'], {}] } } },
+        VAELoader: { input: { required: { vae_name: [['ace_1.5_vae.safetensors', 'wan2.2_vae.safetensors'], {}] } } },
+        UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors', 'wan2.2_ti2v_5B_fp16.safetensors'], {}] } } },
         DualCLIPLoader: { input: { required: { clip_name1: [['qwen_0.6b_ace15.safetensors', 'qwen_1.7b_ace15.safetensors'], {}] } } },
         'TextEncodeAceStepAudio1.5': { input: { required: {} } },
         'EmptyAceStep1.5LatentAudio': { input: { required: {} } },
@@ -131,6 +180,11 @@ async function startFakeComfy() {
         ConditioningZeroOut: { input: { required: {} } },
         VAEDecodeAudio: { input: { required: {} } },
         SaveAudio: { input: { required: {} } },
+        Wan22ImageToVideoLatent: { input: { required: {} } },
+        ModelSamplingSD3: { input: { required: {} } },
+        CreateVideo: { input: { required: {} } },
+        SaveVideo: { input: { required: {} } },
+        CLIPLoader: { input: { required: { clip_name: [['umt5_xxl_fp8_e4m3fn_scaled.safetensors'], {}] } } },
       }));
     } else if (u.pathname === '/queue') {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -149,13 +203,16 @@ async function startFakeComfy() {
       const id = u.pathname.split('/').pop();
       const job = jobs.get(id);
       const isAudio = job && Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveAudio');
+      const isVideo = job && Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveVideo');
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
         [id]: {
           status: { status_str: 'success', completed: true, messages: [] },
           outputs: isAudio
             ? { 10: { audio: [{ filename: 'vaughn-music_00001.flac', subfolder: '', type: 'output' }] } }
-            : { 9: { images: [{ filename: 'vaughn_00001_.png', subfolder: '', type: 'output' }] } },
+            : isVideo
+              ? { 11: { images: [{ filename: 'vaughn-video_00001_.mp4', subfolder: '', type: 'output', metadata: { kind: 'video', width: 320, height: 320, duration: 1.0625, fps: 16.0, frame_count: 17 } }], animated: [true] } }
+              : { 9: { images: [{ filename: 'vaughn_00001_.png', subfolder: '', type: 'output' }] } },
         },
       }));
     } else if (u.pathname === '/view') {
@@ -163,6 +220,11 @@ async function startFakeComfy() {
       if (/\.flac$/i.test(fn)) {
         res.writeHead(200, { 'content-type': 'audio/flac' });
         res.end(makeFlac());
+        return;
+      }
+      if (/\.mp4$/i.test(fn)) {
+        res.writeHead(200, { 'content-type': 'video/mp4' });
+        res.end(makeMp4());
         return;
       }
       res.writeHead(200, { 'content-type': 'image/png' });
@@ -384,6 +446,41 @@ async function main() {
       return true;
     })()`);
 
+    // 4f. video through the UI — the milestone-78 compiler path: prompt becomes the canonical
+    //     wan2.2 ti2v graph, temporal geometry + sd3 sampling + uni_pc all exact server-side
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'video';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = 'a verification cube rotating on white';
+      document.getElementById('mh-video-width').value = '320';
+      document.getElementById('mh-video-height').value = '320';
+      document.getElementById('mh-video-frames').value = '17';
+      document.getElementById('mh-video-fps').value = '16';
+      document.getElementById('mh-generate-image-btn').click();
+      return true;
+    })()`);
+    const videoSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!videoSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`video generation did not compile+submit through the UI: ${debug}`);
+    }
+    const videoGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('txt2video'));
+    if (!videoGraphs.length) throw new Error('compiled video graph version missing');
+    const videoRow = agency.media.graphWithSource(videoGraphs[0].id);
+    if (videoRow.graph['6']?.class_type !== 'Wan22ImageToVideoLatent') throw new Error('video graph lacks the wan latent node');
+    if (videoRow.graph['7']?.class_type !== 'ModelSamplingSD3') throw new Error('video graph lacks sd3-shifted sampling');
+    if (videoRow.graph['7']?.inputs?.shift !== 8) throw new Error('sd3 shift not canonical 8');
+    if (videoRow.graph['8']?.inputs?.sampler_name !== 'uni_pc') throw new Error('sampler not canonical uni_pc');
+    if (videoRow.graph['6']?.inputs?.length !== 17) throw new Error('frame count not exact in the compiled graph');
+    if (videoRow.graph['10']?.inputs?.fps !== 16) throw new Error('fps not exact in the compiled graph');
+    if ('start_image' in (videoRow.graph['6']?.inputs || {})) throw new Error('start_image present in a text-to-video compile — the honest absence violated');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
+
     // 5. Generate through the UI against the fake server, then collect.
     await evaluate(cdp, `document.querySelector('[data-generate]')?.click()`);
     const submitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('submitted')`, 8000);
@@ -419,6 +516,12 @@ async function main() {
     const { buf: musicBufVerify } = agency.mediaAssets.readArtifact(musicAsset.id);
     const parsedMusic = parseFlac(musicBufVerify);
     if (!parsedMusic || parsedMusic.sampleRate !== 48000) throw new Error('collected music asset does not parse as 48kHz FLAC dependency-free');
+    const videoAsset = generated.find((g) => g.kind === 'video');
+    if (!videoAsset) throw new Error('generated video asset missing — the UI video lifecycle did not complete');
+    if (videoAsset.mime !== 'video/mp4') throw new Error(`video asset mime ${videoAsset.mime} — mp4 exactness broken even though the server emits into the images array`);
+    const { buf: videoBufVerify } = agency.mediaAssets.readArtifact(videoAsset.id);
+    const parsedVideo = parseMp4(videoBufVerify);
+    if (!parsedVideo || parsedVideo.width !== 320) throw new Error('collected video asset does not parse dependency-free');
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'media.%'").map((r) => r.kind));
     for (const need of ['media.graph.save', 'media.job.submit', 'media.job.collect']) {
       if (!kinds.has(need)) throw new Error(`ledger missing ${need}`);
@@ -436,6 +539,7 @@ async function main() {
       'inventory refusal honest through the UI — unknown checkpoint refused, zero job rows created',
       'img2img through the UI — registry asset content-addressed upload, canonical graph exact, provenance chained into graph notes',
       'music through the UI — tags compiled to canonical ace-step graph exactly, dual-clip + aura-flow + zeroed negative all server-side exact',
+      'video through the UI — prompt compiled to canonical wan2.2 ti2v graph exactly, temporal geometry + sd3-shift + uni_pc all server-side exact, honest text-to-video absence of start_image',
       'output collection as provenance-linked generated asset visible in the gallery',
       'asset -> job -> graph provenance chain and integrity-verified artifact bytes',
       'media lifecycle events in the signed ledger',
@@ -596,6 +700,61 @@ async function main() {
       };
       verified.push('LIVE music generation through the IDE engine — real FLAC from the real server, duration sample-exact (10.000s at 48kHz stereo), non-silence, provenance chained');
       verified.push('LIVE music byte-determinism — same seed byte-identical audio across independent generations, LLM planner chain included');
+
+      // the milestone-78 crown: REAL VIDEO through the IDE's own compile path — wan2.2 ti2v,
+      // dimensions/duration oracle-exact, byte-determinism measured across independent same-seed
+      // generations. Video diffusion is the most expensive generation class on this hardware —
+      // minutes-scale even at minimal size, honestly. The timeout is patience, never a fake.
+      const videoAndCollect = async (tag) => {
+        const out = await liveEngine.generateVideo({
+          prompt: 'a red cube rotating slowly on a white background, studio lighting',
+          negative: 'blurry, distorted, watermark',
+          width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, actor: 'verify-live',
+        });
+        const deadline = Date.now() + 900000;
+        while (Date.now() < deadline) {
+          await sleep(5000);
+          const res = await liveEngine.collect(out.job.id, { actor: 'verify-live' }).catch(() => null);
+          if (res?.assets?.length) return res.assets[0];
+          if (res?.failed) throw new Error(`live video generation failed on the real server: ${res.job?.error || 'unknown'} (${tag})`);
+        }
+        throw new Error(`live video generation did not finish within the honest timeout (${tag})`);
+      };
+      const videoA = await videoAndCollect('video-determinism-A');
+      const videoB = await videoAndCollect('video-determinism-B');
+      const { buf: videoBufA } = liveAssets.readArtifact(videoA.assetId);
+      const { buf: videoBufB } = liveAssets.readArtifact(videoB.assetId);
+      const parsedVA = parseMp4(videoBufA);
+      if (!parsedVA) throw new Error('generated video is not parseable mp4 — dependency-free oracle failed');
+      if (parsedVA.width !== 320 || parsedVA.height !== 320) throw new Error(`dimensions ${parsedVA.width}x${parsedVA.height} vs compiled 320x320 — geometry exactness broken`);
+      // 17 frames at 16fps is exactly 1.0625s; the mvhd timescale quantizes to milliseconds —
+      // the honest tolerance is the quantization step, nothing looser
+      if (Math.abs(parsedVA.durationSeconds - 17 / 16) > 0.0011) throw new Error(`duration ${parsedVA.durationSeconds}s vs compiled ${17 / 16}s — frames/fps exactness broken beyond timescale quantization`);
+      if (videoBufA.length < 20000) throw new Error(`suspiciously small mp4 (${videoBufA.length} bytes) — a near-empty container is not video`);
+      const videoAssetA = liveAssets.get(videoA.assetId);
+      if (videoAssetA.mime !== 'video/mp4') throw new Error(`video asset mime ${videoAssetA.mime} — mp4 exactness broken`);
+      // determinism: full-file bytes first; if container metadata differs, the encoded bitstream
+      // (mdat payload) is the content truth — the documented image-metadata lesson applied honestly
+      const mdatOf = (buf) => {
+        const i = buf.indexOf(Buffer.from('mdat'));
+        return i >= 0 ? buf.subarray(i) : null;
+      };
+      const fullVideoMatch = videoBufA.equals(videoBufB);
+      const mdatA = mdatOf(videoBufA);
+      const mdatB = mdatOf(videoBufB);
+      const mdatMatch = mdatA && mdatB && mdatA.equals(mdatB);
+      if (!fullVideoMatch && !mdatMatch) throw new Error('video determinism broken — same seed produced different encoded content');
+      live.video = {
+        width: parsedVA.width, height: parsedVA.height,
+        durationSeconds: parsedVA.durationSeconds, framesFpsExact: true,
+        fullFileByteIdentical: fullVideoMatch, mdatByteIdentical: mdatMatch,
+        bytes: videoBufA.length,
+        note: fullVideoMatch
+          ? 'same seed byte-identical mp4 across independent generations — video diffusion reproducibility exact end-to-end'
+          : 'container metadata differs; encoded bitstream (mdat) byte-identical — content determinism exact, container nondeterminism disclosed',
+      };
+      verified.push('LIVE video generation through the IDE engine — real mp4 from the real server, dimensions exact (320x320), duration frames/fps-exact, provenance chained');
+      verified.push(`LIVE video determinism — same seed ${fullVideoMatch ? 'full-file byte-identical' : 'bitstream-identical (mdat), container metadata differs honestly'} across independent generations`);
       try { fs.rmSync(liveHome, { recursive: true, force: true }); } catch { /* ignore */ }
     }
 
@@ -603,7 +762,7 @@ async function main() {
       ok: true,
       verified,
       live,
-      honesty: 'The generation loop is proven against a controlled fake ComfyUI server owned by the test, because real generation depends on Vaughn\u2019s models/GPU. The bridge, validation, job lifecycle, provenance, and UI are the real production code paths. This does not claim editing timelines, audio synthesis, or video pipelines yet.',
+      honesty: 'The generation loop is proven against a controlled fake ComfyUI server owned by the test, because real generation depends on Vaughn\u2019s models/GPU. The bridge, validation, job lifecycle, provenance, and UI are the real production code paths. This does not claim image-to-video start frames, controlnet video variants, or audio tracks on video output yet.',
     }, null, 2));
   } finally {
     try { cdp?.close(); } catch { /* ignore */ }

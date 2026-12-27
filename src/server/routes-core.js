@@ -318,6 +318,12 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     seconds: body.seconds, bpm: body.bpm, keyscale: body.keyscale, timesignature: body.timesignature,
     language: body.language, seed: body.seed, steps: body.steps, actor: 'operator',
   }));
+  add('POST', '/api/media/generate-video', ({ body }) => a.media.generateVideo({
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, unet: body.unet, clip: body.clip, vae: body.vae,
+    width: body.width, height: body.height, frames: body.frames, fps: body.fps,
+    steps: body.steps, cfg: body.cfg, seed: body.seed, actor: 'operator',
+  }));
 
   add('GET', '/api/media/jobs', () => a.media.listJobs({}));
   add('GET', '/api/media/jobs/:id', ({ params }) => {

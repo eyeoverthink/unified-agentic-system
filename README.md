@@ -575,14 +575,16 @@ npm run verify:media      verify:weights   verify:feeds     verify:creations
 npm run verify:companion  verify:ouroboros verify:deploy   verify:advisor
 npm run verify:studio     verify:editing   verify:hosting  verify:fabrication
 npm run verify:mail      verify:timeline verify:music verify:tls
+npm run verify:webview   verify:recording verify:template
+# (template-interaction injects real input: node scripts/verify-template-interaction.mjs --i-understand)
 ```
 
 Results below are from the whole-program matrix run of the final verification pass — every row a real subprocess executed in that run:
 
 | Verification | Result |
 | --- | --- |
-| `npm run verify:all` — whole-program matrix | **23 / 23 PASS** (all lanes + suite + selftest, one serial run) |
-| `node --test` full suite | **102 / 102 PASS** (0 fail, 0 skipped) |
+| `npm run verify:all` — whole-program matrix | **29 / 29 PASS** (all lanes + suite + selftest, one serial run) |
+| `node --test` full suite | **155 / 155 PASS** (0 fail, 0 skipped) |
 | `node bin/uas.js selftest` | **11 / 11 PASS (`ALL_CLEAR`)** |
 | `node scripts/verify-rubric.js` | **21 / 21 `RUB-*` PASS** |
 | `verify:vaughn-ide` | **PASS** — authenticated UI, file tree, project-root mounting, multi-tab editor/session persistence, approval terminal, bounded consent, universal tool console, MCP, sidecar |
@@ -608,6 +610,10 @@ Results below are from the whole-program matrix run of the final verification pa
 | `verify:tls` | **PASS** — openssl x509 artifacts, independent chain verification, TLS 1.3 handshake byte proof, plaintext/untrusted-client rejection, port closure |
 | `verify:crm` | **PASS** — deterministic lead score exact on both sides of the wire, CSV import counts exact, RFC-4180 quoting byte-exact, export sha256 browser-equals-server, merge-exact roundtrip, privacy masking enforced in API bytes, ledger evidence |
 | `verify:circuit` | **PASS** — MNA divider exact vs analytic 6V within IEEE eps, DOM voltage bit-identical to server solution, nonlinear refusal visible, KiCad export structural, solution byte-deterministic, ledger evidence + AC phasor exact at cutoff (1/√2, −45°) DOM==server |
+| `verify:webview` | **PASS** — reading-browser navigation exact against the kernel state machine, back/forward positions exact through real clicks, link navigation forward-truncation exact, download sha256 independent-computation match |
+| `verify:recording` | **PASS** — capture-loop harvesting of a real desktop session through the operator UI: live frame increments, written count exactly equal to probe-counted assembly output, UI/server agreement, playback element present |
+| `verify:template` | **PASS** — real-capture PNG decode exact against harness ground-truth colors, independent-capture match byte-exact at absolute coordinates, one-bit corruption reduces matches to exactly zero, foreign template honest zero |
+| `verify:template-interaction` | **PASS** — recognize-then-click closed loop: click exact at client pixel (30,30) per harness ground truth, panelB uncontaminated, zero-match and ambiguity refusals structural with budget untouched, matchIndex disambiguation exact |
 | `node bin/uas.js bench` (local Ollama) | historical project baseline **7 / 8 PASS**; model benchmarking, not part of the lane matrix |
 
 "One-time evidence" means exactly what it says: the proof was executed and recorded once (fleet accountability ledger), but it depends on live machines/network/models and is not a repeatable offline gate.

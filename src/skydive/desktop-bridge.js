@@ -49,9 +49,6 @@ public struct UasKeybdInput {
 public static class UasDesktopNative {
   private const uint INPUT_MOUSE = 0;
   private const uint INPUT_KEYBOARD = 1;
-  private const uint MOUSEEVENTF_MOVE = 0x0001;
-  private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
-  private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
   private const uint MOUSEEVENTF_WHEEL = 0x0800;
   private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
   private const uint KEYEVENTF_KEYUP = 0x0002;
@@ -88,31 +85,18 @@ public static class UasDesktopNative {
     uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(UasInput)));
     if (sent != inputs.Length) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput did not send every input event; sent=" + sent + " of " + inputs.Length + " error=" + Marshal.GetLastWin32Error());
   }
-  private static void NormalizedVirtualPoint(int x, int y, out int nx, out int ny) {
-    var v = System.Windows.Forms.SystemInformation.VirtualScreen;
-    long lx = v.Width > 1 ? ((long)(x - v.X) * 65535) / (v.Width - 1) : 0;
-    long ly = v.Height > 1 ? ((long)(y - v.Y) * 65535) / (v.Height - 1) : 0;
-    nx = (int)System.Math.Max(0, System.Math.Min(65535, lx));
-    ny = (int)System.Math.Max(0, System.Math.Min(65535, ly));
-  }
-  public static void SendMouseMove(int x, int y) {
-    int nx, ny;
-    NormalizedVirtualPoint(x, y, out nx, out ny);
-    Send(new[] { MouseInput(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, 0) });
+  public static void SendMouseMoveExact(int x, int y) {
+    SetCursorPos(x, y);
   }
   public static void SendMouseWheel(int x, int y, int delta) {
-    int nx, ny;
-    NormalizedVirtualPoint(x, y, out nx, out ny);
+    SetCursorPos(x, y);
     Send(new[] {
-      MouseInput(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, 0),
       MouseInput(0, 0, MOUSEEVENTF_WHEEL, delta),
     });
   }
   public static void SendMouseClick(int x, int y, uint downFlags, uint upFlags, int clickCount) {
-    int nx, ny;
-    NormalizedVirtualPoint(x, y, out nx, out ny);
     int count = System.Math.Max(1, System.Math.Min(2, clickCount));
-    Send(new[] { MouseInput(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, 0) });
+    SetCursorPos(x, y);
     System.Threading.Thread.Sleep(60);
     for (int index = 0; index < count; index++) {
       Send(new[] { MouseInput(0, 0, downFlags, 0), MouseInput(0, 0, upFlags, 0) });
@@ -380,7 +364,7 @@ function Invoke-DesktopRequest($req) {
       return Capture-WindowArea ([long]$req.handle)
     }
     'move' {
-      [UasDesktopNative]::SendMouseMove([int]$req.x, [int]$req.y)
+      [UasDesktopNative]::SendMouseMoveExact([int]$req.x, [int]$req.y)
       return [ordered]@{ x = [int]$req.x; y = [int]$req.y }
     }
     'click' {
@@ -820,6 +804,60 @@ export class DesktopBridge {
       templateSha256: sha256(png),
       width, height,
       capture: { sha256: capture.sha256, x: originX, y: originY },
+    };
+  }
+
+  /**
+   * Template-grounded interaction — the closed visual loop: recognize exactly, then manipulate
+   * at the recognized pixel. The refusal contract is structural, never advisory:
+   *   - zero matches refuse — acting blind is the catastrophic failure class of visual automation
+   *   - multiple matches refuse unless matchIndex is explicit — ambiguity is disclosed, never
+   *     silently resolved by picking the first hit
+   *   - refusals happen BEFORE input, so a refused act never consumes interaction budget
+   * Click point exactness: the match center, x + floor(width/2), y + floor(height/2) — integer
+   * arithmetic, no rounding ambiguity. The input itself flows through the same consent/budget
+   * path as every other injection. Honest domain boundary: between capture and click the
+   * composited screen can change — recognition is a point-in-time fact, and with screen-composition
+   * capture an occluding window at that pixel receives the click instead. windowHandle capture
+   * proves content regardless of z-order but does not move the input target: clicks are global
+   * screen coordinates by OS construction.
+   */
+  async actOnTemplate(sessionId, { templateBase64, actor = 'operator', clip = null, windowHandle = null, matchIndex = null, button = 'left', double = false, maxMatches = 64 } = {}) {
+    const session = this.#live(sessionId);
+    if (!['left', 'right', 'middle'].includes(button)) throw new Error('button must be left, right, or middle');
+    const found = await this.findTemplate(sessionId, { templateBase64, actor, clip, windowHandle, maxMatches });
+    if (found.totalMatches === 0) {
+      this.#record(session, 'act-on-template-refused', { reason: 'zero-matches', templateSha256: sha256(Buffer.from(templateBase64, 'base64')) }, { actor, ok: false });
+      throw new Error('act-on-template refuses: zero exact matches — never acting blind');
+    }
+    let match;
+    if (matchIndex === null || matchIndex === undefined) {
+      if (found.totalMatches !== 1) {
+        this.#record(session, 'act-on-template-refused', { reason: 'ambiguous-matches', totalMatches: found.totalMatches, templateSha256: sha256(Buffer.from(templateBase64, 'base64')) }, { actor, ok: false });
+        throw new Error(`act-on-template refuses: ${found.totalMatches} exact matches — ambiguity disclosed; pass matchIndex explicitly or make the template more specific`);
+      }
+      match = found.matches[0];
+    } else {
+      if (!Number.isInteger(matchIndex) || matchIndex < 0 || matchIndex >= found.matches.length) {
+        throw new Error(`matchIndex ${matchIndex} out of range — ${found.matches.length} matches returned in scan order`);
+      }
+      match = found.matches[matchIndex];
+    }
+    // exact integer center arithmetic — documented convention, no rounding ambiguity
+    const cx = match.x + Math.floor(found.template.width / 2);
+    const cy = match.y + Math.floor(found.template.height / 2);
+    const result = await this.click(sessionId, { x: cx, y: cy, button, double, actor });
+    this.#record(session, 'act-on-template', {
+      match, click: { x: cx, y: cy }, templateWidth: found.template.width, templateHeight: found.template.height,
+      totalMatches: found.totalMatches, matchIndex: matchIndex ?? 0,
+    }, { actor });
+    return {
+      ...result,
+      match,
+      click: { x: cx, y: cy },
+      template: found.template,
+      totalMatches: found.totalMatches,
+      exactness: 'recognition byte-exact; click point exact integer match-center; input through the standard consent/budget path',
     };
   }
 

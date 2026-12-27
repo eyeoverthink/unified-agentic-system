@@ -114,6 +114,7 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
   add('POST', '/api/desktop/sessions/:id/inspect', async ({ params, body }) => a.desktopBridge.inspect(params.id, { actor: 'operator', clip: body.clip || null }));
   add('POST', '/api/desktop/sessions/:id/find-template', async ({ params, body }) => a.desktopBridge.findTemplate(params.id, { ...body, actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/crop-capture', async ({ params, body }) => a.desktopBridge.cropCapture(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/act-on-template', async ({ params, body }) => a.desktopBridge.actOnTemplate(params.id, { ...body, actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/move', async ({ params, body }) => a.desktopBridge.move(params.id, { ...body, actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/click', async ({ params, body }) => a.desktopBridge.click(params.id, { ...body, actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/type', async ({ params, body }) => a.desktopBridge.type(params.id, { ...body, actor: 'operator' }));

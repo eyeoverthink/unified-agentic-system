@@ -169,6 +169,34 @@ variation, and theme changes are NOT recognition here — the template must matc
 exactly. That is the correct primitive for "did this exact icon appear exactly here" questions;
 recognition-under-variation belongs to model-based vision with its honest uncertainty.
 
+Capture paths: `CopyFromScreen` reads the composited screen (occlusion included — the matrix
+caught a real browser window covering the proof region, visually diagnosed). The optional
+`windowHandle` parameter captures one window through `PrintWindow` — occlusion-immune by
+construction, the right primitive for watching a specific application's content even when
+covered; hardware-accelerated content can render incomplete, verified never assumed.
+
+## Template-grounded interaction
+
+Since milestone 65 the recognition loop closes: `POST /api/desktop/sessions/:id/act-on-template`
+(and the `desktop_act_on_template` agent tool) recognize exactly, then click the match center
+(integer-exact `x + floor(width/2)`). The refusal contract is structural, never advisory:
+
+- zero matches refuse — acting blind is the catastrophic failure class of visual automation;
+- multiple matches refuse unless `matchIndex` is passed — ambiguity disclosed, never silently
+  resolved by picking the first hit;
+- refusals happen BEFORE input, so they never consume the interaction budget (test-proven).
+
+The occlusion argument is the composition's deepest property: with screen-composition capture
+an occluded target yields zero matches yields refusal — recognition-gating makes input SAFE
+under occlusion by construction, never wrong. Input positioning is pixel-exact through
+`SetCursorPos` (milestone 65 verifier caught the normalized SendInput move channel one pixel
+off at client level — the lossy roundtrip is replaced by the OS-exact primitive for every
+mouse positioning path: move, click, wheel).
+
+Honest boundary: recognition is point-in-time — the composited screen can change between
+capture and click. Clicks are global screen coordinates by OS construction: `windowHandle`
+capture proves content regardless of z-order but does not move the input target.
+
 ## Measured desktop planner reality
 
 Controlled owned-window smoke results on this machine:

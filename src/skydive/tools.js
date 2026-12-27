@@ -309,6 +309,25 @@ export function registerSkydiveTools(registry, { skydive, desktop }) {
   });
 
   registry.register({
+    name: 'desktop_act_on_template',
+    category: 'desktop',
+    description: 'Recognize-then-manipulate in one bounded action: find the exact template and click its match center (integer-exact x+floor(w/2)). Structural refusals: zero matches refuse (never acting blind), multiple matches refuse unless matchIndex is passed — ambiguity is disclosed, never silently resolved. A refusal never consumes the interaction budget. Input flows through the same consent/budget path as desktop_click. Honest boundary: recognition is point-in-time — the composited screen can change between capture and click, and an occluding window at that pixel receives the click instead.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        templateBase64: { type: 'string', description: 'PNG-encoded exact template' },
+        clip: { type: 'object' },
+        matchIndex: { type: 'number', description: 'explicit match selection when multiple matches are expected' },
+        button: { type: 'string', enum: ['left', 'right', 'middle'] },
+        double: { type: 'boolean' },
+      },
+      required: ['sessionId', 'templateBase64'],
+    },
+    run: ({ sessionId, templateBase64, clip, matchIndex, button, double }) => desktop.actOnTemplate(sessionId, { templateBase64, clip: clip || null, matchIndex: matchIndex ?? null, button: button || 'left', double: Boolean(double), actor: 'agent' }),
+  });
+
+  registry.register({
     name: 'desktop_inspect',
     category: 'desktop',
     risk: 'read',

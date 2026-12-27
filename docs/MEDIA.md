@@ -17,6 +17,7 @@ Media Hub is the foundation of the creation lane: a hashed media asset registry,
 | Intent-first generation: prompt compiled to canonical txt2img workflow — pure function of parameters, byte-reproducible | Real | RUB-MEDIA-04 + verify-media UI proof |
 | img2img: registry asset + intent compiles to canonical img2img workflow — source content-addressed, upload real, dimensions follow source honestly | Real | RUB-MEDIA-05 + verify-media UI proof |
 | Creative loop: generated outputs feed back as img2img inputs, provenance chained across generations | Real | `verify:media --live` crown |
+| Music generation: style tags + optional lyrics compile to canonical ACE-Step 1.5 workflow — dual-clip, aura-flow, sample-exact duration, byte-deterministic | Real | RUB-MEDIA-06 + `verify:media --live` crown |
 | Inventory verification: checkpoint/sampler checked against the server's own inventory, refusal honest, never substituted | Real | RUB-MEDIA-04 + UI refusal proof |
 | Live real generation: pixels dimension-exact, non-blank, byte-identical across same-seed generations | Real | `verify:media --live` crown |
 | Generation job lifecycle: submit → collect → provenance-linked asset in the registry | Real | RUB-MEDIA-02 + browser smoke |
@@ -45,6 +46,16 @@ The creative loop closes: any png/jpeg/webp image in the registry (imported OR p
 - **denoise is the creative control**: low values preserve source structure, high values reimagine, exactly 1 is honestly full regeneration — disclosed, never hidden.
 - **Provenance chains across generations**: the compiled graph carries the source identity inside itself (the content-addressed filename), the graph notes chain the source asset id, and the output asset links job and graph — a generated image feeding back as input is fully traceable in the signed ledger.
 - Inventory refusal happens **before upload** — a bad checkpoint never leaves orphaned files on the server.
+
+## Compose music — ACE-Step 1.5 (milestone 77)
+
+The music lane gains generative creation: style tags (genre, instruments, mood) plus optional structured lyrics compile into the canonical ACE-Step 1.5 workflow as a pure byte-reproducible function. The structure is the upstream-canonical one, verified live — dual qwen encoder (0.6b text + 1.7b LM planner, **both required** — single-clip conditioning is broken by architecture), ModelSamplingAuraFlow shift 3, negative conditioning zeroed (cfg 1 means it is structurally required, numerically unused), 8-step turbo sampling. Honest constraints:
+
+- **Duration is sample-exact**: 10s compiles to exactly 480000 samples at 48kHz stereo — verified by dependency-free FLAC STREAMINFO parsing, no external tools.
+- **Byte-deterministic**: same seed produces byte-identical FLAC across independent generations — including the LLM chain-of-thought planner chain. Measured live, proven in `--live`.
+- **Time honesty**: generation time scales with duration — tens of seconds warm for short clips, minutes cold (model loading + LLM planning). The UI says so.
+- **Negative prompting is not part of the ace-step architecture** — honestly absent in music mode, not hidden.
+- Honestly absent: cover/repaint (upstream ComfyUI futures), reference-audio conditioning, lora loading.
 
 ## This machine's real ComfyUI server (observed 2025-12-25)
 

@@ -312,6 +312,12 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     denoise: body.denoise, steps: body.steps, cfg: body.cfg, seed: body.seed,
     sampler: body.sampler, scheduler: body.scheduler, actor: 'operator',
   }));
+  add('POST', '/api/media/generate-music', ({ body }) => a.media.generateMusic({
+    tags: need(body.tags, 'tags required — music without intent is meaningless'),
+    lyrics: body.lyrics, unet: body.unet, clip1: body.clip1, clip2: body.clip2, vae: body.vae,
+    seconds: body.seconds, bpm: body.bpm, keyscale: body.keyscale, timesignature: body.timesignature,
+    language: body.language, seed: body.seed, steps: body.steps, actor: 'operator',
+  }));
 
   add('GET', '/api/media/jobs', () => a.media.listJobs({}));
   add('GET', '/api/media/jobs/:id', ({ params }) => {

@@ -5,6 +5,7 @@ import { newId, nowIso, sha256, truncate } from '../core/util.js';
 import { validateComfyGraph } from './comfyui.js';
 import { compileTxt2Img, verifyAgainstInventory } from './txt2img.js';
 import { compileImg2Img } from './img2img.js';
+import { compileTxt2Music, verifyMusicAgainstInventory } from './txt2music.js';
 
 export class MediaEngine {
   constructor({ store, assets, comfyui, ledger = null, bus = null }) {
@@ -169,6 +170,35 @@ export class MediaEngine {
   }
 
   /**
+   * Music intent-first generation (milestone 77): style tags plus optional lyrics compile
+   * into the canonical ACE-Step 1.5 workflow exactly — dual qwen encoder, aura-flow sampling,
+   * zeroed negative — inventory-verified against the server's own models, versioned, submitted.
+   * Output is lossless FLAC: sample-exact duration, byte-verified in collection.
+   */
+  async generateMusic({ tags, lyrics, unet, clip1, clip2, vae, seconds, bpm, keyscale, timesignature, language, seed, steps, actor = 'operator' } = {}) {
+    const compiled = compileTxt2Music({ tags, lyrics, unet, clip1, clip2, vae, seconds, bpm, keyscale, timesignature, language, seed, steps });
+    let inventory = null;
+    try {
+      const info = await this.comfyui.objectInfo();
+      inventory = verifyMusicAgainstInventory({ unet: compiled.summary.unet, clip1: compiled.summary.clip1, clip2: compiled.summary.clip2, vae: compiled.summary.vae }, info);
+      if (!inventory.ok) {
+        throw new Error(`server inventory refusal: ${inventory.problems.join('; ')}`);
+      }
+    } catch (e) {
+      if (e.message.startsWith('server inventory refusal')) throw e;
+      inventory = { ok: null, problems: [], note: 'server unreachable — inventory unverified; submission error will surface exactly' };
+    }
+    const saved = this.saveGraph({
+      name: `txt2music ${compiled.summary.seconds}s ${compiled.summary.unet}`,
+      graph: compiled.graph,
+      notes: `compiled from intent — seed ${compiled.summary.seed}, ${compiled.summary.seconds}s at ${compiled.summary.bpm}bpm ${compiled.summary.keyscale}, ${compiled.summary.steps} steps`,
+      actor,
+    });
+    const submission = await this.generate({ graphId: saved.graph.id, actor });
+    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id };
+  }
+
+  /**
    * Submit a generation job to the configured ComfyUI server.
    * The graph is validated before submission; the job row is durable so outputs can be
    * collected later even if the IDE restarts.
@@ -250,7 +280,8 @@ export class MediaEngine {
         const buf = await this.comfyui.viewFile({ filename: f.filename, subfolder: f.subfolder, type: f.type });
         const mime = f.kindHint === 'image'
           ? (/\.png$/i.test(f.filename) ? 'image/png' : /\.jpe?g$/i.test(f.filename) ? 'image/jpeg' : /\.webp$/i.test(f.filename) ? 'image/webp' : /\.gif$/i.test(f.filename) ? 'image/gif' : 'image/png')
-          : f.kindHint === 'video' ? 'video/mp4' : 'audio/mpeg';
+          : f.kindHint === 'video' ? 'video/mp4'
+            : (/\.flac$/i.test(f.filename) ? 'audio/flac' : /\.wav$/i.test(f.filename) ? 'audio/wav' : /\.ogg|\.opus$/i.test(f.filename) ? 'audio/ogg' : 'audio/mpeg');
         const { asset } = this.assets.register(buf, {
           mime,
           title: f.filename,
@@ -305,7 +336,7 @@ export class MediaEngine {
     return {
       assets: 'hashed media registry: image/audio/video/model3d/document kinds, dependency-free image dimensions, dedupe by sha256, 200 MB cap',
       graphs: 'versioned ComfyUI API-format workflow storage with structural validation and lineage (parent versions)',
-      generation: 'submit validated workflows to a user-owned ComfyUI server; durable jobs; collect outputs as provenance-linked assets; intent-first txt2img + img2img compilation exact (byte-reproducible canonical graphs, inventory-verified, content-addressed source upload, provenance chained across generations)',
+      generation: 'submit validated workflows to a user-owned ComfyUI server; durable jobs; collect outputs as provenance-linked assets; intent-first txt2img + img2img + music compilation exact (byte-reproducible canonical graphs, inventory-verified, content-addressed source upload, provenance chained across generations, ace-step music sample-exact and byte-deterministic)',
       server: this.comfyui?.baseUrl || 'not configured',
       boundary: 'media files are data — never executed or rendered server-side; generation execution belongs to the owner-configured ComfyUI server',
       notYet: 'no editing timeline, no ffmpeg processing, no audio synthesis of our own, no websocket live progress, no model downloading',

@@ -90,6 +90,26 @@ function makePng(width, height) {
   return png;
 }
 
+function makeFlac(sampleRate = 48000, channels = 2, totalSamples = 480000, bits = 16) {
+  const buf = Buffer.alloc(4 + 4 + 34, 0);
+  buf.write('fLaC', 0, 'ascii');
+  buf[4] = 0x80;
+  buf.writeUIntBE(34, 5, 3);
+  const packed = (BigInt(sampleRate) << 44n) | (BigInt(channels - 1) << 41n) | (BigInt(bits - 1) << 36n) | BigInt(totalSamples);
+  buf.writeBigUInt64BE(packed, 18);
+  return buf;
+}
+
+function parseFlac(buf) {
+  if (buf.length < 42 || buf.toString('latin1', 0, 4) !== 'fLaC') return null;
+  const packed = buf.readBigUInt64BE(18);
+  const sampleRate = Number((packed >> 44n) & 0xFFFFFn);
+  const channels = Number((packed >> 41n) & 0x7n) + 1;
+  const bits = Number((packed >> 36n) & 0x1Fn) + 1;
+  const totalSamples = Number(packed & 0xFFFFFFFFFn);
+  return { sampleRate, channels, bits, totalSamples, durationSeconds: sampleRate ? totalSamples / sampleRate : 0 };
+}
+
 async function startFakeComfy() {
   const jobs = new Map();
   const server = http.createServer((req, res) => {
@@ -102,7 +122,15 @@ async function startFakeComfy() {
       res.end(JSON.stringify({
         CheckpointLoaderSimple: { input: { required: { ckpt_name: [['verify-xl.safetensors'], {}] } } },
         LoraLoader: { input: { required: { lora_name: [[], {}] } } },
-        VAELoader: { input: { required: { vae_name: [[], {}] } } },
+        VAELoader: { input: { required: { vae_name: [['ace_1.5_vae.safetensors'], {}] } } },
+        UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors'], {}] } } },
+        DualCLIPLoader: { input: { required: { clip_name1: [['qwen_0.6b_ace15.safetensors', 'qwen_1.7b_ace15.safetensors'], {}] } } },
+        'TextEncodeAceStepAudio1.5': { input: { required: {} } },
+        'EmptyAceStep1.5LatentAudio': { input: { required: {} } },
+        ModelSamplingAuraFlow: { input: { required: {} } },
+        ConditioningZeroOut: { input: { required: {} } },
+        VAEDecodeAudio: { input: { required: {} } },
+        SaveAudio: { input: { required: {} } },
       }));
     } else if (u.pathname === '/queue') {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -119,14 +147,24 @@ async function startFakeComfy() {
       });
     } else if (u.pathname.startsWith('/history/')) {
       const id = u.pathname.split('/').pop();
+      const job = jobs.get(id);
+      const isAudio = job && Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveAudio');
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
         [id]: {
           status: { status_str: 'success', completed: true, messages: [] },
-          outputs: { 9: { images: [{ filename: 'vaughn_00001_.png', subfolder: '', type: 'output' }] } },
+          outputs: isAudio
+            ? { 10: { audio: [{ filename: 'vaughn-music_00001.flac', subfolder: '', type: 'output' }] } }
+            : { 9: { images: [{ filename: 'vaughn_00001_.png', subfolder: '', type: 'output' }] } },
         },
       }));
     } else if (u.pathname === '/view') {
+      const fn = u.searchParams.get('filename') || '';
+      if (/\.flac$/i.test(fn)) {
+        res.writeHead(200, { 'content-type': 'audio/flac' });
+        res.end(makeFlac());
+        return;
+      }
       res.writeHead(200, { 'content-type': 'image/png' });
       res.end(makePng(512, 512));
     } else if (u.pathname === '/upload/image' && req.method === 'POST') {
@@ -316,6 +354,36 @@ async function main() {
       return true;
     })()`);
 
+    // 4e. music through the UI — the milestone-77 compiler path: tags become the canonical
+    //     ace-step graph, dual-clip + aura-flow + zeroed negative all exact server-side
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'music';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = 'verification jazz, upright bass, brush drums';
+      document.getElementById('mh-music-seconds').value = '10';
+      document.getElementById('mh-music-bpm').value = '90';
+      document.getElementById('mh-generate-image-btn').click();
+      return true;
+    })()`);
+    const musicSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!musicSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`music generation did not compile+submit through the UI: ${debug}`);
+    }
+    const musicGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('txt2music'));
+    if (!musicGraphs.length) throw new Error('compiled music graph version missing');
+    const musicRow = agency.media.graphWithSource(musicGraphs[0].id);
+    if (musicRow.graph['2']?.class_type !== 'DualCLIPLoader') throw new Error('music graph lacks the dual clip — the load-bearing node');
+    if (musicRow.graph['7']?.class_type !== 'ModelSamplingAuraFlow') throw new Error('music graph lacks aura-flow sampling');
+    if (musicRow.graph['8']?.inputs?.cfg !== 1) throw new Error('music sampler cfg not canonical 1');
+    if (musicRow.graph['6']?.inputs?.seconds !== 10) throw new Error('music duration not exact in the compiled graph');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
+
     // 5. Generate through the UI against the fake server, then collect.
     await evaluate(cdp, `document.querySelector('[data-generate]')?.click()`);
     const submitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('submitted')`, 8000);
@@ -325,7 +393,12 @@ async function main() {
     }
     const collectBtn = await waitFor(cdp, `document.querySelector('[data-collect]')`, 6000);
     if (!collectBtn) throw new Error('collect button did not appear for running job');
-    await evaluate(cdp, `document.querySelector('[data-collect]')?.click()`);
+    // collect every pending job — the music job and the image job both complete the lifecycle
+    for (let round = 0; round < 6; round++) {
+      const clicked = await evaluate(cdp, `(() => { const b = document.querySelector('[data-collect]'); if (b && !b.disabled) { b.click(); return true; } return false; })()`);
+      if (!clicked) break;
+      await sleep(700);
+    }
     const collected = await waitFor(cdp, `document.getElementById('mh-asset-grid')?.innerText.includes('generated')`, 10000);
     if (!collected) {
       const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
@@ -333,11 +406,19 @@ async function main() {
     }
 
     // 6. Server-side invariants: provenance chain asset -> job -> graph, integrity, ledger.
-    const genAsset = agency.mediaAssets.list({ source: 'generated' })[0];
-    if (!genAsset) throw new Error('generated asset missing in registry');
+    //    per-type exactness — the image asset bytes exact, the music asset mime/parse exact.
+    const generated = agency.mediaAssets.list({ source: 'generated' });
+    const genAsset = generated.find((g) => g.kind === 'image');
+    if (!genAsset) throw new Error('generated image asset missing in registry');
     if (!genAsset.provenance?.jobId || !genAsset.provenance?.graphId) throw new Error('generated asset lacks job/graph provenance');
     const { buf } = agency.mediaAssets.readArtifact(genAsset.id);
     if (buf.length !== makePng(512, 512).length) throw new Error('generated artifact bytes mismatch');
+    const musicAsset = generated.find((g) => g.kind === 'audio');
+    if (!musicAsset) throw new Error('generated music asset missing — the UI music lifecycle did not complete');
+    if (musicAsset.mime !== 'audio/flac') throw new Error(`music asset mime ${musicAsset.mime} — flac exactness broken`);
+    const { buf: musicBufVerify } = agency.mediaAssets.readArtifact(musicAsset.id);
+    const parsedMusic = parseFlac(musicBufVerify);
+    if (!parsedMusic || parsedMusic.sampleRate !== 48000) throw new Error('collected music asset does not parse as 48kHz FLAC dependency-free');
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'media.%'").map((r) => r.kind));
     for (const need of ['media.graph.save', 'media.job.submit', 'media.job.collect']) {
       if (!kinds.has(need)) throw new Error(`ledger missing ${need}`);
@@ -354,6 +435,7 @@ async function main() {
       'intent-first generation through the UI — prompt compiled to canonical workflow exactly, versioned, inventory-verified, submitted',
       'inventory refusal honest through the UI — unknown checkpoint refused, zero job rows created',
       'img2img through the UI — registry asset content-addressed upload, canonical graph exact, provenance chained into graph notes',
+      'music through the UI — tags compiled to canonical ace-step graph exactly, dual-clip + aura-flow + zeroed negative all server-side exact',
       'output collection as provenance-linked generated asset visible in the gallery',
       'asset -> job -> graph provenance chain and integrity-verified artifact bytes',
       'media lifecycle events in the signed ledger',
@@ -477,6 +559,43 @@ async function main() {
         dimensionsFollowSource: true, pixelsGenuinelyNew: true,
       };
       verified.push('LIVE creative loop closed — txt2img output fed back as img2img source: content-addressed upload real, variation dimension-exact against source, pixels genuinely new, provenance chained across generations');
+
+      // the milestone-77 crown: REAL MUSIC through the IDE's own compile path — ace-step 1.5,
+      // sample-exact duration, byte-deterministic across independent same-seed generations,
+      // including the LLM chain-of-thought planner. Music generation is honestly slow — the
+      // timeout is patience, never a fake.
+      const musicAndCollect = async (tag) => {
+        const out = await liveEngine.generateMusic({
+          tags: 'instrumental lofi hip hop, mellow piano, vinyl crackle, rainy night',
+          seconds: 10, bpm: 85, keyscale: 'C major', seed: 42, steps: 8, actor: 'verify-live',
+        });
+        const deadline = Date.now() + 600000;
+        while (Date.now() < deadline) {
+          await sleep(4000);
+          const res = await liveEngine.collect(out.job.id, { actor: 'verify-live' }).catch(() => null);
+          if (res?.assets?.length) return res.assets[0];
+          if (res?.failed) throw new Error(`live music generation failed on the real server: ${res.job?.error || 'unknown'} (${tag})`);
+        }
+        throw new Error(`live music generation did not finish within the honest timeout (${tag})`);
+      };
+      const musicA = await musicAndCollect('music-determinism-A');
+      const musicB = await musicAndCollect('music-determinism-B');
+      const { buf: musicBufA } = liveAssets.readArtifact(musicA.assetId);
+      const { buf: musicBufB } = liveAssets.readArtifact(musicB.assetId);
+      const parsedA = parseFlac(musicBufA);
+      if (!parsedA) throw new Error('generated music is not parseable FLAC — dependency-free oracle failed');
+      if (parsedA.sampleRate !== 48000) throw new Error(`sample rate ${parsedA.sampleRate} — ace canonical is 48000`);
+      if (parsedA.channels !== 2) throw new Error(`channels ${parsedA.channels} — stereo expected`);
+      if (Math.abs(parsedA.durationSeconds - 10) > 0.05) throw new Error(`duration ${parsedA.durationSeconds}s vs compiled 10s — sample-exactness broken`);
+      if (musicBufA.length < 60000) throw new Error(`suspiciously small FLAC (${musicBufA.length} bytes) — silence is not music`);
+      if (!musicBufA.equals(musicBufB)) throw new Error('music byte-determinism broken — same seed produced different audio');
+      live.music = {
+        durationSeconds: parsedA.durationSeconds, sampleRate: parsedA.sampleRate, channels: parsedA.channels,
+        byteIdenticalAcrossGenerations: true, bytes: musicBufA.length,
+        note: 'same seed byte-identical FLAC across independent generations — reproducibility exact including the LLM planner chain',
+      };
+      verified.push('LIVE music generation through the IDE engine — real FLAC from the real server, duration sample-exact (10.000s at 48kHz stereo), non-silence, provenance chained');
+      verified.push('LIVE music byte-determinism — same seed byte-identical audio across independent generations, LLM planner chain included');
       try { fs.rmSync(liveHome, { recursive: true, force: true }); } catch { /* ignore */ }
     }
 

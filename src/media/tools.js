@@ -136,6 +136,37 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
     });
 
     registry.register({
+      name: 'media_generate_music',
+      category: 'media',
+      risk: 'approval',
+      timeoutMs: 60000,
+      description: 'Generate music from style tags plus optional lyrics — compiles the canonical ACE-Step 1.5 workflow exactly (dual qwen encoder, aura-flow sampling, zeroed negative; pure function, byte-reproducible), inventory-verified against the server honestly. Output is lossless FLAC with sample-exact duration; fixed seed reproduces byte-identical audio — measured live. Generation time scales with duration honestly (10s of audio ≈ tens of seconds warm, minutes cold). cover/repaint/reference-audio honestly absent.',
+      params: {
+        type: 'object',
+        required: ['tags'],
+        properties: {
+          tags: { type: 'string', minLength: 1, description: 'style description — genre, instruments, mood; the music intent' },
+          lyrics: { type: 'string', description: 'optional lyrics with [Verse]/[Chorus] structure markers; empty means instrumental-leaning' },
+          unet: { type: 'string', description: 'diffusion model — default acestep_v1.5_turbo.safetensors, inventory-verified' },
+          clip1: { type: 'string', description: 'dual encoder first clip — default qwen_0.6b_ace15.safetensors' },
+          clip2: { type: 'string', description: 'dual encoder second clip (LM planner) — default qwen_1.7b_ace15.safetensors' },
+          vae: { type: 'string', description: 'default ace_1.5_vae.safetensors' },
+          seconds: { type: 'number', description: 'duration 1-600 — generation time scales with this, honestly' },
+          bpm: { type: 'integer', description: '10-300' },
+          keyscale: { type: 'string', description: "musical key — 'C major', 'E minor', …" },
+          timesignature: { type: 'string', description: '2, 3, 4, or 6' },
+          language: { type: 'string', description: 'lyrics language code — en, zh, ja, …' },
+          seed: { type: 'integer', description: 'fixed seeds are the reproducibility contract — same seed byte-identical audio' },
+          steps: { type: 'integer', description: '1-64 — turbo is distilled for few steps, default 8' },
+        },
+      },
+      run: async (params, ctx) => {
+        const out = await media.generateMusic({ ...params, actor: ctx.agentId || 'operator' });
+        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId };
+      },
+    });
+
+    registry.register({
       name: 'media_job',
       category: 'media',
       timeoutMs: 120000,

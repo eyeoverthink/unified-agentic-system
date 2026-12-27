@@ -20,6 +20,31 @@ function makePng(width = 4, height = 3) {
   return png;
 }
 
+// Minimal valid FLAC header: 'fLaC' magic + STREAMINFO metadata block with exact
+// sample rate / channels / total samples packed per the format spec (dependency-free parse target).
+function makeFlac(sampleRate = 48000, channels = 2, totalSamples = 480000, bits = 16) {
+  const buf = Buffer.alloc(4 + 4 + 34, 0);
+  buf.write('fLaC', 0, 'ascii');
+  buf[4] = 0x80; // last-metadata-block flag + type 0 (STREAMINFO)
+  buf.writeUIntBE(34, 5, 3); // block length
+  // bytes 8..17: min/max blocksize (2+2), min/max framesize (3+3) — zeroed, legal for the test fixture
+  // bytes 18..25: 20 bits sample rate, 3 bits channels-1, 5 bits bps-1, 36 bits total samples
+  const packed = (BigInt(sampleRate) << 44n) | (BigInt(channels - 1) << 41n) | (BigInt(bits - 1) << 36n) | BigInt(totalSamples);
+  buf.writeBigUInt64BE(packed, 18);
+  return buf;
+}
+
+// Dependency-free FLAC STREAMINFO parse — the verification oracle for generated music.
+export function parseFlac(buf) {
+  if (buf.length < 42 || buf.toString('latin1', 0, 4) !== 'fLaC') return null;
+  const packed = buf.readBigUInt64BE(18);
+  const sampleRate = Number((packed >> 44n) & 0xFFFFFn);
+  const channels = Number((packed >> 41n) & 0x7n) + 1;
+  const bits = Number((packed >> 36n) & 0x1Fn) + 1;
+  const totalSamples = Number(packed & 0xFFFFFFFFFn);
+  return { sampleRate, channels, bits, totalSamples, durationSeconds: sampleRate ? totalSamples / sampleRate : 0 };
+}
+
 const VALID_GRAPH = {
   3: { class_type: 'KSampler', inputs: { seed: 42, model: ['4', 0], positive: ['6', 0], negative: ['7', 0], latent_image: ['5', 0] } },
   4: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'test.safetensors' } },
@@ -43,7 +68,15 @@ async function startFakeComfy() {
       res.end(JSON.stringify({
         CheckpointLoaderSimple: { input: { required: { ckpt_name: [['realistic-test.safetensors', 'anime-test.safetensors'], {}] } } },
         LoraLoader: { input: { required: { lora_name: [['detail-test.safetensors'], {}] } } },
-        VAELoader: { input: { required: { vae_name: [['vae-test.safetensors'], {}] } } },
+        VAELoader: { input: { required: { vae_name: [['vae-test.safetensors', 'ace_1.5_vae.safetensors'], {}] } } },
+        UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors'], {}] } } },
+        DualCLIPLoader: { input: { required: { clip_name1: [['qwen_0.6b_ace15.safetensors', 'qwen_1.7b_ace15.safetensors'], {}] } } },
+        'TextEncodeAceStepAudio1.5': { input: { required: {} } },
+        'EmptyAceStep1.5LatentAudio': { input: { required: {} } },
+        ModelSamplingAuraFlow: { input: { required: {} } },
+        ConditioningZeroOut: { input: { required: {} } },
+        VAEDecodeAudio: { input: { required: {} } },
+        SaveAudio: { input: { required: {} } },
         KSampler: { input: { required: {} } },
       }));
     } else if (u.pathname === '/queue') {
@@ -64,15 +97,22 @@ async function startFakeComfy() {
       const job = jobs.get(id);
       res.writeHead(200, { 'content-type': 'application/json' });
       if (!job) { res.end(JSON.stringify({})); return; }
+      const isAudio = Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveAudio');
       res.end(JSON.stringify({
         [id]: {
           status: { status_str: 'success', completed: true, messages: [] },
-          outputs: {
-            9: { images: [{ filename: 'verify_00001_.png', subfolder: '', type: 'output' }] },
-          },
+          outputs: isAudio
+            ? { 10: { audio: [{ filename: 'verify-music_00001.flac', subfolder: '', type: 'output' }] } }
+            : { 9: { images: [{ filename: 'verify_00001_.png', subfolder: '', type: 'output' }] } },
         },
       }));
     } else if (u.pathname === '/view') {
+      const filename = u.searchParams.get('filename') || '';
+      if (/\.flac$/i.test(filename)) {
+        res.writeHead(200, { 'content-type': 'audio/flac' });
+        res.end(makeFlac(48000, 2, 480000));
+        return;
+      }
       res.writeHead(200, { 'content-type': 'image/png' });
       res.end(makePng(512, 512));
     } else if (u.pathname === '/upload/image' && req.method === 'POST') {
@@ -467,6 +507,132 @@ test('RUB-MEDIA-05: img2img compiler — canonical graph exact, source content-a
         'unknown checkpoint refused BEFORE upload — no orphaned server state',
       );
       assert.equal(fake.uploads.size, uploadsBefore, 'inventory refusal happens before upload — fail-closed ordering exact');
+    } finally {
+      await ctx.cleanup();
+      await fake.close();
+    }
+  }
+});
+
+
+test('RUB-MEDIA-06: txt2music compiler — canonical ace-step graph exact, dual-clip truth, honest validation, inventory verification never invents, audio collection real', async () => {
+  const { compileTxt2Music, verifyMusicAgainstInventory } = await import('../src/media/txt2music.js');
+
+  // 1. the compiled graph is exactly the canonical ace-step 1.5 structure — every node,
+  //    every link accounted for, including the non-obvious truths that cost probe iterations
+  {
+    const { graph, summary } = compileTxt2Music({ tags: 'lofi hip hop, piano', lyrics: '[Verse]\ntest', seconds: 30, bpm: 85, keyscale: 'E minor', seed: 42, steps: 8 });
+    assert.deepEqual(Object.keys(graph).sort((a, b) => Number(a) - Number(b)), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'], 'exactly ten canonical nodes');
+    assert.equal(graph['2'].class_type, 'DualCLIPLoader', 'the dual clip is load-bearing — single-clip paths produce broken conditioning, never valid audio');
+    assert.equal(graph['2'].inputs.clip_name1, 'qwen_0.6b_ace15.safetensors');
+    assert.equal(graph['2'].inputs.clip_name2, 'qwen_1.7b_ace15.safetensors');
+    assert.equal(graph['2'].inputs.type, 'ace');
+    assert.deepEqual(graph['4'].inputs.clip, ['2', 0], 'ace encoder consumes the dual clip exactly');
+    assert.equal(graph['4'].inputs.tags, 'lofi hip hop, piano');
+    assert.equal(graph['4'].inputs.duration, 30);
+    assert.equal(graph['4'].inputs.keyscale, 'E minor');
+    assert.equal(graph['4'].inputs.generate_audio_codes, true, 'LM chain-of-thought planner on by default — quality-bearing');
+    assert.equal(graph['5'].class_type, 'ConditioningZeroOut');
+    assert.deepEqual(graph['5'].inputs.conditioning, ['4', 0], 'negative is the positive zeroed — structurally required, numerically unused at cfg 1');
+    assert.equal(graph['6'].class_type, 'EmptyAceStep1.5LatentAudio');
+    assert.equal(graph['6'].inputs.seconds, 30, 'latent duration matches intent exactly');
+    assert.equal(graph['7'].class_type, 'ModelSamplingAuraFlow');
+    assert.equal(graph['7'].inputs.shift, 3, 'aura-flow shift 3 — canonical, not a choice');
+    assert.deepEqual(graph['8'].inputs.model, ['7', 0], 'sampler consumes the aura-flow output — never the raw unet');
+    assert.equal(graph['8'].inputs.cfg, 1, 'cfg 1 canonical for turbo');
+    assert.equal(graph['8'].inputs.scheduler, 'simple');
+    assert.deepEqual(graph['9'].inputs.samples, ['8', 0]);
+    assert.equal(graph['10'].class_type, 'SaveAudio');
+    const validation = validateComfyGraph(graph);
+    assert.ok(validation.ok, `compiled music graph validates clean: ${validation.problems.join('; ')}`);
+    assert.equal(validation.stats.nodes, 10);
+    assert.match(summary.structure, /canonical ace-step/, 'summary discloses the structure honestly');
+  }
+
+  // 2. pure-function reproducibility
+  {
+    const a = compileTxt2Music({ tags: 'x', seed: 7 });
+    const b = compileTxt2Music({ tags: 'x', seed: 7 });
+    assert.equal(JSON.stringify(a.graph), JSON.stringify(b.graph), 'compiled graph byte-reproducible');
+    const c = compileTxt2Music({ tags: 'x', seed: 8 });
+    assert.notEqual(JSON.stringify(a.graph), JSON.stringify(c.graph), 'different seed different graph');
+    const d = compileTxt2Music({ tags: 'x', seed: 7, seconds: 60 });
+    assert.notEqual(JSON.stringify(a.graph), JSON.stringify(d.graph), 'different duration different graph — no hidden normalization');
+  }
+
+  // 3. honest validation — every parameter class refused exactly
+  {
+    assert.throws(() => compileTxt2Music({}), /tags are required/, 'missing tags refused');
+    assert.throws(() => compileTxt2Music({ tags: '  ' }), /tags are required/, 'blank tags refused');
+    assert.throws(() => compileTxt2Music({ tags: 'x', seconds: 0 }), /seconds/);
+    assert.throws(() => compileTxt2Music({ tags: 'x', seconds: 601 }), /seconds/, 'duration beyond hardware-honest cap refused');
+    assert.throws(() => compileTxt2Music({ tags: 'x', bpm: 5 }), /bpm/);
+    assert.throws(() => compileTxt2Music({ tags: 'x', keyscale: 'H major' }), /keyscale/, 'impossible key refused — H is not a pitch class in this system');
+    assert.throws(() => compileTxt2Music({ tags: 'x', timesignature: '5' }), /timesignature/);
+    assert.throws(() => compileTxt2Music({ tags: 'x', unet: '../evil.safetensors' }), /unet/, 'path traversal refused in model names');
+    assert.throws(() => compileTxt2Music({ tags: 'x', seed: -1 }), /seed/);
+  }
+
+  // 4. inventory verification never invents — missing nodes/models honestly surfaced
+  {
+    const goodInfo = {
+      UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors'], {}] } } },
+      DualCLIPLoader: { input: { required: { clip_name1: [['qwen_0.6b_ace15.safetensors', 'qwen_1.7b_ace15.safetensors'], {}] } } },
+      VAELoader: { input: { required: { vae_name: [['ace_1.5_vae.safetensors'], {}] } } },
+      'TextEncodeAceStepAudio1.5': {}, 'EmptyAceStep1.5LatentAudio': {}, ModelSamplingAuraFlow: {}, ConditioningZeroOut: {}, VAEDecodeAudio: {}, SaveAudio: {},
+    };
+    const ok = verifyMusicAgainstInventory({ unet: 'acestep_v1.5_turbo.safetensors', clip1: 'qwen_0.6b_ace15.safetensors', clip2: 'qwen_1.7b_ace15.safetensors', vae: 'ace_1.5_vae.safetensors' }, goodInfo);
+    assert.ok(ok.ok, `canonical inventory passes: ${ok.problems.join('; ')}`);
+    const missing = verifyMusicAgainstInventory({ unet: 'nonexistent.safetensors', clip1: 'qwen_0.6b_ace15.safetensors', clip2: 'qwen_1.7b_ace15.safetensors', vae: 'ace_1.5_vae.safetensors' }, goodInfo);
+    assert.ok(!missing.ok, 'unknown unet refused');
+    assert.match(missing.problems[0], /no substitution/, 'refusal names the no-substitution invariant');
+    const noNodes = verifyMusicAgainstInventory({ unet: 'acestep_v1.5_turbo.safetensors', clip1: 'qwen_0.6b_ace15.safetensors', clip2: 'qwen_1.7b_ace15.safetensors', vae: 'ace_1.5_vae.safetensors' }, {});
+    assert.ok(!noNodes.ok, 'server without ace nodes refuses honestly');
+    assert.match(noNodes.problems.join(' '), /TextEncodeAceStepAudio1\.5/, 'missing node classes named exactly');
+  }
+
+  // 5. engine lifecycle — compile+inventory-verify+version+submit+collect, audio mime exact,
+  //    flac artifact extension correct, provenance chained
+  {
+    const fake = await startFakeComfy();
+    const ctx = await createTestAgency({
+      overrides: { media: { comfyuiUrl: fake.url } },
+    });
+    try {
+      const media = ctx.agency.media;
+      const out = await media.generateMusic({ tags: 'test jazz, upright bass', seconds: 10, bpm: 90, seed: 42, actor: 'test' });
+      assert.ok(out.job.id, 'music job created through the real lifecycle');
+      assert.ok(out.inventory.ok, 'canonical inventory verified');
+      assert.equal(out.compiled.seconds, 10, 'duration honestly round-trips');
+      assert.equal(out.compiled.sampler, 'euler/simple cfg 1 — ace-step turbo canonical, not a choice', 'sampler truth disclosed');
+
+      // collect — the fake emits a flac; mime/extension/parse must be exact
+      const collected = await media.collect(out.job.id, { actor: 'test' });
+      assert.ok(collected.assets.length, 'audio output collected');
+      const asset = ctx.agency.mediaAssets.get(collected.assets[0].assetId);
+      assert.equal(asset.mime, 'audio/flac', 'flac mime exact — never mislabeled mp3');
+      assert.ok(asset.artifactPath.endsWith('.flac'), 'artifact extension correct');
+      assert.equal(asset.kind, 'audio', 'kind classified audio');
+      assert.equal(asset.provenance.jobId, out.job.id, 'provenance chains the job');
+      assert.equal(asset.provenance.graphId, out.graphId, 'provenance chains the compiled graph');
+
+      // the dependency-free oracle parses what collection registered
+      const { buf } = ctx.agency.mediaAssets.readArtifact(asset.id);
+      const parsed = parseFlac(buf);
+      assert.ok(parsed, 'flac parseable dependency-free');
+      assert.equal(parsed.sampleRate, 48000);
+      assert.equal(parsed.channels, 2);
+
+      // repeat intent dedupes exactly
+      const again = await media.generateMusic({ tags: 'test jazz, upright bass', seconds: 10, bpm: 90, seed: 42, actor: 'test' });
+      assert.equal(again.graphId, out.graphId, 'identical intent reuses the exact same graph version');
+
+      // honest refusal — unknown model before any submission
+      await assert.rejects(
+        () => media.generateMusic({ tags: 'x', unet: 'nonexistent.safetensors', actor: 'test' }),
+        /inventory refusal/,
+        'unknown unet refused before submission',
+      );
     } finally {
       await ctx.cleanup();
       await fake.close();

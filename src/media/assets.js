@@ -125,7 +125,7 @@ export class MediaAssets {
     const kind = mimeKind(mime);
     const dims = IMAGE_MIMES.has(mime) ? imageDimensions(buf, mime) : null;
     const id = newId('med');
-    const ext = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'image/bmp': '.bmp', 'image/svg+xml': '.svg', 'audio/mpeg': '.mp3', 'audio/wav': '.wav', 'audio/ogg': '.ogg', 'video/mp4': '.mp4', 'video/webm': '.webm', 'model/gltf-binary': '.glb', 'application/json': '.json', 'text/plain': '.txt', 'text/markdown': '.md', 'application/pdf': '.pdf' }[mime] || '.bin';
+    const ext = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'image/bmp': '.bmp', 'image/svg+xml': '.svg', 'audio/mpeg': '.mp3', 'audio/wav': '.wav', 'audio/ogg': '.ogg', 'audio/flac': '.flac', 'video/mp4': '.mp4', 'video/webm': '.webm', 'model/gltf-binary': '.glb', 'application/json': '.json', 'text/plain': '.txt', 'text/markdown': '.md', 'application/pdf': '.pdf' }[mime] || '.bin';
     const rel = path.join('media', 'artifacts', `${hash.slice(0, 24)}${ext}`);
     const abs = path.join(this.dir, `${hash.slice(0, 24)}${ext}`);
     fs.writeFileSync(abs, buf);

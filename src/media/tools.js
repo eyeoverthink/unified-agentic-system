@@ -171,7 +171,7 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
       category: 'media',
       risk: 'approval',
       timeoutMs: 60000,
-      description: 'Generate video from a text prompt — compiles the canonical wan2.2 ti2v workflow exactly (umt5/wan encoder, SD3-shifted sampling, temporal VAE; pure function, byte-reproducible), inventory-verified against the server honestly. COST IS HONEST: minutes-scale even warm on this hardware — the most expensive generation class. Dimensions must be multiples of 32, frames 4n+1 — the temporal VAE constraints exactly. image-to-video start frames, controlnet variants, audio tracks honestly absent.',
+      description: 'Generate video from a text prompt — compiles the canonical wan2.2 ti2v workflow exactly (umt5/wan encoder, SD3-shifted sampling, temporal VAE; pure function, byte-reproducible), inventory-verified against the server honestly. COST IS HONEST: minutes-scale even warm on this hardware — the most expensive generation class. Dimensions must be multiples of 32, frames 4n+1 — the temporal VAE constraints exactly. OPTIONAL AUDIO MUXING: pass audioAssetId (registry audio asset — flac/mp3/wav/ogg/m4a, e.g. txt2music output) to fuse the music and video lanes into a music video; duration honesty — the video track stays frames/fps exactly, longer audio is cut at the container boundary, ffmpeg muxing semantics disclosed. controlnet variants honestly absent.',
       params: {
         type: 'object',
         required: ['prompt'],
@@ -188,11 +188,12 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
           steps: { type: 'integer', description: '1-40, template canonical 20' },
           cfg: { type: 'number', description: 'template canonical 5' },
           seed: { type: 'integer', description: 'fixed seeds are the reproducibility contract' },
+          audioAssetId: { type: 'string', description: 'optional registry audio asset id — muxed into the video container; music-video fusion' },
         },
       },
       run: async (params, ctx) => {
         const out = await media.generateVideo({ ...params, actor: ctx.agentId || 'operator' });
-        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId };
+        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId, ...(out.audioUploadedAs ? { audioUploadedAs: out.audioUploadedAs } : {}) };
       },
     });
 
@@ -201,7 +202,7 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
       category: 'media',
       risk: 'approval',
       timeoutMs: 60000,
-      description: 'Animate a registry image into video — the creative chain closing: text became pixels became movement. Source bytes are integrity-verified, uploaded content-addressed exactly as img2img, compiled into the canonical wan2.2 graph with start_image honestly connected. DIMENSION HONESTY: the server scales the start image into the latent geometry — output dimensions are the compiled width/height, NOT the source dimensions; disclosed, never hidden. Same honest cost as txt2video: minutes-scale even warm. Dimensions multiples of 32, frames 4n+1.',
+      description: 'Animate a registry image into video — the creative chain closing: text became pixels became movement. Source bytes are integrity-verified, uploaded content-addressed exactly as img2img, compiled into the canonical wan2.2 graph with start_image honestly connected. DIMENSION HONESTY: the server scales the start image into the latent geometry — output dimensions are the compiled width/height, NOT the source dimensions; disclosed, never hidden. Same honest cost as txt2video: minutes-scale even warm. Dimensions multiples of 32, frames 4n+1. OPTIONAL AUDIO MUXING: pass audioAssetId to fuse a soundtrack into the container.',
       params: {
         type: 'object',
         required: ['assetId', 'prompt'],
@@ -216,11 +217,12 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
           steps: { type: 'integer' },
           cfg: { type: 'number' },
           seed: { type: 'integer', description: 'fixed seeds are the reproducibility contract' },
+          audioAssetId: { type: 'string', description: 'optional registry audio asset id — muxed into the video container' },
         },
       },
       run: async (params, ctx) => {
         const out = await media.generateImg2Video({ ...params, actor: ctx.agentId || 'operator' });
-        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId, uploadedAs: out.uploadedAs };
+        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId, uploadedAs: out.uploadedAs, ...(out.audioUploadedAs ? { audioUploadedAs: out.audioUploadedAs } : {}) };
       },
     });
 

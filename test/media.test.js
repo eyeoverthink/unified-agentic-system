@@ -6,6 +6,7 @@ import http from 'node:http';
 import { createTestAgency } from './helpers.js';
 import { imageDimensions, guessMime, mimeKind } from '../src/media/assets.js';
 import { validateComfyGraph, ComfyUiClient } from '../src/media/comfyui.js';
+import { compileTxt2Video, compileImg2Video, verifyVideoAgainstInventory } from '../src/media/txt2video.js';
 
 // Minimal valid PNG (1x1 red pixel) with correct IHDR width/height bytes.
 function makePng(width = 4, height = 3) {
@@ -184,6 +185,7 @@ async function startFakeComfy() {
         VoxelToMesh: { input: { required: {} } },
         SaveGLB: { input: { required: {} } },
         LoadImage: { input: { required: {} } },
+        LoadAudio: { input: { required: {} } },
         'TextEncodeAceStepAudio1.5': { input: { required: {} } },
         'EmptyAceStep1.5LatentAudio': { input: { required: {} } },
         ModelSamplingAuraFlow: { input: { required: {} } },
@@ -1117,5 +1119,87 @@ test('RUB-MEDIA-09: img2model compiler — canonical hunyuan3d graph exact, visu
       await ctx.cleanup();
       await fake.close();
     }
+  }
+});
+
+test('RUB-MEDIA-10: audio-on-video muxing — canonical graph exact, soundtrack content-addressed, duration honesty disclosed, refusal classes honest', async () => {
+  // 1. compiler purity — muxed vs silent graphs differ by exactly one node and one input,
+  //    everything else byte-identical: the diff is meaningful by construction
+  const base = { prompt: 'a ship at sea', width: 320, height: 320, frames: 17, fps: 16, seed: 7 };
+  const silent = compileTxt2Video(base);
+  const muxed = compileTxt2Video({ ...base, audioFile: 'uas-audio-deadbeef.flac' });
+  assert.equal(muxed.graph['13'].class_type, 'LoadAudio', 'node 13 is exactly LoadAudio — the stable cross-variant id');
+  assert.equal(muxed.graph['13'].inputs.audio, 'uas-audio-deadbeef.flac', 'LoadAudio references the exact upload name');
+  assert.deepEqual(muxed.graph['10'].inputs.audio, ['13', 0], 'CreateVideo audio input wired to node 13 output 0 exactly');
+  assert.ok(!('audio' in silent.graph['10'].inputs), 'silent graph CreateVideo has no audio input — wiring honest by absence');
+  assert.ok(!('13' in silent.graph), 'silent graph has no node 13');
+  for (const id of Object.keys(silent.graph)) {
+    if (id === '10') {
+      const { audio, ...restMuxed } = muxed.graph[id].inputs;
+      assert.deepEqual(restMuxed, silent.graph[id].inputs, 'node 10 differs only by the audio input — diff meaningful');
+    } else {
+      assert.deepEqual(muxed.graph[id], silent.graph[id], 'every other node byte-identical — muxing adds, never mutates');
+    }
+  }
+  assert.equal(muxed.summary.audioFile, 'uas-audio-deadbeef.flac', 'summary carries the audio provenance');
+  assert.ok(muxed.summary.audioHonesty.includes('frames/fps'), 'duration honesty disclosed in the summary');
+  assert.equal(silent.summary.audioFile, null, 'silent summary honestly null');
+
+  // 2. img2video muxing — the same addition on top of the start-frame graph
+  const i2v = compileImg2Video({ ...base, sourceImage: 'uas-src-x.png', audioFile: 'uas-audio-deadbeef.flac' });
+  assert.equal(i2v.graph['12'].class_type, 'LoadImage', 'start frame intact');
+  assert.equal(i2v.graph['13'].class_type, 'LoadAudio', 'audio node coexists with start frame — ids stable');
+  assert.deepEqual(i2v.graph['10'].inputs.audio, ['13', 0], 'CreateVideo audio wired in i2v exactly as t2v');
+
+  // 3. validation honesty — malformed audioFile refused before any server contact
+  assert.throws(() => compileTxt2Video({ ...base, audioFile: '../escape.flac' }), /audioFile/, 'path-traversal audio name refused at compile time');
+  assert.throws(() => compileTxt2Video({ ...base, audioFile: 42 }), /audioFile/, 'non-string audioFile refused at compile time');
+  // inventory honesty — a server without LoadAudio cannot mux, refused before submission
+  const noAudioServer = verifyVideoAgainstInventory({ unet: 'wan2.2_ti2v_5B_fp16.safetensors', clip: 'umt5_xxl_fp8_e4m3fn_scaled.safetensors', vae: 'wan2.2_vae.safetensors', audioFile: 'x.flac' }, {
+    UNETLoader: { input: { required: { unet_name: [['wan2.2_ti2v_5B_fp16.safetensors'], {}] } } },
+    CLIPLoader: { input: { required: { clip_name: [['umt5_xxl_fp8_e4m3fn_scaled.safetensors'], {}] } } },
+    VAELoader: { input: { required: { vae_name: [['wan2.2_vae.safetensors'], {}] } } },
+    Wan22ImageToVideoLatent: {}, ModelSamplingSD3: {}, CreateVideo: {}, SaveVideo: {},
+  });
+  assert.equal(noAudioServer.ok, false, 'missing LoadAudio refuses honestly');
+  assert.ok(noAudioServer.problems.some((p) => p.includes('LoadAudio')), 'refusal names the missing node exactly');
+
+  // 4. engine lifecycle — registry audio asset uploads content-addressed, compiles into the
+  //    graph, provenance chains into notes, result carries the audio linkage
+  const fake = await startFakeComfy();
+  const ctx = await createTestAgency({ overrides: { media: { comfyuiUrl: fake.url } } });
+  try {
+    const media = ctx.agency.media;
+    const flacBytes = makeFlac(48000, 2, 480000);
+    const { asset: audioAsset } = ctx.agency.mediaAssets.register(flacBytes, { mime: 'audio/flac', title: 'soundtrack.flac', source: 'imported', actor: 'test' });
+    assert.equal(audioAsset.kind, 'audio', 'kind classified audio for the fixture');
+
+    const out = await media.generateVideo({ prompt: 'a music video', width: 320, height: 320, frames: 17, fps: 16, seed: 7, audioAssetId: audioAsset.id, actor: 'test' });
+    assert.ok(out.inventory.ok, 'inventory verified with audioFile present');
+    const expectedName = 'uas-audio-' + audioAsset.sha256.slice(0, 24) + '.flac';
+    assert.equal(out.audioUploadedAs, expectedName, 'content-addressed audio upload exact — same bytes same name, idempotent');
+    assert.ok(fake.uploads.has(expectedName), 'audio upload hit the server wire with the exact content-addressed name');
+    assert.equal(out.audioAssetId, audioAsset.id, 'result carries the audio asset linkage');
+    const row = media.graphWithSource(out.graphId);
+    assert.equal(row.graph['13'].inputs.audio, expectedName, 'compiled graph references the content-addressed audio exactly');
+    assert.deepEqual(row.graph['10'].inputs.audio, ['13', 0], 'CreateVideo wired on the wire-shape graph');
+    assert.ok(row.notes.includes(audioAsset.id), 'graph notes chain the audio asset — provenance structural');
+
+    // collection still works — muxed output is an mp4 like any video job
+    const collected = await media.collect(out.job.id, { actor: 'test' });
+    assert.ok(collected.assets.length, 'muxed video output collected');
+    const vasset = ctx.agency.mediaAssets.get(collected.assets[0].assetId);
+    assert.equal(vasset.mime, 'video/mp4', 'muxed output mime exact');
+
+    // refusal classes — honestly refused before upload, never after
+    const png = makePng(64, 64);
+    const { asset: imgAsset } = ctx.agency.mediaAssets.register(png, { mime: 'image/png', title: 'not-audio.png', source: 'imported', actor: 'test' });
+    const uploadsBefore = fake.uploads.size;
+    await assert.rejects(() => media.generateVideo({ prompt: 'x', width: 320, height: 320, frames: 17, audioAssetId: imgAsset.id, actor: 'test' }), /not audio/, 'image asset as soundtrack honestly refused');
+    await assert.rejects(() => media.generateVideo({ prompt: 'x', width: 320, height: 320, frames: 17, audioAssetId: 'nonexistent', actor: 'test' }), /asset/, 'missing asset honestly refused');
+    assert.equal(fake.uploads.size, uploadsBefore, 'refusals happen before upload — no orphaned server state, fail-closed ordering exact');
+  } finally {
+    await ctx.cleanup();
+    await fake.close();
   }
 });

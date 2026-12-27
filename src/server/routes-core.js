@@ -322,7 +322,7 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
     negative: body.negative, unet: body.unet, clip: body.clip, vae: body.vae,
     width: body.width, height: body.height, frames: body.frames, fps: body.fps,
-    steps: body.steps, cfg: body.cfg, seed: body.seed, actor: 'operator',
+    steps: body.steps, cfg: body.cfg, seed: body.seed, audioAssetId: body.audioAssetId, actor: 'operator',
   }));
   add('POST', '/api/media/generate-model3d', ({ body }) => a.media.generateModel3D({
     assetId: need(body.assetId, 'assetId required — image-to-3D creates from an existing asset, never from nothing'),
@@ -334,7 +334,7 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
     negative: body.negative, unet: body.unet, clip: body.clip, vae: body.vae,
     width: body.width, height: body.height, frames: body.frames, fps: body.fps,
-    steps: body.steps, cfg: body.cfg, seed: body.seed, actor: 'operator',
+    steps: body.steps, cfg: body.cfg, seed: body.seed, audioAssetId: body.audioAssetId, actor: 'operator',
   }));
 
   add('GET', '/api/media/jobs', () => a.media.listJobs({}));

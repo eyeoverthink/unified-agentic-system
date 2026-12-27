@@ -115,6 +115,16 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
         : '<option value="">no eligible image assets — import or generate one first</option>';
       if (eligible.some((a) => a.id === prev)) picker.value = prev;
     }
+
+    // keep the video soundtrack picker in sync — audio assets only, exactly what the muxer accepts
+    const audioPicker = container.querySelector('#mh-audio-asset');
+    if (audioPicker) {
+      const prev = audioPicker.value;
+      const audioAssets = ui.assets.filter((a) => a.kind === 'audio');
+      audioPicker.innerHTML = '<option value="">none — silent video</option>'
+        + audioAssets.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml((a.title || a.id).slice(0, 40))} (${fmtBytes(a.bytes)})</option>`).join('');
+      if (audioAssets.some((a) => a.id === prev)) audioPicker.value = prev;
+    }
   }
 
   function renderGraphs() {
@@ -280,6 +290,7 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
               <label class="mh-video-only" style="display:none">h <input id="mh-video-height" type="number" value="352" step="32" min="32" max="1280" data-mh-busy style="width:70px"></label>
               <label class="mh-video-only" style="display:none" title="4n+1 — temporal VAE structure; duration is frames/fps">frames <input id="mh-video-frames" type="number" value="33" min="5" max="121" data-mh-busy style="width:64px"></label>
               <label class="mh-video-only" style="display:none">fps <input id="mh-video-fps" type="number" value="16" min="1" max="60" data-mh-busy style="width:56px"></label>
+              <label class="mh-video-only" style="display:none" title="optional — mux a registry audio asset (e.g. txt2music output) into the video container; duration stays frames/fps exactly, longer audio is cut">soundtrack <select id="mh-audio-asset" data-mh-busy style="max-width:180px"><option value="">none — silent video</option></select></label>
               <label class="mh-model-only" style="display:none" title="latent grid density — template default 3072, drives cost directly">resolution <input id="mh-model-res" type="number" value="1024" step="256" min="256" max="4096" data-mh-busy style="width:80px"></label>
               <label class="mh-model-only" style="display:none" title="voxel decode density — canonical 256">octree <input id="mh-model-octree" type="number" value="128" step="64" min="64" max="384" data-mh-busy style="width:70px"></label>
               <label>steps <input id="mh-steps" type="number" value="20" min="1" max="150" data-mh-busy style="width:64px"></label>
@@ -353,7 +364,7 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
           : mode === 'music'
             ? 'music: the prompt becomes style tags — genre, instruments, mood. Compiles the canonical ACE-Step 1.5 workflow exactly — output is lossless FLAC, sample-exact duration, byte-identical given the seed. Time scales with duration honestly: tens of seconds warm, minutes cold. Negative prompting is not part of the ace-step architecture — honestly absent here, not hidden.'
             : mode === 'video'
-              ? 'video: compiles the canonical wan2.2 ti2v workflow exactly — uni_pc/simple sampling, temporal VAE, fps-packed output. COST IS HONEST: the most expensive generation class — minutes to tens of minutes even warm on this GPU. Dimensions multiples of 32, frames 4n+1. Negative prompting applies (video architectures use it).'
+              ? 'video: compiles the canonical wan2.2 ti2v workflow exactly — uni_pc/simple sampling, temporal VAE, fps-packed output. COST IS HONEST: the most expensive generation class — minutes to tens of minutes even warm on this GPU. Dimensions multiples of 32, frames 4n+1. Negative prompting applies (video architectures use it). OPTIONAL SOUNDTRACK: pick an audio asset to fuse music+video — duration stays frames/fps exactly, longer audio is cut at the container boundary.'
             : mode === 'img2video'
               ? 'img2video: the source asset becomes the first frame of motion — the creative chain closing (text became pixels became movement). DIMENSION HONESTY: the server scales the start image into the latent geometry — output is the compiled width/height, not the source dimensions. Same honest cost as video — minutes even warm. Provenance chains source asset → graph → job → video.'
             : mode === 'img2model'
@@ -395,6 +406,7 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
         payload.height = num('#mh-video-height', 352);
         payload.frames = num('#mh-video-frames', 33);
         payload.fps = num('#mh-video-fps', 16);
+        payload.audioAssetId = container.querySelector('#mh-audio-asset')?.value || undefined;
         delete payload.checkpoint;
         endpoint = '/api/media/generate-video';
       } else if (mode === 'img2video') {
@@ -403,6 +415,7 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
         payload.height = num('#mh-video-height', 352);
         payload.frames = num('#mh-video-frames', 33);
         payload.fps = num('#mh-video-fps', 16);
+        payload.audioAssetId = container.querySelector('#mh-audio-asset')?.value || undefined;
         delete payload.checkpoint;
         endpoint = '/api/media/generate-img2video';
       } else if (mode === 'img2model') {

@@ -69,7 +69,7 @@ The video lane gains generative creation: a prompt compiles into the canonical w
 - **Oracle verification dependency-free**: mp4 mvhd duration + tkhd dimensions parsed from raw bytes — no ffprobe dependency. Duration exactness holds to the millisecond-timescale quantization step, nothing looser.
 - **Determinism measured**: same seed reproduces across independent generations; if container metadata differs, the encoded bitstream (mdat payload) is the content truth — the documented image-metadata lesson applied, never silently weakened.
 - **Negative prompting applies** — video architectures use negative conditioning, unlike ace-step music.
-- Honestly absent: image-to-video start frames (the optional input is wired in the node, the compile path is future work), first-last-frame control, controlnet/inpaint video variants (wan2.2_fun models inventoried), audio tracks on output, frame interpolation.
+- Honestly absent: image-to-video start frames (the optional input is wired in the node, the compile path is future work), first-last-frame control, controlnet/inpaint video variants (wan2.2_fun models inventoried), frame interpolation.
 
 ## Animate an asset — image-to-video (milestone 79)
 
@@ -78,7 +78,7 @@ The creative chain closes across all modalities: any png/jpeg/webp image in the 
 - **Dimension honesty is the headline**: the server scales the start image into the latent geometry internally — output dimensions are the compiled width/height, NOT the source dimensions. Disclosed in the UI, the tool description, the compile summary, and here — never hidden.
 - Same cost honesty as text-to-video: minutes-scale even warm on this GPU.
 - Same temporal geometry: dimensions multiples of 32, frames 4n+1.
-- Honestly absent: first-last-frame control pairs, controlnet/inpaint video variants, audio tracks on output.
+- Honestly absent: first-last-frame control pairs, controlnet/inpaint video variants.
 
 ## Solidify an asset — image-to-3D-model (milestone 80)
 
@@ -90,6 +90,15 @@ The deepest creative chain link: any png/jpeg/webp registry image becomes **soli
 - **The oracle is dependency-free**: GLB container integrity, vertex/triangle counts, position bounds — parsed from raw bytes, verified against real server output.
 - **The fabrication bridge**: geometry converts to binary STL deterministically — byte-count exact by construction, normals exact by right-hand-rule winding. The fabrication lane's own parser consumes the output with exact triangle counts and real volume (proven cross-lane). Honest geometry truth: surface-net extraction does not guarantee watertight meshes — the fabrication lane reports watertightness exactly rather than pretending closure.
 - Honestly absent: multi-view conditioning (node exists live — future work), mesh post-processing chains (Decimate/Remesh exist live), texture baking.
+
+## Fuse music into video — audio muxing (milestone 81)
+
+The music and video lanes merge: any registry audio asset — a txt2music generation or an imported flac/mp3/wav/ogg/m4a — muxes into the video container as its soundtrack. One artifact carrying generated sound and generated motion: a music video, compiled end-to-end. The structure is minimal and exact: one additional node (`LoadAudio`, the stable id `13` across every video variant) and one link into `CreateVideo`'s optional audio input — everything else in the compiled graph byte-identical to the silent version. The bytes upload content-addressed (`uas-audio-<sha256>.<ext>`) exactly like image sources; provenance chains the audio asset into the graph notes structurally. Honest constraints:
+
+- **Duration honesty is the headline**: the video track duration stays `frames / fps` exactly — muxing never stretches video. Longer audio is cut at the container boundary; shorter leaves silence. That is ffmpeg muxing semantics, disclosed in the compile summary, the tool description, the UI note, and here.
+- **The structural proof is the container itself**: the dependency-free mp4 oracle counts track handler types (`vide`/`soun` in each trak's hdlr box). The live crown requires a real audio track in the muxed output — and verifies the honest contrast that the silent controls carry none. Presence is the muxing itself, never a container artifact.
+- **Format honesty**: flac/mp3/wav/ogg/m4a only — ffmpeg-decodable formats, verified by mime exactly as image sources are. Other types refuse before upload: no orphaned server state, fail-closed ordering.
+- Honestly absent: audio-to-video synchronization analysis (beat-matching is future work), multiple audio tracks, audio mixing/ducking, video-on-audio generation paths.
 
 ## This machine's real ComfyUI server (observed 2025-12-25)
 
@@ -105,7 +114,7 @@ This means image, video, music, and 3D generation lanes are all physically prese
 ## Honest boundaries — what Media Hub does NOT do yet
 
 - **No editing timeline.** There is no multi-track video/audio editor, no cutting, no transitions, no keyframed effects. Asset registry + generation only. (Generation exists; editing is the absence.)
-- **No first-last-frame control, controlnet video variants, or audio-on-video yet.** Image-to-video exists (milestone 79); the remaining video variants are future graph work — never faked.
+- **No first-last-frame control or controlnet video variants yet.** Image-to-video exists (milestone 79), audio muxing exists (milestone 81); the remaining video variants are future graph work — never faked.
 - **No audio waveform/vector tooling.** Audio files register and classify, but there is no spectrogram, trimming, or mixing surface.
 - **No model/weight training.** LoRA training (Unsloth-style) is a separate planned milestone, not part of this one.
 - **No automatic generation.** Submitting a prompt to ComfyUI is always operator-confirmed in the UI (`confirm()` dialog) or explicit through the API. Nothing generates in the background.

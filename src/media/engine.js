@@ -206,12 +206,30 @@ export class MediaEngine {
    * fps-packed container output. The cost is honest: minutes-scale even warm on this
    * hardware, disclosed everywhere rather than hidden.
    */
-  async generateVideo({ prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, actor = 'operator' } = {}) {
-    const compiled = compileTxt2Video({ prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed });
+  /**
+   * Shared audio-mux preparation (milestone 81): an optional registry audio asset is
+   * integrity-verified, uploaded content-addressed exactly like image sources, and muxed
+   * into the video container by CreateVideo. Duration honesty is disclosed in the compile
+   * summary — video duration stays frames/fps exactly, ffmpeg muxing semantics apply.
+   */
+  async #prepareAudioMux(audioAssetId) {
+    const { asset, buf } = this.assets.readArtifact(audioAssetId); // throws on missing/integrity failure — honest refusal
+    if (asset.kind !== 'audio') throw new Error(`asset ${audioAssetId} is ${asset.kind || 'untyped'}, not audio — the video audio track must be audio bytes`);
+    const ext = { 'audio/flac': 'flac', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' }[asset.mime];
+    if (!ext) throw new Error(`asset mime ${asset.mime} unsupported — video audio tracks are flac/mp3/wav/ogg/m4a, ffmpeg-decodable formats only; honestly refused`);
+    const audioName = `uas-audio-${sha256(buf).slice(0, 24)}.${ext}`;
+    const upload = await this.comfyui.uploadImage({ name: audioName, bytes: buf }); // same endpoint accepts audio — oracle-verified live
+    if (!upload?.name) throw new Error('upload response malformed — server did not confirm the audio file name');
+    return { audioName, audioAsset: asset, uploadedAs: upload.name };
+  }
+
+  async generateVideo({ prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, audioAssetId = null, actor = 'operator' } = {}) {
+    const mux = audioAssetId ? await this.#prepareAudioMux(audioAssetId) : null;
+    const compiled = compileTxt2Video({ prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, audioFile: mux?.audioName || null });
     let inventory = null;
     try {
       const info = await this.comfyui.objectInfo();
-      inventory = verifyVideoAgainstInventory({ unet: compiled.summary.unet, clip: compiled.summary.clip, vae: compiled.summary.vae }, info);
+      inventory = verifyVideoAgainstInventory({ unet: compiled.summary.unet, clip: compiled.summary.clip, vae: compiled.summary.vae, audioFile: compiled.summary.audioFile }, info);
       if (!inventory.ok) {
         throw new Error(`server inventory refusal: ${inventory.problems.join('; ')}`);
       }
@@ -222,11 +240,11 @@ export class MediaEngine {
     const saved = this.saveGraph({
       name: `txt2video ${compiled.summary.width}x${compiled.summary.height}x${compiled.summary.frames}`,
       graph: compiled.graph,
-      notes: `compiled from intent — seed ${compiled.summary.seed}, ${compiled.summary.frames} frames at ${compiled.summary.fps}fps (${compiled.summary.durationSeconds.toFixed(2)}s), ${compiled.summary.steps} steps`,
+      notes: `compiled from intent — seed ${compiled.summary.seed}, ${compiled.summary.frames} frames at ${compiled.summary.fps}fps (${compiled.summary.durationSeconds.toFixed(2)}s), ${compiled.summary.steps} steps${mux ? `, audio muxed from asset ${audioAssetId} (${mux.audioAsset.sha256.slice(0, 12)}…)` : ''}`,
       actor,
     });
     const submission = await this.generate({ graphId: saved.graph.id, actor });
-    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id };
+    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id, ...(mux ? { audioAssetId, audioUploadedAs: mux.uploadedAs } : {}) };
   }
 
   /**
@@ -237,18 +255,19 @@ export class MediaEngine {
    * Dimension honesty: the server scales the start image into the latent geometry —
    * output dimensions are the compiled width/height, disclosed everywhere.
    */
-  async generateImg2Video({ assetId, prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, actor = 'operator' } = {}) {
+  async generateImg2Video({ assetId, prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, audioAssetId = null, actor = 'operator' } = {}) {
     if (!assetId) throw new Error('assetId is required — image-to-video creates from an existing asset, never from nothing');
     const { asset, buf } = this.assets.readArtifact(assetId); // throws on missing/integrity failure — honest refusal
     if (asset.kind !== 'image') throw new Error(`asset ${assetId} is ${asset.kind || 'untyped'}, not an image — image-to-video source must be image bytes`);
     const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[asset.mime];
     if (!ext) throw new Error(`asset mime ${asset.mime} unsupported — image-to-video sources are png/jpeg/webp, verified formats only; svg/gif/bmp honestly refused`);
     const sourceName = `uas-src-${sha256(buf).slice(0, 24)}.${ext}`;
-    const compiled = compileImg2Video({ prompt, negative, sourceImage: sourceName, unet, clip, vae, width, height, frames, fps, steps, cfg, seed });
+    const mux = audioAssetId ? await this.#prepareAudioMux(audioAssetId) : null;
+    const compiled = compileImg2Video({ prompt, negative, sourceImage: sourceName, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, audioFile: mux?.audioName || null });
     let inventory = null;
     try {
       const info = await this.comfyui.objectInfo();
-      inventory = verifyVideoAgainstInventory({ unet: compiled.summary.unet, clip: compiled.summary.clip, vae: compiled.summary.vae }, info);
+      inventory = verifyVideoAgainstInventory({ unet: compiled.summary.unet, clip: compiled.summary.clip, vae: compiled.summary.vae, audioFile: compiled.summary.audioFile }, info);
       if (!inventory.ok) {
         throw new Error(`server inventory refusal: ${inventory.problems.join('; ')}`);
       }
@@ -262,11 +281,11 @@ export class MediaEngine {
     const saved = this.saveGraph({
       name: `img2video ${compiled.summary.width}x${compiled.summary.height}x${compiled.summary.frames}`,
       graph: compiled.graph,
-      notes: `compiled from intent+asset — source asset ${assetId} (${asset.sha256.slice(0, 12)}…), seed ${compiled.summary.seed}, ${compiled.summary.frames} frames at ${compiled.summary.fps}fps, ${compiled.summary.steps} steps`,
+      notes: `compiled from intent+asset — source asset ${assetId} (${asset.sha256.slice(0, 12)}…), seed ${compiled.summary.seed}, ${compiled.summary.frames} frames at ${compiled.summary.fps}fps, ${compiled.summary.steps} steps${mux ? `, audio muxed from asset ${audioAssetId} (${mux.audioAsset.sha256.slice(0, 12)}…)` : ''}`,
       actor,
     });
     const submission = await this.generate({ graphId: saved.graph.id, actor });
-    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id, sourceAssetId: assetId, uploadedAs: upload.name };
+    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id, sourceAssetId: assetId, uploadedAs: upload.name, ...(mux ? { audioAssetId, audioUploadedAs: mux.uploadedAs } : {}) };
   }
 
   /**

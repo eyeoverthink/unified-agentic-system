@@ -67,6 +67,7 @@ export function compileTxt2Video({
   cfg = 5,
   seed = 0,
   filenamePrefix = 'uas-video',
+  audioFile = null,
 } = {}) {
   const problems = [];
   if (typeof prompt !== 'string' || !prompt.trim()) problems.push('prompt is required — generation without intent is meaningless');
@@ -86,9 +87,11 @@ export function compileTxt2Video({
   if (!Number.isFinite(cfg) || cfg < TXT2VIDEO_LIMITS.minCfg || cfg > TXT2VIDEO_LIMITS.maxCfg) problems.push(`cfg must be finite in [${TXT2VIDEO_LIMITS.minCfg}, ${TXT2VIDEO_LIMITS.maxCfg}]`);
   if (!Number.isInteger(seed) || seed < 0 || seed > Number.MAX_SAFE_INTEGER) problems.push('seed must be a non-negative safe integer — fixed seeds are the reproducibility contract');
   if (typeof filenamePrefix !== 'string' || !/^[\w.-]{1,64}$/.test(filenamePrefix)) problems.push('filenamePrefix must be a simple path-safe token');
+  if (audioFile != null && (typeof audioFile !== 'string' || !/^[\w.-]{1,160}$/.test(audioFile))) problems.push('audioFile must be the content-addressed upload filename when present — the engine produces it, never the operator directly');
   if (problems.length) throw fail(problems);
 
   // canonical node ids — stable by construction, so compiled graphs diff meaningfully.
+  // id '13' is always the audio input across every video variant — never reused.
   const graph = {
     '1': { class_type: 'UNETLoader', inputs: { unet_name: unet, weight_dtype: 'default' } },
     '2': { class_type: 'CLIPLoader', inputs: { clip_name: clip, type: 'wan', device: 'default' } },
@@ -109,12 +112,18 @@ export function compileTxt2Video({
     '10': { class_type: 'CreateVideo', inputs: { images: ['9', 0], fps } },
     '11': { class_type: 'SaveVideo', inputs: { video: ['10', 0], filename_prefix: filenamePrefix, format: 'auto', codec: 'auto' } },
   };
+  if (audioFile) {
+    graph['10'] = { ...graph['10'], inputs: { ...graph['10'].inputs, audio: ['13', 0] } };
+    graph['13'] = { class_type: 'LoadAudio', inputs: { audio: audioFile } };
+  }
   return {
     graph,
     summary: {
       unet, clip, vae, width, height, frames, fps, steps, cfg, seed,
       durationSeconds: frames / fps,
       promptChars: prompt.length, negativeChars: negative.length,
+      audioFile: audioFile || null,
+      audioHonesty: audioFile ? 'audio muxed into the container — video duration stays frames/fps exactly; longer audio is cut at the container boundary, shorter leaves silence, ffmpeg muxing semantics disclosed' : null,
       sampler: 'uni_pc/simple — wan2.2 canonical, not a choice',
       costHonesty: 'video diffusion is minutes-scale even warm on this hardware — the most expensive generation class',
       structure: 'canonical wan2.2 ti2v — unet/umt5-clip/vae/dual-encode/video-latent/sd3-sampling/sample/decode/pack/save, no hidden processing',
@@ -153,9 +162,10 @@ export function compileImg2Video({
   cfg = 5,
   seed = 0,
   filenamePrefix = 'uas-i2v',
+  audioFile = null,
 } = {}) {
   const base = compileTxt2Video({
-    prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, filenamePrefix,
+    prompt, negative, unet, clip, vae, width, height, frames, fps, steps, cfg, seed, filenamePrefix, audioFile,
   });
   const problems = [];
   if (typeof sourceImage !== 'string' || !/^[\w.-]{1,160}$/.test(sourceImage)) problems.push('sourceImage must be the content-addressed upload filename — the engine produces it, never the operator directly');
@@ -177,7 +187,7 @@ export function compileImg2Video({
 /**
  * verify compile parameters against a live server's own inventory — never invent capabilities.
  */
-export function verifyVideoAgainstInventory({ unet, clip, vae }, objectInfo) {
+export function verifyVideoAgainstInventory({ unet, clip, vae, audioFile = null }, objectInfo) {
   const problems = [];
   const unets = objectInfo?.UNETLoader?.input?.required?.unet_name?.[0];
   if (Array.isArray(unets) && unets.length && !unets.includes(unet)) {
@@ -195,5 +205,6 @@ export function verifyVideoAgainstInventory({ unet, clip, vae }, objectInfo) {
   for (const need of ['Wan22ImageToVideoLatent', 'ModelSamplingSD3', 'CreateVideo', 'SaveVideo']) {
     if (!(need in nodes)) problems.push(`server lacks node class ${need} — the canonical wan2.2 graph cannot execute without it, honestly refused`);
   }
+  if (audioFile && !('LoadAudio' in nodes)) problems.push('server lacks node class LoadAudio — audio muxing cannot execute without it, honestly refused');
   return { ok: problems.length === 0, problems };
 }

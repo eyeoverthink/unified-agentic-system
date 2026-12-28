@@ -1215,6 +1215,11 @@ export const MIGRATIONS = [
   ALTER TABLE timeline_clips ADD COLUMN color_saturation REAL;
   ALTER TABLE timeline_clips ADD COLUMN color_gamma REAL;
   `,
+  // v32: TLS proxy bind host — loopback-first binding is the honest default; a wide bind
+  // is an explicit operator choice and the row must record which one truthfully
+  `
+  ALTER TABLE tls_proxies ADD COLUMN listen_host TEXT NOT NULL DEFAULT '0.0.0.0';
+  `,
 ];
 
 export class Store {

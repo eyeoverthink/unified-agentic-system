@@ -92,6 +92,7 @@ export function renderTlsHub(container, { state, api, onRefresh }) {
             <input id="tls-proxy-cert" placeholder="cert name" />
             <input id="tls-proxy-backend" placeholder="backend port" style="width: 110px" />
             <input id="tls-proxy-listen" placeholder="listen (0=auto)" style="width: 120px" />
+            <label style="display:flex;align-items:center;gap:4px;font-size:11px" title="off = loopback only (127.0.0.1); on = the whole LAN can reach this proxy (0.0.0.0)"><input type="checkbox" id="tls-proxy-wide" /> LAN</label>
             <button class="primary" data-action="start" data-tls-busy>start proxy</button>
           </div>
           <div id="tls-proxies" class="at-list"></div>
@@ -137,8 +138,10 @@ export function renderTlsHub(container, { state, api, onRefresh }) {
       if (!certName || !backendPort) { setOutput('cert name and backend port required'); return; }
       setBusy(true);
       try {
-        const res = await api('/api/tls/proxies', { method: 'POST', body: JSON.stringify({ certName, backendPort, listenPort }) });
-        setOutput(`proxy listening on :${res.listen_port} → 127.0.0.1:${backendPort}\nTLS 1.2+ terminated here; plaintext to the loopback backend`);
+        const wide = container.querySelector('#tls-proxy-wide').checked;
+        const res = await api('/api/tls/proxies', { method: 'POST', body: JSON.stringify({ certName, backendPort, listenPort, listenHost: wide ? '0.0.0.0' : '127.0.0.1' }) });
+        const bindTruth = res.listen_host === '0.0.0.0' || res.listen_host === '::' ? `WIDE BIND ${res.listen_host} — the whole LAN can reach this proxy` : `loopback-only (${res.listen_host}) — not reachable from other machines`;
+        setOutput(`proxy listening on :${res.listen_port} → 127.0.0.1:${backendPort}\nbind: ${bindTruth}\nTLS 1.2+ terminated here; plaintext to the loopback backend`);
         await refresh();
       } catch (e) { setOutput(`proxy start refused honestly: ${e.message}`); } finally { setBusy(false); }
     });

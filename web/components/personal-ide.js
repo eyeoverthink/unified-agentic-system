@@ -424,28 +424,71 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
       switchOpenFile(filePath);
       return;
     }
-    const res = await callTool('read', { path: filePath }, { askApproval: false });
+    const res = await callTool('read', { path: filePath, withMeta: true }, { askApproval: false });
     if (!res?.ok) {
       setOutput(res?.output || `Could not read ${filePath}`);
       return;
     }
-    const text = typeof res.data === 'string' ? res.data : String(res.output || '');
-    local.openFiles.set(filePath, { text, savedText: text });
+    const text = res.data && typeof res.data === 'object' && typeof res.data.text === 'string' ? res.data.text : (typeof res.data === 'string' ? res.data : String(res.output || ''));
+    const sha256 = res.data && typeof res.data === 'object' ? res.data.sha256 || null : null;
+    local.openFiles.set(filePath, { text, savedText: text, sha256 });
     setEditorFile(filePath, text, text);
+  }
+
+  async function writeWithBase(content, base) {
+    const args = { path: local.currentPath, content };
+    if (base) args.baseSha256 = base;
+    return callTool('write', args);
   }
 
   async function saveFile() {
     const ta = container.querySelector('#ide-editor-input');
     if (!local.currentPath || !ta) return;
     const content = ta.value;
-    const res = await callTool('write', { path: local.currentPath, content });
-    setOutput(res?.output || res?.data || res);
-    if (res?.ok) {
+    const entry = local.openFiles.get(local.currentPath);
+    const res = await writeWithBase(content, entry?.sha256);
+    const conflicted = !res?.ok && typeof (res?.output || '') === 'string' && res.output.includes('CONFLICT:');
+    if (conflicted) {
+      // someone else's work landed on disk since this tab read the file — the
+      // write was refused rather than silently overwriting it (duet review).
+      // the three honest actions, no silent path: reload theirs, overwrite
+      // deliberately, or keep editing and decide later.
+      const reload = globalThis.confirm
+        ? globalThis.confirm(`${local.currentPath} changed on disk since you opened it — your save was NOT written.\n\nOK: reload the disk version (your unsaved edits are replaced)\nCancel: choose overwrite or keep editing`)
+        : false;
+      if (reload) {
+        local.openFiles.delete(local.currentPath);
+        await openFile(local.currentPath);
+        return;
+      }
+      const overwrite = globalThis.confirm
+        ? globalThis.confirm(`Overwrite the disk version of ${local.currentPath} with your edits instead?\n\nOK: overwrite deliberately\nCancel: keep editing, save later`)
+        : false;
+      if (!overwrite) {
+        setOutput(`save refused — ${local.currentPath} changed on disk; your edits are still in the editor, unsaved`);
+        return;
+      }
+      const forced = await writeWithBase(content, null);
+      setOutput(forced?.output || forced?.data || forced);
+      if (!forced?.ok) return;
+      const newHash = forced.data && typeof forced.data === 'object' ? forced.data.sha256 || null : null;
       local.currentText = content;
       local.savedText = content;
       local.dirty = false;
       if (local.openFiles.has(local.currentPath)) {
-        local.openFiles.set(local.currentPath, { text: content, savedText: content });
+        local.openFiles.set(local.currentPath, { text: content, savedText: content, sha256: newHash });
+      }
+      syncEditorChrome();
+      return;
+    }
+    setOutput(res?.output || res?.data || res);
+    if (res?.ok) {
+      const newHash = res.data && typeof res.data === 'object' ? res.data.sha256 || null : null;
+      local.currentText = content;
+      local.savedText = content;
+      local.dirty = false;
+      if (local.openFiles.has(local.currentPath)) {
+        local.openFiles.set(local.currentPath, { text: content, savedText: content, sha256: newHash });
       }
       syncEditorChrome();
       onRefresh?.();

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { newId, truncate } from '../core/util.js';
 import { runSandboxedJs, resolveInWorkspace } from '../core/sandbox-js.js';
 import { fetchRisk, shellRisk } from '../guard/safety-floors.js';
@@ -190,6 +190,11 @@ export class SandboxRuntime {
       shell: true,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
+      // posix: the shell must lead its own process group or the tree kill can only
+      // signal the shell itself — the real command survives orphaned holding the
+      // pipes open (duet review: a 2s timeout returned after 25s). windows kills
+      // the whole tree through taskkill /T.
+      detached: process.platform !== 'win32',
     });
     const rec = {
       id,
@@ -211,7 +216,7 @@ export class SandboxRuntime {
     proc.stderr.on('data', (d) => { rec.stderr = appendCap(rec.stderr, d); });
     const timer = setTimeout(() => {
       rec.timedOut = true;
-      try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+      killTree(proc, 'SIGKILL');
     }, timeoutMs);
     rec.donePromise = new Promise((resolve) => {
       proc.on('close', (code) => {
@@ -276,8 +281,8 @@ export class SandboxRuntime {
     const rec = this.processes.get(shellId);
     if (!rec) return { ok: false, reason: `Unknown shellId: ${shellId}` };
     if (rec.running) {
-      try { rec.proc.kill('SIGTERM'); } catch { /* ignore */ }
-      setTimeout(() => { if (rec.running) try { rec.proc.kill('SIGKILL'); } catch { /* ignore */ } }, 200);
+      killTree(rec.proc, 'SIGTERM');
+      setTimeout(() => { if (rec.running) killTree(rec.proc, 'SIGKILL'); }, 200);
     }
     return { ok: true, shellId };
   }
@@ -288,3 +293,20 @@ export class SandboxRuntime {
     }
   }
 }
+
+// Kill the whole process tree of a shell-launched command. shell:true means the
+// direct child is an intermediate shell — killing it alone orphans the real
+// command, which then holds the pipes open and pins the host event loop. posix:
+// signal the process group (-pid, valid because the spawn is detached), then the
+// direct pid as fallback. windows: taskkill /T walks the tree, /F because a
+// timeout/cancel deadline has already passed.
+function killTree(proc, signal) {
+  if (!proc || !proc.pid) return;
+  if (process.platform === 'win32') {
+    execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], () => {});
+    return;
+  }
+  try { process.kill(-proc.pid, signal); } catch { /* ignore */ }
+  try { process.kill(proc.pid, signal); } catch { /* ignore */ }
+}
+

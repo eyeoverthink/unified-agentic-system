@@ -97,7 +97,7 @@ flowchart TB
         EVOLVE["Skill Crystallizer & Foundry<br/>(0-Call Binding · 17 SKILL.md · 267 Plugins)"]
         ORCH["Orchestration & Swarm<br/>(Missions · Verifier · Auditor · Board · Worktrees)"]
         FLOW["12-Node Workflows & CRON_TZ<br/>(Triggers · Sidecars · iCal Feeds)"]
-        TOOLS["189 Tools & Sandboxes<br/>(JS Perm · AgentDB Authorizer · CDP · Skydive · Desktop · CUA · Dev Mode)"]
+        TOOLS["332 Tools & Sandboxes<br/>(JS Perm · AgentDB Authorizer · CDP · Skydive · Desktop · CUA · Dev Mode)"]
         APPS["Domain Apps & MCP Apps<br/>(6 ui:// Apps · Channels · CRM · 7 Pocket Kits · Sites)"]
     end
 
@@ -121,12 +121,12 @@ Every screenshot below was captured live against an isolated running `unified_ag
 ### 1. Scott OS Workbench — Intent · Canvas · Proof
 ![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
 
-The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **290 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **332 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
 
 ### 2. Vaughn IDE — Personal Sovereign Creation Environment
 ![Vaughn IDE](docs/screenshots/09-vaughn-ide.png)
 
-**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 276-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
+**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 332-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
 
 ### 3. Skydive Visual Operator — visible browser control
 ![Skydive Visual Operator](docs/screenshots/10-skydive-operator.png)
@@ -330,7 +330,7 @@ Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`)
 | `O1` | Electron Shell & `openbot://` Deep Links | `electron/main.js`, `src/server/deep-links.js` | `RUB-OPENBOT-01` |
 | `O2` | 18 Provider Drivers, Circuit Breakers & 11 `FAILOVER_CAUSES` | `src/llm/{providers,router}.js` | `RUB-OPENBOT-01` |
 | `O3` | 66-Namespace Scoped IPC Preload Bridge | `electron/preload.js`, `src/server/routes-domains.js` | `RUB-OPENBOT-02` |
-| `O4` | Built-In Domain Tool Registries (276 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
+| `O4` | Built-In Domain Tool Registries (332 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
 | `O5` | Streamable HTTP `/mcp`, Scoped Grants & `McpServerStore` | `src/protocols/{mcp-server,mcp-client}.js`, `bin/uas-mcp.js` | `RUB-OPENBOT-03` |
 | `O6` | Automation CLI (`list`, `run`, `status`, `agent`, `routine`, `grant`) | `src/cli/*`, `bin/{uas,uas-mcp}.js` | `RUB-OPENBOT-03` |
 | `O7` | Team Sync WS, `SyncHub`, WebRTC Relay & E2EE `WatchRelay` | `src/protocols/team-sync.js`, `src/server/ws.js` | `RUB-OPENBOT-04` |
@@ -462,7 +462,7 @@ npm run rubric
 ## HTTP / SSE / WebSocket API Overview
 
 - **Auth, Status & Tools:** `POST /api/auth/signin`, `GET /api/status`, `GET /api/config`, `GET /api/tools`, `POST /api/tools/:name/call`, `GET /api/sovereignty`, `POST /api/selftest`, `GET /api/events` (SSE)
-- **Agents, Missions & Proof:** `GET /api/agents`, `POST /api/agents/:id/ask`, `GET/POST /api/missions`, `GET /api/ledger`, `POST /api/ledger/verify`, `GET/POST /api/approvals`, `POST /api/receipts/issue`
+- **Agents, Missions & Proof:** `GET /api/agents`, `POST /api/agents/:id/ask`, `GET/POST /api/missions`, `GET /api/ledger`, `GET /api/ledger/verify`, `GET/POST /api/approvals`, `POST /api/receipts/issue`
 - **Providers & Vault:** `GET /api/models`, `POST /api/models/refresh`, `POST /api/models/profiles`, `GET/POST /api/vault`, `GET /api/policy`
 - **Swarm, Workflows & Routines:** `GET/POST /api/swarm/board`, `GET /api/swarm/members`, `GET/POST /api/workflows`, `POST /hooks/:id`, `GET/POST /api/routines`, `POST /api/routines/import-sidecar`, `GET /routines/:token.ics`
 - **MCP & ACP:** `POST /mcp` (Streamable HTTP MCP), `GET/POST /api/mcp/servers`, `GET/POST /api/mcp/grants`, `GET /api/mcp/apps`, `POST /api/acp`
@@ -543,7 +543,7 @@ unified_agentic_system/
 │   ├── swarm/                   # SwarmBoard, Narrator, WorktreeCoordinator
 │   ├── teaching/                # User-centric lessons, signed memory mirrors, retrieval measurement
 │   ├── telemetry/               # Tracer, Bench, AttributionTracker
-│   ├── tools/                   # 265 built-in tools & AgentDbSandbox authorizer
+│   ├── tools/                   # 332 built-in tools & AgentDbSandbox authorizer
 │   ├── voice/                   # Silero VAD v5, ASR, TTS, dictation
 │   ├── weights/                 # Ollama weight inventory, verified downloads, training datasets/jobs
 │   ├── workflows/               # 12-node visual workflow engine & triggers

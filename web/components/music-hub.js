@@ -288,5 +288,4 @@ export function renderMusicHub(container, { state, api, onRefresh }) {
   renderList();
   renderGrid();
   refresh().catch((e) => setOutput(`load failed: ${e.message}`));
-  onRefresh?.(() => refresh().catch(() => {}));
 }

@@ -296,5 +296,4 @@ export function renderTimelineHub(container, { state, api, onRefresh }) {
   renderList();
   renderTrack();
   refresh().catch((e) => setOutput(`load failed: ${e.message}`));
-  onRefresh?.(() => refresh().catch(() => {}));
 }

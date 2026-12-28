@@ -263,9 +263,8 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11px;
   color: var(--color-text);
   pointer-events: none;
   overflow: hidden;
-  min-width: 100%;
-  width: max-content;
 }
+.ide-highlight-text { width: max-content; min-width: 100%; }
 .ide-editor-input {
   color: transparent;
   caret-color: var(--color-accent);

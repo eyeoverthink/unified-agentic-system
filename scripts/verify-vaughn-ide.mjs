@@ -6,18 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Agency } from '../src/agency.js';
 import { createServer } from '../src/server/server.js';
+import { locateBrowser } from '../src/skydive/cdp.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EDGE_PATHS = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  '/usr/bin/microsoft-edge',
-  '/usr/bin/google-chrome',
-  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-];
-const BROWSER = EDGE_PATHS.find((p) => fs.existsSync(p));
+const BROWSER = locateBrowser();
 if (!BROWSER) {
   console.error('verify-vaughn-ide: Edge/Chrome not found; browser smoke cannot run on this machine.');
   process.exit(2);
@@ -95,6 +87,10 @@ async function main() {
     fs.mkdirSync(path.join(agency.cfg.workspaceDir, 'personal'), { recursive: true });
     fs.writeFileSync(path.join(agency.cfg.workspaceDir, 'personal', 'vaughn-ide-notes.md'), '# Vaughn IDE smoke\n\nlocal-first edit proof\n', 'utf8');
     fs.writeFileSync(path.join(agency.cfg.workspaceDir, 'personal', 'second.js'), 'const answer = 42;\n', 'utf8');
+    const windowsFile = path.join(agency.cfg.workspaceDir, 'personal', 'windows.bat');
+    const longFile = path.join(agency.cfg.workspaceDir, 'personal', 'long.js');
+    fs.writeFileSync(windowsFile, 'one\r\ntwo\r\n', 'utf8');
+    fs.writeFileSync(longFile, `const wide = '${'x'.repeat(900)}'; // end\n${Array.from({ length: 5000 }, (_, i) => `const v${i} = ${i};\n`).join('')}`, 'utf8');
 
     await new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -206,10 +202,67 @@ async function main() {
     const sidecarVisible = await waitFor(cdp, `document.querySelector('#ide-sidecar-preview')?.textContent.includes('"builtin": "schedule')`);
     if (!sidecarVisible) throw new Error('sidecar preview did not render');
 
+    // editing the way a person does: real key input into whatever has the focus
+    const type = (text) => cdp.send('Input.insertText', { text });
+    const editorIs = (expr) => waitFor(cdp, `(() => { const ta = document.querySelector('#ide-editor-input'); return ${expr}; })()`);
+    const openInTree = async (name) => {
+      const row = `document.querySelector('#ide-file-tree [data-path="personal/${name}"]')`;
+      if (!await waitFor(cdp, `Boolean(${row})`, 1500)) await evaluate(cdp, `document.querySelector('#ide-file-tree [data-path="personal"]')?.click()`);
+      if (!await waitFor(cdp, `Boolean(${row})`)) throw new Error(`${name} is not in the tree`);
+      await evaluate(cdp, `${row}.click()`);
+      if (!await waitFor(cdp, `document.querySelector('#ide-current-path')?.textContent.startsWith('personal/${name}')`)) throw new Error(`${name} did not open`);
+    };
+    // Save asks the workbench to draw this screen again: wait for the new editor before going on
+    const save = async () => {
+      await evaluate(cdp, `window.confirm = () => true; window.__oldEditor = document.querySelector('#ide-editor-input'); document.querySelector('#ide-save-file').click()`);
+      if (!await editorIs('ta !== window.__oldEditor')) throw new Error('the screen was not drawn again after a save');
+    };
+
+    // the cursor stays where it was after a save, and Windows line endings survive it
+    await openInTree('windows.bat');
+    await evaluate(cdp, `(() => { const ta = document.querySelector('#ide-editor-input'); ta.focus(); ta.setSelectionRange(4, 4); })()`);
+    await type('A');
+    await save();
+    await type('B');
+    if (!await editorIs(`ta.value === 'one\\nABtwo\\n'`)) throw new Error('typing after a save did not go on where the cursor was');
+    await save();
+    if (fs.readFileSync(windowsFile, 'utf8') !== 'one\r\nABtwo\r\n') throw new Error('a save changed the Windows line endings');
+
+    // newer work on disk: Reload shows it, and the next save keeps it
+    fs.writeFileSync(windowsFile, 'newer\r\n', 'utf8');
+    await evaluate(cdp, `window.confirm = () => true; document.querySelector('#ide-save-file').click()`);
+    if (!await editorIs(`ta.value === 'newer\\n'`)) throw new Error('Reload after a save conflict did not show the newer work');
+    await save();
+    if (fs.readFileSync(windowsFile, 'utf8') !== 'newer\r\n') throw new Error('the save after a Reload lost the newer work');
+
+    // the coloured text you see follows the editor sideways and down a long file
+    await openInTree('long.js');
+    const layerFollows = `Math.abs(document.querySelector('.ide-highlight-text').getBoundingClientRect().left - (ta.getBoundingClientRect().left + 12 - ta.scrollLeft)) < 1`;
+    await evaluate(cdp, `document.querySelector('#ide-editor-input').scrollLeft = 3000`);
+    if (!await editorIs(`ta.scrollLeft > 2000 && ${layerFollows}`)) throw new Error('the coloured text does not follow the editor sideways');
+    await evaluate(cdp, `document.querySelector('#ide-editor-input').scrollTo(0, 1e6)`);
+    if (!await editorIs(`document.querySelector('.ide-highlight-text').textContent.includes('v4999') && document.querySelector('.ide-highlight-text').getBoundingClientRect().bottom <= ta.getBoundingClientRect().bottom + 18`)) throw new Error('the end of a long file is not shown');
+
+    // screens you type in must not draw themselves again while you type
+    for (const tab of ['mail', 'timeline', 'music', 'tls']) {
+      await evaluate(cdp, `document.querySelector('.nav-btn[data-tab="${tab}"]')?.click()`);
+      const field = `[...document.querySelectorAll('#view-${tab} input')].find((i) => i.offsetParent && !i.disabled && !['checkbox', 'number', 'radio', 'range', 'file'].includes(i.type))`;
+      if (!await waitFor(cdp, `Boolean(${field})`)) throw new Error(`${tab} has no text field`);
+      await sleep(600);
+      await evaluate(cdp, `(() => { const i = ${field}; i.focus(); i.select(); })()`);
+      for (const ch of 'stays') { await type(ch); await sleep(60); }
+      if (await evaluate(cdp, `${field}?.value`) !== 'stays') throw new Error(`typing in ${tab} is lost`);
+    }
+
+    // the menu opens a screen at its top
+    await evaluate(cdp, `document.querySelector('.nav-btn[data-tab="scott-os"]')?.click(); window.scrollTo(0, 9999)`);
+    await evaluate(cdp, `document.querySelector('.nav-btn[data-tab="sessions"]')?.click()`);
+    if (!await waitFor(cdp, `window.scrollY === 0`)) throw new Error('a screen opened from the menu is not at its top');
+
     const result = {
       ok: true,
       surface: 'Vaughn IDE',
-      verified: ['authenticated workbench', 'workspace tree', 'multi-tab file open in editor', 'dirty tab switching', 'editor session persistence', 'approval-backed terminal exec', 'project-root mount and root switching', 'universal tool console', 'MCP panel', 'bounded consent grant for repeated verification command', 'sidecar preview'],
+      verified: ['authenticated workbench', 'workspace tree', 'multi-tab file open in editor', 'dirty tab switching', 'editor session persistence', 'approval-backed terminal exec', 'project-root mount and root switching', 'universal tool console', 'MCP panel', 'bounded consent grant for repeated verification command', 'sidecar preview', 'cursor and Windows line endings kept through a save', 'reload after a save conflict', 'coloured text follows the editor in long lines and long files', 'typing stays in mail, timeline, music and TLS', 'menu opens screens at the top'],
     };
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   } finally {

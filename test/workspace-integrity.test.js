@@ -188,7 +188,7 @@ test('RUB-INTEG-01d: exec timeout kills the whole tree — no orphaned survivors
     const hbWriter = `node -e "require('fs').writeFileSync(process.argv[1],'start');setInterval(()=>require('fs').appendFileSync(process.argv[1],'.'),80)" "${stamp}"`;
     const command = process.platform === 'win32'
       ? `start /b ${hbWriter} & ping -n 30 127.0.0.1 >nul`
-      : `${hbWriter.replace(/"/g, '\\"')} & sleep 25`;
+      : `${hbWriter} & sleep 25`;
 
     const started = Date.now();
     const res = await callTool(srv.baseUrl, srv.token, 'exec', { command, timeoutMs: 2000 });
@@ -203,6 +203,7 @@ test('RUB-INTEG-01d: exec timeout kills the whole tree — no orphaned survivors
     // the tree-kill proof: heartbeats must STOP, not merely the shell die
     await new Promise((r) => setTimeout(r, 1200));
     const stampPath = path.join(ctx.workspaceDir, 'integrity-heartbeat.txt');
+    if (process.platform !== 'win32') assert.ok(fs.existsSync(stampPath), 'the grandchild really ran — without its file this test would prove nothing');
     const size1 = fs.existsSync(stampPath) ? fs.statSync(stampPath).size : 0;
     await new Promise((r) => setTimeout(r, 700));
     const size2 = fs.existsSync(stampPath) ? fs.statSync(stampPath).size : 0;

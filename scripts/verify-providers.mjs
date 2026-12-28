@@ -12,9 +12,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { Agency } from '../src/agency.js';
 import { createServer } from '../src/server/server.js';
+import { locateBrowser } from '../src/skydive/cdp.js';
 
-const BROWSER = process.env.UAS_BROWSER
-  || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const BROWSER = process.env.UAS_BROWSER || locateBrowser();
+if (!BROWSER) {
+  console.error('verify-providers: Edge/Chrome not found; real-browser smoke cannot run on this machine.');
+  process.exit(2);
+}
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 

@@ -457,8 +457,12 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
         ? globalThis.confirm(`${local.currentPath} changed on disk since you opened it — your save was NOT written.\n\nOK: reload the disk version (your unsaved edits are replaced)\nCancel: choose overwrite or keep editing`)
         : false;
       if (reload) {
-        local.openFiles.delete(local.currentPath);
-        await openFile(local.currentPath);
+        // forget the tab before reopening: openFile() starts by remembering the current
+        // one, which would put the old text back without its sha256
+        const again = local.currentPath;
+        local.openFiles.delete(again);
+        local.currentPath = null;
+        await openFile(again);
         return;
       }
       const overwrite = globalThis.confirm

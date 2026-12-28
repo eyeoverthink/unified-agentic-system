@@ -429,14 +429,20 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
       setOutput(res?.output || `Could not read ${filePath}`);
       return;
     }
-    const text = res.data && typeof res.data === 'object' && typeof res.data.text === 'string' ? res.data.text : (typeof res.data === 'string' ? res.data : String(res.output || ''));
+    const raw = res.data && typeof res.data === 'object' && typeof res.data.text === 'string' ? res.data.text : (typeof res.data === 'string' ? res.data : String(res.output || ''));
     const sha256 = res.data && typeof res.data === 'object' ? res.data.sha256 || null : null;
-    local.openFiles.set(filePath, { text, savedText: text, sha256 });
+    // a textarea only holds \n: edit in that form, remember the file's own line
+    // ending, and put it back on save so a save never rewrites every line
+    const crlf = (raw.match(/\r\n/g) || []).length;
+    const eol = crlf > (raw.match(/\n/g) || []).length / 2 ? '\r\n' : '\n';
+    const text = raw.replace(/\r\n?/g, '\n');
+    local.openFiles.set(filePath, { text, savedText: text, sha256, eol });
     setEditorFile(filePath, text, text);
   }
 
   async function writeWithBase(content, base) {
-    const args = { path: local.currentPath, content };
+    const eol = local.openFiles.get(local.currentPath)?.eol || '\n';
+    const args = { path: local.currentPath, content: eol === '\n' ? content : content.replace(/\n/g, eol) };
     if (base) args.baseSha256 = base;
     return callTool('write', args);
   }
@@ -480,7 +486,7 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
       local.savedText = content;
       local.dirty = false;
       if (local.openFiles.has(local.currentPath)) {
-        local.openFiles.set(local.currentPath, { text: content, savedText: content, sha256: newHash });
+        local.openFiles.set(local.currentPath, { ...local.openFiles.get(local.currentPath), text: content, savedText: content, sha256: newHash });
       }
       syncEditorChrome();
       return;
@@ -492,7 +498,7 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
       local.savedText = content;
       local.dirty = false;
       if (local.openFiles.has(local.currentPath)) {
-        local.openFiles.set(local.currentPath, { text: content, savedText: content, sha256: newHash });
+        local.openFiles.set(local.currentPath, { ...local.openFiles.get(local.currentPath), text: content, savedText: content, sha256: newHash });
       }
       syncEditorChrome();
       onRefresh?.();

@@ -220,6 +220,10 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
             name: 'testmodel:latest', digest: '1'.repeat(64), size: blobBytes.length,
             details: { family: 'fixturefam', parameter_size: '0.1B', quantization_level: 'Q4_K_M' },
           },
+          {
+            name: 'unresolved:latest', digest: '3'.repeat(64), size: 12345,
+            details: { family: 'missingfam', parameter_size: '0.1B', quantization_level: 'Q4_K_M' },
+          },
         ],
       }));
     } else if (req.url === '/weights/cross-redirect.bin') {
@@ -265,10 +269,12 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
     const invApi = new WeightInventory({ store, home, ollama: { url: base, modelsDir: ollamaDir } });
     const apiScan = await invApi.scanOllama();
     assert.equal(apiScan.reachable, true);
-    assert.equal(apiScan.served, 2);
+    assert.equal(apiScan.served, 3);
     assert.equal(apiScan.apiResolved, 1);
+    assert.equal(apiScan.treeResolved, 2);
     assert.equal(apiScan.onDisk, 2);
-    assert.deepEqual(apiScan.tags.sort(), ['custom-only:latest', 'testmodel:latest']);
+    assert.deepEqual(apiScan.tags.sort(), ['custom-only:latest', 'testmodel:latest', 'unresolved:latest']);
+    assert.deepEqual(apiScan.missingTags, ['unresolved:latest']);
     const rowsAfterApi = invApi.list({ source: 'ollama' });
     assert.equal(rowsAfterApi.length, 2);
     const customRow = rowsAfterApi.find((r) => r.sha256 === customHash);

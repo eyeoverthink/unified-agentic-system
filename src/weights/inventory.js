@@ -357,8 +357,9 @@ export class WeightInventory {
 
     if (!modelsDir) {
       out.tags = tags.map((t) => t.name);
-      this.ledger?.append('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk }, actor);
-      this.bus?.emit('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk });
+      out.missingTags = out.tags.slice();
+      this.ledger?.append('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk, missingTags: out.missingTags.length }, actor);
+      this.bus?.emit('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk, missingTags: out.missingTags.length });
       return out;
     }
 
@@ -442,8 +443,8 @@ export class WeightInventory {
     ]) {
       if (fs.existsSync(layout.root)) manifestRoots.push(layout.root);
     }
+    const treeResolvedTags = new Set();
     if (manifestRoots.length) {
-      const treeResolvedTags = new Set();
       const scanTree = (root, parts) => {
         let entries;
         try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
@@ -475,8 +476,9 @@ export class WeightInventory {
     out.onDisk = count;
 
     out.tags = tags.map((t) => t.name);
-    this.ledger?.append('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk, apiResolved: out.apiResolved, treeResolved: out.treeResolved }, actor);
-    this.bus?.emit('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk, apiResolved: out.apiResolved, treeResolved: out.treeResolved });
+    out.missingTags = out.tags.filter((tag) => !apiResolvedTags.has(tag) && !treeResolvedTags.has(tag));
+    this.ledger?.append('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk, apiResolved: out.apiResolved, treeResolved: out.treeResolved, missingTags: out.missingTags.length }, actor);
+    this.bus?.emit('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk, apiResolved: out.apiResolved, treeResolved: out.treeResolved, missingTags: out.missingTags.length });
     return out;
   }
 

@@ -251,8 +251,12 @@ async function main() {
     let live = null;
     if (process.argv.includes('--live')) {
       const inv = await agency.weightInventory.scanOllama({ actor: 'verify-live' });
-      live = { reachable: inv.reachable, served: inv.served, onDisk: inv.onDisk, tags: (inv.tags || []).slice(0, 24) };
-      if (inv.reachable) verified.push(`LIVE: real Ollama server probed read-only — ${inv.served} served tags, ${inv.onDisk} weight blobs resolved on disk`);
+      live = {
+        reachable: inv.reachable, served: inv.served, onDisk: inv.onDisk,
+        apiResolved: inv.apiResolved, treeResolved: inv.treeResolved,
+        missingTags: inv.missingTags || [], tags: (inv.tags || []).slice(0, 24),
+      };
+      if (inv.reachable) verified.push(`LIVE: real Ollama server probed read-only — ${inv.served} served tags, ${inv.onDisk} weight blobs resolved on disk, ${(inv.missingTags || []).length} unresolved served tags`);
     }
 
     console.log(JSON.stringify({

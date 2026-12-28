@@ -10,8 +10,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Store } from '../src/storage/db.js';
 import { WeightInventory, parseSafetensorsHeader, parseGgufHeader } from '../src/weights/inventory.js';
-import { DownloadManager, huggingFaceUrl } from '../src/weights/downloads.js';
+import { DownloadManager, huggingFaceUrl, urlForEvidence } from '../src/weights/downloads.js';
 import { TrainingEngine, validateTrainingSpec, TRAINING_BOUNDARY } from '../src/weights/training.js';
+import { fetchFollowingRedirects } from '../src/net/manual-redirects.js';
 
 function tmpdir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -184,8 +185,19 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
   // --- fixture download server ---
   const payload = Buffer.concat([Buffer.from('weight-bytes-'), crypto_random(64 * 1024)]);
   const payloadHash = createHash('sha256').update(payload).digest('hex');
+  let redirectTargetAuth = 'not-requested';
+  const redirectTarget = http.createServer((req, res) => {
+    redirectTargetAuth = req.headers.authorization || null;
+    res.writeHead(200, { 'content-length': payload.length });
+    res.end(payload);
+  });
+  await new Promise((r) => redirectTarget.listen(0, '127.0.0.1', r));
+  const redirectTargetPort = redirectTarget.address().port;
   const server = http.createServer((req, res) => {
-    if (req.url === '/weights/good.bin') {
+    if (req.url === '/weights/cross-redirect.bin') {
+      res.writeHead(302, { location: `http://127.0.0.1:${redirectTargetPort}/weights/good.bin` });
+      res.end();
+    } else if (req.url === '/weights/good.bin') {
       res.writeHead(200, { 'content-length': payload.length });
       res.end(payload);
     } else if (req.url === '/weights/slow.bin') {
@@ -231,6 +243,17 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
     assert.ok(fs.existsSync(goodRow.dest_path));
     assert.equal(createHash('sha256').update(fs.readFileSync(goodRow.dest_path)).digest('hex'), payloadHash);
 
+    // --- redirects are followed hop-by-hop; bearer credentials never cross origins ---
+    const redirected = await dl.start({
+      url: `${base}/weights/cross-redirect.bin`,
+      destPath: `${dlDir}/redirected.bin`,
+      sha256: payloadHash,
+      headers: { authorization: 'Bearer redirect-secret' },
+    });
+    await waitFor(() => dl.get(redirected.id).status === 'completed', 8000);
+    assert.equal(createHash('sha256').update(fs.readFileSync(`${dlDir}/redirected.bin`)).digest('hex'), payloadHash);
+    assert.equal(redirectTargetAuth, null, 'cross-origin redirect target must not receive the original bearer token');
+
     // --- integrity failure: mismatched expected hash fails and removes bytes ---
     const bad = await dl.start({ url: `${base}/weights/good.bin`, destPath: `${dlDir}/corrupt-check.bin`, sha256: 'f'.repeat(64) });
     await waitFor(() => dl.get(bad.id).status === 'failed', 8000);
@@ -243,23 +266,57 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
     await waitFor(() => dl.get(missing.id).status === 'failed', 8000);
     assert.match(dl.get(missing.id).error, /HTTP 404/);
 
-    // --- cancellation ---
+    // --- bounded queueing + cancellation ---
     const slow = await dl.start({ url: `${base}/weights/slow.bin`, destPath: `${dlDir}/slow.bin` });
-    await waitFor(() => dl.get(slow.id).status === 'running');
+    const slow2 = await dl.start({ url: `${base}/weights/slow.bin`, destPath: `${dlDir}/slow-2.bin` });
+    await waitFor(() => dl.get(slow.id).status === 'running' && dl.get(slow2.id).status === 'running', 8000);
+    const queued = await dl.start({ url: `${base}/weights/good.bin`, destPath: `${dlDir}/queued.bin`, sha256: payloadHash });
+    assert.equal(dl.get(queued.id).status, 'queued', 'third download must wait behind the two active slots');
+    assert.equal(dl.get(queued.id).active, false);
+    const queuedCancel = dl.cancel(queued.id);
+    assert.equal(queuedCancel.queued, true);
+    assert.equal(dl.get(queued.id).status, 'cancelled');
     dl.cancel(slow.id);
-    const cancelled = await waitFor(() => ['cancelled', 'failed'].includes(dl.get(slow.id).status), 8000);
-    assert.ok(cancelled, 'slow download never cancelled');
+    dl.cancel(slow2.id);
+    const cancelled = await waitFor(() => ['cancelled', 'failed'].includes(dl.get(slow.id).status) && ['cancelled', 'failed'].includes(dl.get(slow2.id).status), 8000);
+    assert.ok(cancelled, 'slow downloads never cancelled');
     assert.equal(fs.existsSync(`${dl.get(slow.id).dest_path}.part`), false, 'partial bytes must be cleaned up');
+    assert.equal(fs.existsSync(`${dl.get(slow2.id).dest_path}.part`), false, 'partial bytes must be cleaned up');
 
     // --- url validation ---
     assert.throws(() => huggingFaceUrl('not-a-repo', 'x.bin'), /org\/name/);
     assert.equal(huggingFaceUrl('unsloth/llama-3-8b', 'model.safetensors', 'main'),
       'https://huggingface.co/unsloth/llama-3-8b/resolve/main/model.safetensors');
     await assert.rejects(() => dl.start({ url: 'file:///etc/passwd' }), /http\/https/);
+    assert.equal(
+      urlForEvidence('https://user:pass@models.example:8443/file.bin?token=secret#frag'),
+      'https://models.example:8443/file.bin',
+      'persistent download evidence must not retain URL credentials, tokens, or fragments',
+    );
+    const downgradeCalls = [];
+    await assert.rejects(
+      () => fetchFollowingRedirects('https://models.example/file.bin', {
+        fetchImpl: async (url) => {
+          downgradeCalls.push(String(url));
+          return new Response(null, { status: 302, headers: { location: 'http://models.example/file.bin' } });
+        },
+      }),
+      /downgrade/,
+    );
+    assert.deepEqual(downgradeCalls, ['https://models.example/file.bin'], 'an https→http downgrade target must never be connected');
+
+    // --- interrupted rows from a dead process fail closed instead of haunting the queue ---
+    const staleNow = new Date().toISOString();
+    store.run("INSERT INTO download_jobs (id, url, dest_path, status, bytes_total, bytes_done, actor, created, updated) VALUES ('stale-running', 'http://127.0.0.1/x', ?, 'running', NULL, 0, 'test', ?, ?)", `${dlDir}/stale.bin`, staleNow, staleNow);
+    const recovered = new DownloadManager({ store, destDir: dlDir });
+    assert.equal(recovered.get('stale-running').status, 'failed');
+    assert.match(recovered.get('stale-running').error, /process restart/);
   } finally {
     store.close();
     server.closeAllConnections?.();
+    redirectTarget.closeAllConnections?.();
     await new Promise((r) => server.close(r));
+    await new Promise((r) => redirectTarget.close(r));
     cleanup(home, ollamaDir, dlDir);
   }
 });

@@ -10,6 +10,7 @@ import { renderAbsorb } from './components/absorb.js';
 import { renderAgentsTeaching } from './components/agents-teaching.js';
 import { renderMediaHub } from './components/media-hub.js';
 import { renderWeightsTraining } from './components/weights-training.js';
+import { renderModelCenter } from './components/model-center.js';
 import { renderFeedsHub } from './components/feeds-hub.js';
 import { renderWebviewHub } from './components/webview-hub.js';
 import { renderRecordingHub } from './components/recording-hub.js';
@@ -323,6 +324,7 @@ function renderActiveTab() {
     agents: () => renderAgentsTeaching(document.getElementById('view-agents'), { state, api, onRefresh: refreshAll }),
     media: () => renderMediaHub(document.getElementById('view-media'), { state, api, onRefresh: refreshAll }),
     weights: () => renderWeightsTraining(document.getElementById('view-weights'), { state, api, onRefresh: refreshAll }),
+    'model-center': () => renderModelCenter(document.getElementById('view-model-center'), { state, api, onRefresh: refreshAll }),
     feeds: () => renderFeedsHub(document.getElementById('view-feeds'), { state, api, onRefresh: refreshAll }),
     webview: () => renderWebviewHub(document.getElementById('view-webview'), { state, api, onRefresh: refreshAll }),
     creations: () => renderCreationsHub(document.getElementById('view-creations'), { state, api, onRefresh: refreshAll }),

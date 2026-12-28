@@ -18,6 +18,7 @@ const LANES = [
   { id: 'agents-teaching', script: 'scripts/verify-agents-teaching.mjs', lane: 'Agent spawning + user-centric teaching' },
   { id: 'media', script: 'scripts/verify-media.mjs', lane: 'Media hub + ComfyUI bridge + intent-first txt2img/img2img/music/video/3d-model compilation exact, creative chain text→pixels→motion→solid live-verified, music-video fusion container-proven, first-last-frame directed motion' },
   { id: 'weights', script: 'scripts/verify-weights.mjs', lane: 'Weights inventory + training dataset lifecycle' },
+  { id: 'model-center', script: 'scripts/verify-model-center.mjs', lane: 'Model Command Center: GGUF runtime lifecycle, exact agent binding, HF/Tailscale control plane' },
   { id: 'feeds', script: 'scripts/verify-feeds.mjs', lane: 'Feeds RSS/Atom/YouTube parsing + polling' },
   { id: 'webview', script: 'scripts/verify-webview.mjs', lane: 'Webview reading browser: deterministic extraction + exact history + scrape/download' },
   { id: 'recording', script: 'scripts/verify-recording.mjs', lane: 'Recording: capture loop through real UI on real desktop session (observation-only, no input)' },
@@ -112,7 +113,7 @@ async function main() {
     passed: rows.length - failed.length,
     total: rows.length,
     failedLanes: failed.map((f) => f.id),
-    honesty: 'Every row is a real subprocess executed in this run. Media-hub generation runs against a harness ComfyUI server (a real ComfyUI 0.44.0 inventory was separately confirmed live). Feeds run offline fixtures here; the live YouTube proof is one-time evidence in the fleet ledger. Desktop-input proofs run inside owned test windows only.',
+    honesty: 'Every row is a real subprocess executed in this run. Media-hub generation runs against a harness ComfyUI server (a real ComfyUI 0.44.0 inventory was separately confirmed live). Model Center uses a test-owned OpenAI-compatible subprocess here; real llama.cpp/HF proofs are explicit opt-in live evidence. Feeds run offline fixtures here; the live YouTube proof is one-time evidence in the fleet ledger. Desktop-input proofs run inside owned test windows only.',
   }, null, 2));
   process.exit(failed.length === 0 ? 0 : 1);
 }

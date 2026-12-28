@@ -93,6 +93,10 @@ import { WeightInventory } from './weights/inventory.js';
 import { DownloadManager } from './weights/downloads.js';
 import { TrainingEngine } from './weights/training.js';
 import { registerWeightTools } from './weights/tools.js';
+import { TailscaleClient } from './model-center/tailscale.js';
+import { LlamaRuntimeManager } from './model-center/llama.js';
+import { ModelCenterService } from './model-center/service.js';
+import { registerModelCenterTools } from './model-center/tools.js';
 import { ProviderEngine } from './providers/engine.js';
 import { registerProviderTools } from './providers/tools.js';
 import { FeedEngine } from './feeds/engine.js';
@@ -190,6 +194,7 @@ export class Agency {
       tracer: this.tracer,
       bus: this.bus,
       store: this.store,
+      vault: this.vault,
     });
 
     // Privacy Membrane
@@ -431,6 +436,34 @@ export class Agency {
       inventory: this.weightInventory,
       trainerCommand: this.cfg.weights?.trainerCommand || null,
     });
+    this.tailscaleClient = new TailscaleClient();
+    this.llamaRuntimes = new LlamaRuntimeManager({
+      store: this.store,
+      ledger: this.ledger,
+      bus: this.bus,
+      home: weightsHome,
+      inventory: this.weightInventory,
+      router: this.router,
+      vault: this.vault,
+      tailscale: this.tailscaleClient,
+      serverPath: this.cfg.modelCenter?.llamaServerPath || null,
+      serverArgPrefix: Array.isArray(this.cfg.modelCenter?.llamaServerArgPrefix) ? this.cfg.modelCenter.llamaServerArgPrefix : [],
+      startupTimeoutMs: this.cfg.modelCenter?.startupTimeoutMs || 180000,
+    });
+    this.modelCenter = new ModelCenterService({
+      store: this.store,
+      ledger: this.ledger,
+      bus: this.bus,
+      home: weightsHome,
+      inventory: this.weightInventory,
+      downloads: this.downloads,
+      router: this.router,
+      agents: this.agents,
+      workflows: this.workflows,
+      vault: this.vault,
+      runtimeManager: this.llamaRuntimes,
+      tailscale: this.tailscaleClient,
+    });
     this.feeds = new FeedEngine({
       store: this.store, ledger: this.ledger, bus: this.bus, sandbox: this.sandbox,
       allowLoopback: Boolean(this.cfg.feeds?.allowLoopback),
@@ -601,6 +634,7 @@ export class Agency {
     registerProviderTools(this.tools, { providers: this.providers });
     registerMailTools(this.tools, { mail: this.mail });
     registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
+    registerModelCenterTools(this.tools, { modelCenter: this.modelCenter, runtimes: this.llamaRuntimes });
     registerFeedTools(this.tools, { feeds: this.feeds });
     registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });
     registerOuroborosTools(this.tools, { ouroboros: this.ouroboros });
@@ -916,6 +950,7 @@ export class Agency {
 
   async shutdown() {
     await this.tlsProxy?.shutdown().catch(() => {});
+    await this.llamaRuntimes?.shutdown().catch(() => {});
     await this.deployTransport?.stop().catch(() => {});
     for (const t of this.timers) clearInterval(t);
     this.timers.length = 0;

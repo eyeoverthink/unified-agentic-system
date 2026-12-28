@@ -409,6 +409,61 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
   }));
   add('POST', '/api/training/jobs/:id/cancel', ({ params }) => a.training.cancel(params.id, { actor: 'operator' }));
 
+  // ---------- Model Command Center ----------
+  add('GET', '/api/model-center/capabilities', async () => a.modelCenter.capabilities());
+  add('GET', '/api/model-center/status', () => a.modelCenter.status());
+  add('GET', '/api/model-center/tailscale', () => a.modelCenter.tailscaleStatus());
+  add('POST', '/api/model-center/tailscale/probe', ({ body }) => a.modelCenter.probeTailscaleServices({ host: need(body.host, 'host required'), ports: body.ports, actor: 'operator' }));
+
+  add('GET', '/api/model-center/runtimes', () => a.llamaRuntimes.list({}));
+  add('POST', '/api/model-center/runtimes', async ({ body }) => a.llamaRuntimes.start({
+    weightId: body.weightId || null,
+    modelPath: body.modelPath || null,
+    alias: body.alias || null,
+    host: body.host || '127.0.0.1',
+    port: Number(body.port) || 0,
+    ctxSize: body.ctxSize,
+    gpuLayers: body.gpuLayers,
+    device: body.device || null,
+    threads: body.threads,
+    exposeTailnet: Boolean(body.exposeTailnet),
+    startupTimeoutMs: body.startupTimeoutMs,
+    actor: 'operator',
+  }));
+  add('POST', '/api/model-center/runtimes/:id/stop', async ({ params }) => a.llamaRuntimes.stop(params.id, { actor: 'operator' }));
+  add('POST', '/api/model-center/runtimes/:id/smoke', async ({ params, body }) => a.llamaRuntimes.smoke(params.id, { prompt: body.prompt }));
+  add('GET', '/api/model-center/runtimes/:id/log', ({ params, url }) => a.llamaRuntimes.logTail(params.id, { bytes: Number(url.searchParams.get('bytes')) || 8192 }));
+
+  add('GET', '/api/model-center/endpoints', () => a.modelCenter.listEndpoints({}));
+  add('POST', '/api/model-center/endpoints', async ({ body }) => a.modelCenter.registerEndpoint({ ...body, actor: 'operator' }));
+  add('POST', '/api/model-center/endpoints/:id/probe', async ({ params }) => a.modelCenter.probeEndpoint(params.id, { actor: 'operator' }));
+  add('POST', '/api/model-center/endpoints/:id/enabled', ({ params, body }) => a.modelCenter.setEndpointEnabled(params.id, Boolean(body.enabled), { actor: 'operator' }));
+  add('POST', '/api/model-center/endpoints/:id/model', ({ params, body }) => a.modelCenter.setEndpointModel(params.id, need(body.model, 'model required'), { actor: 'operator' }));
+  add('DELETE', '/api/model-center/endpoints/:id', ({ params }) => a.modelCenter.deleteEndpoint(params.id, { actor: 'operator' }));
+
+  add('GET', '/api/model-center/hf/search', async ({ url }) => a.modelCenter.searchHf({
+    query: need(url.searchParams.get('query'), 'query required'),
+    format: url.searchParams.get('format') || 'gguf',
+    limit: Number(url.searchParams.get('limit')) || 12,
+    tokenVaultId: url.searchParams.get('tokenVaultId') || null,
+  }));
+  add('GET', '/api/model-center/hf/files', async ({ url }) => a.modelCenter.hfFiles({
+    repo: need(url.searchParams.get('repo'), 'repo required'),
+    revision: url.searchParams.get('revision') || 'main',
+    tokenVaultId: url.searchParams.get('tokenVaultId') || null,
+  }));
+  add('POST', '/api/model-center/hf/download', async ({ body }) => a.modelCenter.downloadHf({
+    repo: need(body.repo, 'repo required'),
+    file: need(body.file, 'file required'),
+    revision: body.revision || 'main',
+    tokenVaultId: body.tokenVaultId || null,
+    actor: 'operator',
+  }));
+
+  add('GET', '/api/model-center/agents', () => a.modelCenter.listBoundAgents({}));
+  add('POST', '/api/model-center/agents', ({ body }) => a.modelCenter.createAgent({ ...body, actor: 'operator' }));
+  add('POST', '/api/model-center/crew', ({ body }) => a.modelCenter.createCrew({ ...body, actor: 'operator' }));
+
   // ---------- Feeds ----------
   add('GET', '/api/feeds/capabilities', () => ({
     ...a.feeds.stats(),

@@ -18,7 +18,7 @@ Weights & Training is the model-control lane: a real inventory of the weights al
 | Explicit streaming sha256 on demand — never during scans | Real | RUB-WEIGHTS-01 |
 | Ollama inventory: served tags + manifest-to-blob resolution, v1 **and** v2 layouts, namespaced tags | Real | RUB-WEIGHTS-02 |
 | Ollama blob hashes free from content addressing (`sha256-<hex>` digests) | Real | RUB-WEIGHTS-02 |
-| Real streaming HTTP downloads: progress, atomic rename, sha256 verification, corrupt bytes never persist | Real | RUB-WEIGHTS-02 |
+| Real streaming HTTP downloads: progress, hop-by-hop redirects with credentials stripped cross-origin, token/credential-scrubbed persistent evidence, atomic rename, sha256 verification, corrupt bytes never persist | Real | RUB-WEIGHTS-02 |
 | Download cancellation with partial-byte cleanup; HTTP errors surfaced | Real | RUB-WEIGHTS-02 |
 | Dataset building from active teachings as JSONL chat rows | Real | RUB-WEIGHTS-03 |
 | Bounded spec validation (method/rank/lr/epochs/batch/steps) | Real | RUB-WEIGHTS-03 |

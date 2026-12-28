@@ -44,7 +44,8 @@
     "verify:circuit": "node scripts/verify-circuit.mjs",
     "verify:providers": "node scripts/verify-providers.mjs",
     "verify:all": "node scripts/verify-all.mjs",
-    "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
+    "verify:desktop-input": "node scripts/verify-desktop-input.mjs",
+    "verify:model-center": "node scripts/verify-model-center.mjs"
   },
   "keywords": [
     "agents",

@@ -70,11 +70,13 @@ export function parseGgufHeader(buf, { maxKv = 512 } = {}) {
     const kvCount = Number(buf.readBigUInt64LE(16));
     let off = 24;
     const meta = {};
+    const outOfBounds = (message) => Object.assign(new Error(message), { ggufOutOfBounds: true });
     const readString = () => {
       const len = Number(buf.readBigUInt64LE(off)); off += 8;
-      if (len > 4096 || off + len > buf.length) throw new Error('gguf string out of bounds');
+      if (len > 1024 * 1024) throw new Error('gguf string out of bounds');
+      if (off + len > buf.length) throw outOfBounds('gguf string extends beyond the bounded header slice');
       const s = buf.subarray(off, off + len).toString('utf8'); off += len;
-      return s;
+      return s.length > 4096 ? `${s.slice(0, 4096)}…[truncated]` : s;
     };
     const readScalar = (type) => {
       switch (type) {
@@ -92,42 +94,57 @@ export function parseGgufHeader(buf, { maxKv = 512 } = {}) {
       }
     };
     const count = Math.min(kvCount, maxKv);
+    let truncated = false;
     for (let i = 0; i < count; i++) {
-      const key = readString();
-      const type = buf.readUInt32LE(off); off += 4;
-      let value;
-      if (type === 8) {
-        value = readString();
-      } else if (type === 9) { // array
-        const elemType = buf.readUInt32LE(off); off += 4;
-        const len = Number(buf.readBigUInt64LE(off)); off += 8;
-        if (len > 100000) throw new Error('gguf array absurd length');
-        if (elemType === 8) {
-          const arr = [];
-          for (let j = 0; j < Math.min(len, 64); j++) arr.push(readString());
-          for (let j = 64; j < len; j++) readString(); // skip remainder bounded by buffer end
-          value = arr;
-        } else {
-          const size = GGUF_VALUE_SIZES[elemType];
-          if (!size) throw new Error(`gguf array elem type ${elemType} unsupported`);
-          const arr = [];
-          for (let j = 0; j < len; j++) {
-            const v = readScalar(elemType);
-            if (arr.length < 64) arr.push(v);
+      const kvStart = off;
+      try {
+        const key = readString();
+        const type = buf.readUInt32LE(off); off += 4;
+        let value;
+        if (type === 8) {
+          value = readString();
+        } else if (type === 9) { // array
+          const elemType = buf.readUInt32LE(off); off += 4;
+          const len = Number(buf.readBigUInt64LE(off)); off += 8;
+          if (len > 500000) throw new Error('gguf array absurd length');
+          if (elemType === 8) {
+            const arr = [];
+            for (let j = 0; j < Math.min(len, 64); j++) arr.push(readString());
+            for (let j = 64; j < len; j++) readString(); // skip remainder bounded by buffer end
+            value = arr;
+          } else {
+            const size = GGUF_VALUE_SIZES[elemType];
+            if (!size) throw new Error(`gguf array elem type ${elemType} unsupported`);
+            const arr = [];
+            for (let j = 0; j < len; j++) {
+              const v = readScalar(elemType);
+              if (arr.length < 64) arr.push(v);
+            }
+            value = arr.length <= 8 ? arr : `[${len} values]`;
           }
-          value = arr.length <= 8 ? arr : `[${len} values]`;
+        } else {
+          value = readScalar(type);
         }
-      } else {
-        value = readScalar(type);
+        meta[key] = value;
+      } catch (err) {
+        if (!(err?.ggufOutOfBounds || err instanceof RangeError)) throw err;
+        // HEADER_READ_BYTES is deliberately bounded. A very large tokenizer/chat-template
+        // metadata block may extend past that slice; retain the metadata already proven instead
+        // of declaring the whole GGUF unparseable. Corrupt files with no complete kv pairs still
+        // fall through to null below, and llama.cpp remains the final execution authority.
+        truncated = true;
+        off = kvStart;
+        break;
       }
-      meta[key] = value;
       if (off >= buf.length) break;
     }
+    if (!Object.keys(meta).length) return null;
     return {
       format: 'gguf',
       version,
       tensors: tensorCount,
       kvPairs: kvCount,
+      truncated,
       architecture: meta['general.architecture'] || null,
       name: meta['general.name'] || null,
       params: meta['general.parameter_count'] ? Number(meta['general.parameter_count']) : null,

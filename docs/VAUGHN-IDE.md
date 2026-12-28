@@ -199,6 +199,19 @@ The **Weights & Training** tab adds the model-control foundation:
 
 The boundary is test-enforced language: **the IDE orchestrates — it never trains, never manages GPUs, never merges weights.** Read [`docs/WEIGHTS.md`](WEIGHTS.md) for exact boundaries, the live machine inventory, and verification evidence.
 
+## Model Command Center lane
+
+The **Model Command Center** tab turns inventoried weights into operational backends:
+
+- parseable GGUF files start as real `llama-server` subprocesses with loopback-default binding, explicit tailnet-only remote binding, bounded runtime flags, and API-key-file authentication;
+- runtime API keys are sealed in the vault, exposed to llama.cpp only through a transient startup key file, retired when the process leaves managed life, and never persisted in router profiles, endpoint rows, logs, or ledger payloads;
+- `/v1/models` health and tiny `/v1/chat/completions` smoke calls are separate proofs — file presence is never treated as inference;
+- Tailscale peers can be discovered and probed on bounded common model ports without automatic registration; remote llama.cpp/OpenAI-compatible/Ollama endpoints can be registered across Tailscale or HTTPS, with plaintext HTTP refused outside loopback/tailnet;
+- Hugging Face search/tree metadata exposes artifact sizes and LFS sha256 pins, and downloads verify every byte before completion;
+- agents bind to exactly one configured model on one runtime/endpoint with no silent provider/model fallback — automatic skill-first routing is bypassed because its own router would use default model roles — and draft/critique/synthesize workflow crews can be generated against that exact backend.
+
+The boundary is test-enforced language: **the IDE orchestrates model runtimes — it does not execute MLX on Windows, manage GPU memory, certify model behavior labels, or infer capability from file presence.** Read [`docs/MODEL-CENTER.md`](MODEL-CENTER.md).
+
 ## Feeds lane
 
 The **Feeds** tab adds the subscription foundation:
@@ -281,6 +294,9 @@ npm run verify:media
 
 # Weights & Training lifecycle smoke (test-owned real subprocess trainer; --live probes real Ollama read-only)
 npm run verify:weights
+
+# Model Command Center browser lifecycle smoke (offline fixture subprocess; --live-llama uses real llama.cpp, --live-hf probes HF read-only)
+npm run verify:model-center
 
 # Feeds lifecycle smoke against loopback fixtures; --live subscribes to real YouTube production XML
 npm run verify:feeds

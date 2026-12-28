@@ -22,13 +22,15 @@
 - [Agents & Teaching Guide](docs/AGENTS-TEACHING.md)
 - [Media Hub Guide](docs/MEDIA.md)
 - [Weights & Training Guide](docs/WEIGHTS.md)
+- [Model Command Center Guide](docs/MODEL-CENTER.md)
+- [Requested App Suites Backlog](docs/REQUESTED-SUITES-BACKLOG.md)
 - [Feeds Guide](docs/FEEDS.md)
 - [Creations & Export Guide](docs/CREATIONS.md)
 - [Companion Guide](docs/COMPANION.md)
 - [Ouroboros Guide](docs/OUROBOROS.md)
 - [Deploy Guide](docs/DEPLOY.md)
 - [Field Advisor Guide](docs/ADVISOR.md)
-- [Music Production](#20-music-production--exact-pcm-synthesis-byte-proven-frequencies)
+- [Music Production](#21-music-production--exact-pcm-synthesis-byte-proven-frequencies)
 - [Capture Studio Guide](docs/STUDIO.md)
 - [Media Editing Guide](docs/EDITING.md)
 - [Service Hosting Guide](docs/HOSTING.md)
@@ -97,11 +99,11 @@ flowchart TB
         EVOLVE["Skill Crystallizer & Foundry<br/>(0-Call Binding · 17 SKILL.md · 267 Plugins)"]
         ORCH["Orchestration & Swarm<br/>(Missions · Verifier · Auditor · Board · Worktrees)"]
         FLOW["12-Node Workflows & CRON_TZ<br/>(Triggers · Sidecars · iCal Feeds)"]
-        TOOLS["332 Tools & Sandboxes<br/>(JS Perm · AgentDB Authorizer · CDP · Skydive · Desktop · CUA · Dev Mode)"]
+        TOOLS["347 Tools & Sandboxes<br/>(JS Perm · AgentDB Authorizer · CDP · Skydive · Desktop · CUA · Dev Mode)"]
         APPS["Domain Apps & MCP Apps<br/>(6 ui:// Apps · Channels · CRM · 7 Pocket Kits · Sites)"]
     end
 
-    DB[("node:sqlite (v1–v14)<br/>data/agency.db + agent_dbs/")]
+    DB[("node:sqlite (v1–v33)<br/>data/agency.db + agent_dbs/")]
 
     PWA & ELEC & CLI & EXT --> AUTH
     AUTH --> WS
@@ -121,12 +123,12 @@ Every screenshot below was captured live against an isolated running `unified_ag
 ### 1. Scott OS Workbench — Intent · Canvas · Proof
 ![Scott OS Workbench](docs/screenshots/01-scott-os-workbench.png)
 
-The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **332 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
+The primary command center unifies **The Perch HUD** (top status bar showing active agents, missions, **347 registered tools**, pending approvals, edge workers, Screen Ask, and Theme toggle), the **Intent Bar** (agent selector, privacy mode switcher between `normal` / `private` / `sealed`, Ask Agent, and Launch Mission), the three-stage **Intent → Execution Canvas → Cryptographic Proof** cards with live **Merkle root** readout, the **Sovereignty & Privacy Membrane** telemetry panel, the **Findings / Replay / Live Bus** drawer, **⌘K Command Palette (137 commands)**, and the **Silero VAD Voice Dock**.
 
 ### 2. Vaughn IDE — Personal Sovereign Creation Environment
 ![Vaughn IDE](docs/screenshots/09-vaughn-ide.png)
 
-**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 332-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
+**Vaughn IDE** is the personal creation surface branded for **Vaughn D. Scott · eyeoverthink® Productions LLC**. It combines a sandboxed multi-root workspace explorer, dependency-free multi-tab code editor with line numbers and lightweight syntax coloring, approval-backed terminal, agent sidecar, agent/roster creation controls, a universal 347-tool console, external MCP server management, scoped MCP grants, and OpenBot-style `sidecar.json` automation import. File writes and shell commands use the existing signed, argument-bound, single-use approval writs; imported routines always start `enabled: false`. The operator guide and honest current limits are in [`docs/VAUGHN-IDE.md`](docs/VAUGHN-IDE.md).
 
 ### 3. Skydive Visual Operator — visible browser control
 ![Skydive Visual Operator](docs/screenshots/10-skydive-operator.png)
@@ -158,73 +160,78 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **Weights & Training** is the model-control lane: dependency-free safetensors/GGUF header parsing, a registry of the weights actually on this machine (the live probe resolved **16 blobs ≈ 270 GB** across Ollama's v1 and v2 manifest layouts, including Vaughn's own `FRAYNIX-PROTOCOL`, `fraymus-genesis/nexus/oracle`, and `gpt-oss-custom` line), streaming downloads with sha256 verification where corrupt bytes never persist, datasets built **only from active user teachings** as provenance-pinned JSONL, and training-job orchestration that renders validated specs into isolated job directories and runs the operator's own trainer command as a managed subprocess with captured logs and artifact registration. The boundary is stated everywhere and test-enforced: **the IDE orchestrates — it never trains, never manages GPUs, never merges weights.** The honest guide is [`docs/WEIGHTS.md`](docs/WEIGHTS.md).
 
-### 9. Feeds — public RSS/Atom/YouTube subscriptions with real previews
+### 9. Model Command Center — local/remote GGUF runtimes, exact model-backed agents
+![Model Command Center](docs/screenshots/15b-model-center.png)
+
+**Model Command Center** turns the weight inventory into an operational model control plane: parseable GGUF files can be served by real `llama-server` subprocesses on loopback (or this machine's tailnet IP only by explicit choice), every runtime gets a vault-sealed API key and a `/v1` OpenAI-compatible endpoint, health is proven by `/v1/models`, and inference is proven separately by a tiny chat smoke. Remote Ollama/OpenAI-compatible endpoints can be registered and probed across Tailscale or HTTPS; plaintext HTTP is refused outside loopback/tailnet. Hugging Face search/tree metadata exposes real artifact sizes and LFS sha256 pins, and downloads stream through the existing integrity manager so corrupt bytes never complete. Endpoint rows expose an exact-model selector after probing; agents bind to that one runtime/endpoint model — no silent cross-provider or cross-model fallback, with skill-first routing bypassed because its own router uses default roles — and a three-agent draft/critique/synthesize crew can be generated as a real workflow. Live machine proof: real llama.cpp served Vaughn's 2.02 GB `fraymus-genesis:latest` GGUF, returned `ready` in a smoke completion, and stopped cleanly; public HF API metadata was probed read-only. The boundary is explicit: the IDE orchestrates runtimes, but does not itself execute MLX on Windows, manage GPU memory, certify “uncensored” labels, or treat file presence as inference. The honest guide is [`docs/MODEL-CENTER.md`](docs/MODEL-CENTER.md).
+
+### 10. Feeds — public RSS/Atom/YouTube subscriptions with real previews
 ![Feeds](docs/screenshots/16-feeds.png)
 
 **Feeds** is the subscription lane: dependency-free RSS/Atom parsing (entities and CDATA handled correctly — escaped text stays text, markup never executes), YouTube channel/playlist subscriptions through the public `feeds/videos.xml` lane with thumbnails (the live proof subscribed to real YouTube production XML and parsed 15 items with dedupe-verified repolling — no API key, no login, no quota), deduplicated polling, and read/flag state. Boundaries are explicit: public feeds only, no login scraping, no posting, no recommendation inference. The honest guide is [`docs/FEEDS.md`](docs/FEEDS.md).
 
-### 10. Creations & Export — verified snapshots and honest archives
+### 11. Creations & Export — verified snapshots and honest archives
 ![Creations & Export](docs/screenshots/17-creations-export.png)
 
 **Creations & Export** is the making lane: every file you and your agents produce is cataloged by kind with real format metadata — binary STL triangle counts, G-code layers/filament/print-bounds, OpenSCAD modules, KiCad detection, image dimensions. Snapshots freeze the workspace into signed sha256 manifests; diff compares moments; export ships real tar.gz archives (dependency-free TAR implementation) with embedded integrity manifests, read-back verified before finalizing. Drifted files are honestly excluded, never silently shipped. It catalogs and verifies bytes — it does not slice, print, or simulate, and says so in the UI. The honest guide is [`docs/CREATIONS.md`](docs/CREATIONS.md).
 
-### 11. Companion — your phone approves, the machine works
+### 12. Companion — your phone approves, the machine works
 ![Companion](docs/screenshots/18-companion.png)
 
 **Companion** is the phone/tablet lane: a scoped paired web surface for the Galaxy S8+ or any browser on your network. One-time pairing codes (5-minute expiry, single use), tokens stored as sha256 hashes only, immediate revocation — and a hard boundary verified in tests: **operator tokens are rejected on the companion surface, and companion tokens can never reach operator power.** What the phone gets is exactly what Vaughn asked for: watch the agents work, approve or deny from the couch with big touch targets, chat with agents. Approval decisions land in the production machinery with `companion:<session>` ledger attribution — browser-verified end to end with a mobile-viewport phone approving a real pending approval. Not a native app, no phone mirroring, no wipe — the honest guide is [`docs/COMPANION.md`](docs/COMPANION.md).
 
-### 12. Ouroboros — the measured-change loop
+### 13. Ouroboros — the measured-change loop
 
 ![Ouroboros](docs/screenshots/19-ouroboros.png)
 
 **Ouroboros** is the continuous-improvement substrate for code itself — the loop that lets a system change itself and *survive it*. Register any project with its own verification command (`node --test`, `npm test`, anything); every mutation — operator-written or agent-proposed — is measured **before and after** in real subprocesses. Improvements and neutral changes survive; regressions are rolled back **byte-for-byte** (sha256-verified in tests), files a mutation created are removed, files it deleted are restored. Broken baselines are reported honestly instead of being judged against. Every cycle lands in the signed ledger with verdict, before/after metrics, and evidence tails. The honest frame is enforced in tests and printed in the UI: **the loop does not invent improvements — it judges them**; it is not CI replacement, not remote deployment, and not autonomous self-modification. Browser-verified end to end. The honest guide is [`docs/OUROBOROS.md`](docs/OUROBOROS.md).
 
-### 13. Continuous Deployment — measured, rollback-verified delivery
+### 14. Continuous Deployment — measured, rollback-verified delivery
 
 ![Deploy](docs/screenshots/20-deploy.png)
 
 **Continuous Deployment** closes the loop Ouroboros opened: updates arrive from an external source — a git ref or a file tree — and are delivered only when the target's own verification stays green. Git targets merge fast-forward-only and roll back with `git reset --hard` to the exact pre-deploy ref; **dirty repositories are refused before any mutation**. File targets are byte-captured before overlay and restored sha256-verified on failure, including removal of files the deploy added; oversized trees are refused honestly rather than deployed without rollback. Service restart is **never automatic** — even green deploys report `pending-operator`, verified in tests. Deployment without measurement is not deployment, it is hope. **The mTLS transport (milestone 27) adds sovereign remote delivery**: because the system owns its CA, mutual TLS needs no third party — clients without a cert from the system's own CA are refused at the handshake (test-enforced), every artifact is sha256-verified byte-for-byte on the receiver, activation is atomic and rollback restores the exact previous bytes. Loopback/LAN only — not internet exposure, not a process supervisor, not a team release pipeline. The honest guide is [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
-### 14. Field Advisor — recognition and advice specific to every field
+### 15. Field Advisor — recognition and advice specific to every field
 
 ![Field Advisor](docs/screenshots/21-field-advisor.png)
 
 **Field Advisor** is the always-on layer: every text field in the IDE is watched, content is recognized deterministically — cron with human meaning and real range validation, URLs with loopback-vs-LAN reachability, paths with **real filesystem evidence** (exists? git repo? Node project?), JSON with error positions, shell commands with danger recognition (force-push cites the fleet rule), hardcoded secrets, error text with root-cause hints, code languages, dates, colors, IPs — and advice is specific to the field it lives in, including mismatch detection ("this field is for cron input, but the content recognizes as url"). No recognition theater: prose stays unrecognized, truncation is declared, and the popover carries its own honesty boundary — **advice only, never edits, never auto-applies, local-only**. A sidebar toggle disables it honestly. The honest guide is [`docs/ADVISOR.md`](docs/ADVISOR.md).
 
-### 15. Fabrication Workbench — real geometry math on real artifacts
+### 16. Fabrication Workbench — real geometry math on real artifacts
 
 ![Fabrication Workbench](docs/screenshots/25-fabrication.png)
 
 **Fabrication** generates parametric parts (box/cylinder/cone/sphere/extrude — exact profile extrusion since milestone 48, the CAD kernel seed: simple polygons extrude watertight, concave correct by ear-clipping, volume exactly area × height test-enforced) as real binary STL files — watertight, correctly wound, registered as creations — and analyzes meshes with exact signed-volume math (a 20×10×5 box probes at exactly 1000 mm³, test-enforced) plus edge-manifold watertightness validation that reports broken meshes instead of repairing them silently. G-code statistics measure moves/filament/temperatures from the actual toolpath, with print time honestly labeled as a trapezoidal approximation. **The slicer is new in this milestone**: layer count is exact integer arithmetic, extrusion is volume conservation, output is byte-deterministic (sha256 equality across independent slices is verification-enforced), and open loops on non-manifold input are reported rather than hidden. The wireframe preview is drawn from real triangle edges — the browser verification reads the canvas bitmap back and counts lit pixels as proof. The boundary is visible: **a planar slicer (perimeters + alternating scanline infill + exact grid-column supports, byte-verified at the canonical bridge) — honestly scoped with no retraction/brim/adaptive layers — not a CAD kernel, not a circuit designer**. The honest guide is [`docs/FABRICATION.md`](docs/FABRICATION.md).
 
-### 16. Service Hosting — supervised dynamic services
+### 17. Service Hosting — supervised dynamic services
 
 ![Service Hosting](docs/screenshots/24-service-hosting.png)
 
 **Service Hosting** runs long-running services as supervised child processes: register a command, start it, health probes observe the real listening socket, bounded live logs, honest restart policy (`never`/`on-failure` with exponential backoff and crash-loop detection — fast crashers end in an honest `failed` state). Stop is SIGTERM with SIGKILL escalation — stop means stop, verified by port release. The honest boundary is visible: **unsandboxed supervision, not a security boundary** — no isolation, no TLS, no internet exposure, no boot resurrection. The honest guide is [`docs/HOSTING.md`](docs/HOSTING.md).
 
-### 17. Media Editing — clip operations with probe-verified outputs
+### 18. Media Editing — clip operations with probe-verified outputs
 
 ![Media Editing](docs/screenshots/23-media-editing.png)
 
 **Media Editing** runs one-shot clip transforms through real ffmpeg: trim (honest duration math — `-ss` resets the timeline, so ends become computed durations), concat, convert (mp4/webm/mp3/wav/ogg/gif), extract-audio (test-proven no video stream), extract-frames (each frame a registered asset), probe. **Recording assembly** (since milestone 59) turns PNG frame sequences into mp4 recordings exactly: output frame count equals input count *by construction* (concat demuxer with explicit per-frame durations — the trailing-repeat off-by-one was caught by the verification itself at first solve), numeric ordering never lexical (`frame-2` before `frame-10`), dimensions uniform-enforced by exact PNG IHDR parsing (bytes 16-24) with offenders named, byte-deterministic single-threaded x264 proven across independent assemblies, everything probe-verified and provenance-registered — the assembly link for OBS-like session capture, whose live capture frames come from the desktop lane. **The Recording surface** (since milestone 61) drives capture loops through the real UI: pick a running desktop session, interval/fps/maxFrames, watch frames land live, stop-and-assemble, play the artifact in place — matrix-verified end-to-end on a real desktop session (observation-only, zero input injection, frames written exactly equal probe-counted output). **Capture loops** (since milestone 60) close the chain: interval-driven serialized capture harvests observation frames from an operator-started desktop session — the recorder structurally cannot start sessions or inject input, consent discipline preserved by construction. Frames write zero-padded sequential regardless of source naming, ordering exact; maxFrames auto-stops exactly; stop assembles with frame count equal to written count. Wall-time-to-video-time is approximate (capture latency varies) and disclosed as such; the artifact itself is exact. Producer failures count errors honestly without killing the loop. Every job stores the exact ffmpeg argv, inspectable in the UI. Outputs are probe-verified and registered as assets with input provenance chains — they appear in the Media Hub. The honest boundary is visible: **not a timeline editor** — no tracks, transitions, effects, or preview rendering. The honest guide is [`docs/EDITING.md`](docs/EDITING.md).
 
-### 18. Mail Hosting — byte-verified SMTP/IMAP on your own machine
+### 19. Mail Hosting — byte-verified SMTP/IMAP on your own machine
 ![Mail Hosting](docs/screenshots/26-mail-hosting.png)
 **Mail Hosting** hosts real mailboxes on the machine: a dependency-free SMTP submission server (RFC 5321 subset — EHLO/MAIL/RCPT/DATA with dot-unstuffing) and IMAP4rev1 server (LOGIN/SELECT/FETCH/STORE/SEARCH subset), both verified by **byte-level raw socket conversations** — no mock transports anywhere in the proof chain. Mailboxes carry per-mailbox generated credentials shown exactly once (only a salted hash persists). The anti-relay invariant is structural, not configurational: `RCPT TO` is accepted **only** for hosted mailboxes — there is no relay code path at all, and the refusal is proven over the wire. The honest boundary is visible in the UI and docs: plaintext loopback/LAN only, no TLS, no internet MX reception (needs owner DNS/port-25 infrastructure), INBOX-only folders, no spam filtering. The honest guide is [`docs/MAIL.md`](docs/MAIL.md).
 
 
-### 19. Timeline Editing — byte-verified filter_complex compilation
+### 20. Timeline Editing — byte-verified filter_complex compilation
 ![Timeline Editing](docs/screenshots/27-timeline-editing.png)
 
 **Timeline Editing** is the NLE surface: clips positioned on the master video track (gaps auto-filled with black+silence and shown in the layout) plus one audio track mixed over the video audio with per-clip volume, plus milestone-28 depth — a PiP overlay track with positioned windows and exact enable-timing (pixel-proofed inside AND outside the window), drawtext titles rendered with a real font file (glyph pixels counted, not assumed), and per-clip speed ramps 0.25x-4x (probe-verified zero-delta: 4s at 2x is exactly 2000ms). Crossfade transitions chain real `xfade`/`acrossfade` pairs; overlapping video is refused with the reason, not blended. Verification is byte-level, not screenshot-level: the compiler's duration math is probe-checked on every render (2+2+1s with a 0.5s crossfade compiles to exactly 4500ms — ffprobe agrees exactly), and frames extracted from rendered output are byte-verified for correct content at exact positions, including the purple crossfade midpoint that proves real compositing. The exact ffmpeg argv is inspectable in the UI. Honest boundary visible: no effects beyond compositing, no keyframes, no live scrubbing, overlay audio does not mix — fade is the only transition. The honest guide is [`docs/TIMELINE.md`](docs/TIMELINE.md).
 
-### 20. Music Production — exact PCM synthesis, byte-proven frequencies
+### 21. Music Production — exact PCM synthesis, byte-proven frequencies
 ![Music Production](docs/screenshots/28-music-production.png)
 
 **Music Production** compiles songs — tracks of notes on a BPM grid — to real audio through a dependency-free synthesizer: phase-accurate oscillators (sine/square/saw/triangle/noise), per-note ADSR envelopes, additive mixing with honestly-labeled clip protection. Exactness is integer arithmetic, not codec behavior: the compile fixes the sample count before audio exists (2.1s at 44.1kHz = exactly 92,610 samples) and the rendered canonical WAV matches it to the sample. The endgame proof is in the bytes — the first note of the verification song measures **440.02 Hz** when the artifact's PCM is decoded and zero-crossing analyzed. Playback serves the rendered artifact itself, never a parallel browser synthesis. Honest boundary visible: oscillators are the only instruments, no MIDI/VST/samples/effects/live recording. The honest guide is [`docs/MUSIC.md`](docs/MUSIC.md).
 
-### 21. TLS Termination — real x509 certificates, byte-verified encrypted transport
+### 22. TLS Termination — real x509 certificates, byte-verified encrypted transport
 ![TLS Termination](docs/screenshots/29-tls-termination.png)
 
 **TLS Termination** makes encrypted transport real: a local certificate authority whose artifacts come from the openssl substrate (RSA keys, self-signed x509 root, openssl-parsed fingerprints — never invented metadata), service certificates whose chains are `openssl verify`-ed before issuance is claimed, and TLS-terminating reverse proxies through node's built-in tls module. Byte-verified end to end: a CA-pinned client completes a real TLS 1.3 handshake (cipher and peer certificate proven) and receives exact backend bytes through the tunnel; plaintext clients get nothing; clients that don't trust the CA are rejected at x509 verification. Honest boundary visible: self-signed CA requires explicit trust — no public PKI, no Let's Encrypt, no internet exposure; plaintext behind the proxy on loopback. The honest guide is [`docs/TLS.md`](docs/TLS.md).
@@ -237,45 +244,45 @@ The primary command center unifies **The Perch HUD** (top status bar showing act
 
 **Circuit Design** is the goal's circuit capability, built across milestones 30–37: SPICE-like netlists solved by exact Modified Nodal Analysis in three analyses — **nonlinear DC** (Shockley diodes and NPN BJTs by Newton-Raphson companion linearization, verified by substitution truth: KVL residual 1.2e-14, active-mode gain Ic/Ib = 100.0000000024 emergent for βF=100), **AC phasor** (complex arithmetic, RC cutoff magnitude 1/√2 within 1e-16 and phase exactly −45°, RLC resonance exactly V/R), and **transient** (backward-Euler companion integration, first-order error documented in the artifact with dt beside the data, convergence ratio exactly 2.0 test-proven, nonlinear KCL per step at machine epsilon). Gaussian elimination in fixed operation order makes solutions IEEE-double byte-deterministic; the DOM display is proven bit-identical to the solver's own bytes. Artifacts are real: `.cir` netlist, sha256-ledgered solution JSON, structural KiCad `.net` export, registered as creations. **Ideal op-amps** solve exactly in all three analyses by the nullor model (milestone 38): the virtual short is exact arithmetic never a finite-gain approximation — inverting gain bit-exact −Rf/Rin, follower output bit-identical to input, input impedance infinite exactly (source current exactly zero), summing-amplifier superposition exact, active-filter cutoff exact vs analytic 1/√2, and the transient integrator exact-by-structure at machine epsilon (backward Euler integrates the constant-derivative ramp exactly — pinned against RUB-CKT-08's first-order convergence, the two proofs together pinning the integration physics). Open-loop correctly refuses singular — the output is undefined without feedback, honest physics. Refusals are features: floating nodes and unknown elements refuse loudly by name; AC refuses nonlinear elements rather than silently dropping them (a correctness bug caught and test-enforced in milestone 35). **Small-signal AC** (milestone 42) linearizes nonlinear elements at the exact operating point — the gain equals the large-signal finite-difference truth at machine epsilon, never an approximation of the linearization. **Schematic capture** exists as an exact connectivity kernel (milestone 51 — union-find net merging over wires, rotation-aware pins, byte-deterministic synthesis proven at the CE stage against handwritten netlists) with byte-verified canvas visualization (milestone 52 — the server computes pin geometry through the kernel, the view never re-derives it, the bitmap is deterministic across renders, every pin lands exactly on its wire: connectivity visible, never assumed). Honest boundary visible: **railed op-amps saturate piecewise-exactly in all three analyses (milestones 43-44), no PCB layout, no dragging (placement exact since 53, wire routing exact since 54, deletion exact since 55 — wires-first tight-tolerance hit-testing, verified non-circularly both directions: wiring parallel shifts the midpoint to exactly 10/3, deleting the wire restores exactly 5)** — mosfets solve exactly since milestone 41 (level-1, channel-length modulation continuous at region boundaries, reverse operation exact, CMOS inverter transfer symmetry at machine epsilon, logic levels restoring to the rails exactly). The honest guide is [`docs/CIRCUIT.md`](docs/CIRCUIT.md).
 
-### 22. Capture Studio — OBS-like compositing on real substrate
+### 23. Capture Studio — OBS-like compositing on real substrate
 
 ![Capture Studio](docs/screenshots/22-capture-studio.png)
 
 **Capture Studio** records real composited video: scenes combine browser pages (CDP screencast), consented desktop regions, images, and text onto a canvas; recordings capture frames live and encode through ffmpeg's real filter engine. Frame timing uses measured per-frame durations — capture jitter appears as it actually happened, never a pretend constant fps. Encoding is honestly post-capture: no live stream, no audio in v1, and recording refuses outright when ffmpeg is absent. The output is probe-verified mp4 (h264, real resolution, silent-by-design) downloadable from the UI, with live capture thumbnails while recording. The honest guide is [`docs/STUDIO.md`](docs/STUDIO.md).
 
-### 23. Swarm Board & Git Worktree Coordinator
+### 24. Swarm Board & Git Worktree Coordinator
 ![Swarm Board](docs/screenshots/02-swarm-board.png)
 
 Live multi-agent coordination view backed by `board.jsonl` and `.uas/worktrees/swarm-*` git worktrees. Supports `@agent` and `@all` mention routing, 64-hop delegation bounds, **Work-Ahead** and **Self-Hiring**, **Kuramoto consensus**, plus tabbed views for `feed`, `members`, `graph`, `worktrees`, and `raw`. The **Narrator** strictly validates citations (`<=64KB`, valid `seq` references).
 
-### 24. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
+### 25. Visual 12-Node Workflow Canvas & `CRON_TZ` Routines
 ![Workflow Canvas](docs/screenshots/03-workflow-canvas.png)
 
 Combines OpenBot's **12-node visual workflow palette** (`trigger`, `agent`, `llm`, `condition`, `approval`, `output`, `prompt`, `image`, `asset`, `note`, `shape`, `text`) with Kwant's **Scheduled Routines** (`CRON_TZ` timezone-aware cron via `Intl.DateTimeFormat`, sidecar import/export that strictly defaults `enabled: false`, webhook `/hooks/:id`, and RFC 5545 `/routines/:token.ics` iCal feeds).
 
-### 25. SEP-1865 `ui://` MCP Apps Host
+### 26. SEP-1865 `ui://` MCP Apps Host
 ![MCP Apps Host](docs/screenshots/04-mcp-apps-host.png)
 
 Sandboxed host for **6 self-contained SEP-1865 `ui://` MCP Apps** (`text/html;profile=mcp-app`) supporting `inline`, `aux_pane`, and `global` entrypoints, CSP enforcement, `event.source` message checks, `ext-apps` SDK bridge (`updateModelContext`, `sendMessage`, app-only tool visibility), and XSS HTML escaping. Shown here running **Mission Control** (`ui://uas/mission-control.html`).
 
-### 26. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
+### 27. Dev Mode, Git Worktrees, Trailhead Mock Jira & 5 SDLC Frameworks
 ![Dev Mode and SDLC](docs/screenshots/05-dev-mode-sdlc.png)
 
 Full software-engineering cockpit featuring isolated `.uas/worktrees/dev-*` worktrees, all **5 SDLC frameworks** (`kwant` 8 stages, `bmad` 6 stages, `openspec` 6 stages, `spec-kit` 6 stages, `superpowers` 6 stages), the built-in **Trailhead Outfitters mock Jira server** (`TRAIL-101`, `TRAIL-102`, `TRAIL-103`), Fresh Eyes PR Review, and the **Pre-Push Security & Sloplint Gate** for catching secret leaks, weakened tests, and prose quality issues.
 
-### 27. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
+### 28. Pocket Studio (7 Built-In Pocket Kits & Made Kits)
 ![Pocket Studio](docs/screenshots/06-pocket-studio.png)
 
 Launches interactive collaborative micro-apps (**7 built-in kits**: `quizmaster`, `split`, `gather`, `santa`, `queue`, `desk`, `wall`) with PIN protection, pure-Node RFC 6455 WebSocket rooms (`/api/pocket/:code/ws`), and PKZIP `/wall.zip` export — alongside **Made Kits**, an AI micro-app linter, dry-run sandbox, and rollback manager.
 
-### 28. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
+### 29. Local & Cloud Providers, 18 OpenBot Drivers & Sealed Vault
 ![Providers and Vault](docs/screenshots/07-providers-vault.png)
 
 Unified model gateway exposing all **18 OpenBot driver IDs** alongside local **Ollama**, **LM Studio**, **vLLM**, **llama.cpp**, **Gemini**, **Anthropic**, **ACP**, and **Edge** (Firebase AI Logic). Shows live role-to-model routing (`reason`, `plan`, `code`, `fast`, `critic`, `continuity`, `dna`, `vision`, `big`, `embed`) with 3-failure circuit breakers, `FAILOVER_CAUSES`, USD budgets, `limited_until` backoff, the **Sealed Credential Vault** (`obk1` & `kwant.sealed/1` AES-256-GCM), and **Enterprise Policy** JSON.
 
 Since milestone 82 the tab also carries **Service Connections** — the provider sign-in frame: real OAuth2+PKCE sessions whose tokens are vault-sealed and never rendered anywhere. The crown is the IDE's own spec-exact authorization server (`uas-local`): mandatory S256 PKCE, exact-string redirect matching, one-time codes with theft-detection chain revocation, refresh rotation with reuse detection, consent pages disclosing identity and scopes — the full dance proven end-to-end through a real browser (login page, consent, redirect, outcome page). Real-world providers (github/google/spotify) honestly require owner-registered client ids — unconfigured means exactly that, with no fake sign-in offered. The honest guide is [`docs/PROVIDERS.md`](docs/PROVIDERS.md).
 
-### 29. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
+### 30. Proof, Ed25519 Ledger, Selftest & Mission Receipt Inspector
 ![Proof, Receipts and Rubric](docs/screenshots/08-proof-receipts-rubric.png)
 
 Live cryptographic verification surface showing real-time `ledger.verify()` status (`ok: true`, entry count, chain `head` hash, and `merkleRoot`), one-click **Run Selftest**, **Brain Dump**, and the **Mission Receipt Inspector** to issue and verify Ed25519-signed mission receipts and Merkle inclusion proofs.
@@ -304,7 +311,7 @@ This list is part of the honesty contract: if it is not here and not in the veri
 
 Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`) evidence IDs are documented in [`docs/R1_SUBSYSTEM_INVENTORY.md`](docs/R1_SUBSYSTEM_INVENTORY.md).
 
-### 30. Webview Reader — deterministic scraping, exact history, byte-exact downloads
+### 31. Webview Reader — deterministic scraping, exact history, byte-exact downloads
 
 **Webview Reader** is the deterministic reading/scraping lane, complementing the CDP automation browser (Skydive/browser-cdp) with extraction that needs no browser process at all. Extraction is byte-deterministic — identical page bytes produce byte-identical extraction JSON — with title, meta, headings, links, images, and text in strict document order. History is an exact state machine: back/forward index semantics, navigation after back truncates forward entries (textbook behavior, byte-verified). Scraping is side-effect-free structured data; downloads land as sha256 content-addressed artifacts verified byte-identical on disk. The honest boundary is disclosed in the surface chrome itself: a reading view, **not a pixel rendering engine** — no CSS layout, no JavaScript execution. Agents drive the same lane through `webview_*` tools. The stale-async clobbering class (concurrent fetch overwriting newer state) is generation-guarded — caught and fixed during milestone verification.
 
@@ -330,7 +337,7 @@ Full forensic source hashes and `reverse-engineer-anything` (`rea-agents@7.0.0`)
 | `O1` | Electron Shell & `openbot://` Deep Links | `electron/main.js`, `src/server/deep-links.js` | `RUB-OPENBOT-01` |
 | `O2` | 18 Provider Drivers, Circuit Breakers & 11 `FAILOVER_CAUSES` | `src/llm/{providers,router}.js` | `RUB-OPENBOT-01` |
 | `O3` | 66-Namespace Scoped IPC Preload Bridge | `electron/preload.js`, `src/server/routes-domains.js` | `RUB-OPENBOT-02` |
-| `O4` | Built-In Domain Tool Registries (332 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
+| `O4` | Built-In Domain Tool Registries (347 wired tools) | `src/tools/builtin.js`, `src/workflows/engine.js` | `RUB-OPENBOT-02` |
 | `O5` | Streamable HTTP `/mcp`, Scoped Grants & `McpServerStore` | `src/protocols/{mcp-server,mcp-client}.js`, `bin/uas-mcp.js` | `RUB-OPENBOT-03` |
 | `O6` | Automation CLI (`list`, `run`, `status`, `agent`, `routine`, `grant`) | `src/cli/*`, `bin/{uas,uas-mcp}.js` | `RUB-OPENBOT-03` |
 | `O7` | Team Sync WS, `SyncHub`, WebRTC Relay & E2EE `WatchRelay` | `src/protocols/team-sync.js`, `src/server/ws.js` | `RUB-OPENBOT-04` |
@@ -487,8 +494,8 @@ unified_agentic_system/
 │   ├── VAUGHN-IDE.md             # Vaughn IDE operator guide, security model, and honest limits
 │   ├── SKYDIVE.md                # Visible browser/desktop operator guide, evidence model, and honest limits
 │   ├── ABSORB.md                 # Bounded web capture, downloader, crawler, and knowledge-proposal guide
-│   ├── AGENTS-TEACHING.md / MEDIA.md / WEIGHTS.md / FEEDS.md / CREATIONS.md / COMPANION.md / OUROBOROS.md
-│   └── screenshots/              # 19 live-captured 1440×900 Vaughn IDE / Scott OS UI screenshots
+│   ├── AGENTS-TEACHING.md / MEDIA.md / WEIGHTS.md / MODEL-CENTER.md / FEEDS.md / CREATIONS.md / COMPANION.md / OUROBOROS.md
+│   └── screenshots/              # 30 live-captured Vaughn IDE / Scott OS UI screenshots
 ├── electron/                    # main.js & 66-namespace preload.js IPC bridge
 ├── scripts/
 │   ├── verify-rubric.js          # Automated R5 parity rubric runner (21/21)
@@ -496,9 +503,9 @@ unified_agentic_system/
 │   ├── verify-skydive.mjs        # Real-browser Skydive visual-operator smoke verification
 │   ├── verify-absorb.mjs         # Real-browser Absorb capture/download/crawl smoke verification
 │   ├── verify-desktop-input.mjs  # Explicitly opt-in real owned-window Windows input proof
-│   ├── verify-agents-teaching.mjs / verify-media.mjs / verify-weights.mjs / verify-feeds.mjs
+│   ├── verify-agents-teaching.mjs / verify-media.mjs / verify-weights.mjs / verify-model-center.mjs / verify-feeds.mjs
 │   ├── verify-creations.mjs / verify-companion.mjs / verify-ouroboros.mjs / verify-deploy.mjs / verify-advisor.mjs / verify-studio.mjs / verify-editing.mjs / verify-hosting.mjs / verify-fabrication.mjs / verify-timeline.mjs / verify-music.mjs / verify-tls.mjs  # Lane smokes
-│   ├── verify-all.mjs            # Whole-program verification matrix (23 rows, serial)
+│   ├── verify-all.mjs            # Whole-program verification matrix (34 rows, serial)
 │   └── capture-screenshots.mjs   # Zero-dep headless Edge CDP screenshot tool
 ├── skills/                      # 17 SKILL.md files + 267-plugin catalog.json
 ├── src/
@@ -522,13 +529,14 @@ unified_agentic_system/
 │   ├── guard/                   # Approvals, Privacy Membrane, SafetyFloors, Sentinel, Vault
 │   ├── life/                    # Life assistant & .ics/.vcf ingest
 │   ├── llm/                     # 18 OpenBot drivers, router, LayaRouter, EdgeHub
+│   ├── model-center/            # llama.cpp runtimes, Tailscale endpoints, HF acquisition, exact agent binding
 │   ├── mcp-apps/                # 6 SEP-1865 ui:// MCP Apps & ext-apps bridge
 │   ├── media/                   # Hashed asset registry, versioned workflow graphs, ComfyUI bridge, ffmpeg clip editing, timeline compilation
 │   ├── hosting/                 # Supervised service hosting: child lifecycle, health probes, bounded logs
 │   ├── fabrication/             # Mesh analysis, parametric STL generation, G-code statistics
 │   ├── mail/                     # Mail hosting: SMTP/IMAP servers, mailboxes, byte-verified protocol subsets
 │   ├── music/                    # Music production: dependency-free PCM synthesis, exact sample math, WAV rendering
-│   ├── net/                      # TLS termination: openssl-backed local CA, x509 issuance, TLS reverse proxies
+│   ├── net/                      # TLS termination plus redirect/credential-safe network fetch guard
 │   ├── memory/                  # Memory & knowledge_facts dispute engine
 │   ├── orchestrator/            # Missions, verifier, auditor, autofix, Kuramoto, goals, scenarios
 │   ├── ouroboros/               # Measured-change loop: before/after verification, byte-exact rollback
@@ -538,18 +546,18 @@ unified_agentic_system/
 │   ├── server/                  # Auth, deep links, HTTP/SSE, RFC 6455 WS, core/domain routes
 │   ├── skydive/                 # Visible browser operator, Windows desktop bridge, semantic UI Automation control
 │   ├── sites/                   # Hosted Sites publisher, widgets & NEAR Intents
-│   ├── storage/                 # node:sqlite migrations v1–v25
+│   ├── storage/                 # node:sqlite migrations v1–v33
 │   ├── studio/                  # Capture studio: scene composition, ffmpeg compositing, probe-verified recording
 │   ├── swarm/                   # SwarmBoard, Narrator, WorktreeCoordinator
 │   ├── teaching/                # User-centric lessons, signed memory mirrors, retrieval measurement
 │   ├── telemetry/               # Tracer, Bench, AttributionTracker
-│   ├── tools/                   # 332 built-in tools & AgentDbSandbox authorizer
+│   ├── tools/                   # 347 built-in tools & AgentDbSandbox authorizer
 │   ├── voice/                   # Silero VAD v5, ASR, TTS, dictation
 │   ├── weights/                 # Ollama weight inventory, verified downloads, training datasets/jobs
 │   ├── workflows/               # 12-node visual workflow engine & triggers
 │   └── zombie/                  # Stale thread hunter
-├── test/                        # 28 test suites (88 tests including Challenger security/parity tests)
-├── web/                         # Vaughn IDE / Scott OS PWA + 30 UI components + service worker
+├── test/                        # 43 node:test suites (including Challenger security/parity tests)
+├── web/                         # Vaughn IDE / Scott OS PWA + 39 UI components + service worker
 ├── LICENSE                      # Apache-2.0
 ├── package.json
 ├── RUBRIC.md
@@ -573,7 +581,7 @@ npm test                # full node --test suite
 
 # Per-lane browser smokes (see docs/VAUGHN-IDE.md for the annotated list)
 npm run verify:ide        verify:skydive   verify:absorb    verify:agents-teaching
-npm run verify:media      verify:weights   verify:feeds     verify:creations
+npm run verify:media      verify:weights   verify:model-center verify:feeds     verify:creations
 npm run verify:companion  verify:ouroboros verify:deploy   verify:advisor
 npm run verify:studio     verify:editing   verify:hosting  verify:fabrication
 npm run verify:mail      verify:timeline verify:music verify:tls
@@ -597,6 +605,7 @@ Results below are from the whole-program matrix run of the final verification pa
 | `verify:agents-teaching` | **PASS** — spawn lineage/caps, teaching mirror (signed memory), retrieval measurement, privacy gate; neural proof with a real local model (one-time evidence) |
 | `verify:media` | **PASS** — hashed assets, versioned graph, intent-first txt2img/img2img/music/video/img2video/flf-video/img2model compilation against a controlled ComfyUI harness through production code paths; real generation + byte/bitstream-determinism proven live against the real server with `--live` — directed motion: both keyframes generated in-run, pass-through conditioning exact, fun-inpaint full-file byte-identical; inpainting: masked-region regeneration with outside-mask byte-exact preservation verified per-pixel |
 | `verify:weights` | **PASS** — real Ollama inventory parse (16 blobs / 251 GiB on this machine), corrupt-download rejection, training dataset lifecycle with test-owned subprocess trainer; `--live` read-only probe confirmed |
+| `verify:model-center` | **PASS** — authenticated browser lane scanned a real GGUF fixture, started/stopped a managed runtime subprocess with vault-backed API-key auth, smoke-chatted, exact-bound an agent with no fallback, and disabled its profile; optional `--live-llama` served the real 2.02 GB `fraymus-genesis:latest` GGUF through llama.cpp and `--live-hf` probed public HF metadata read-only |
 | `verify:feeds` | **PASS** — RSS/Atom/YouTube parsing, polling, dedupe, enclosures; `--live` subscribed to the real YouTube production feed (Linus Tech Tips, 15 items) as one-time evidence |
 | `verify:creations` | **PASS** — scan, STL/G-code metadata, snapshot manifest, verified export round-trip, authenticated download, independent archive verification, tamper detection |
 | `verify:companion` | **PASS** — pairing lifecycle, operator-token rejection, scoped surface, approval approved from a mobile-viewport phone with ledger attribution |

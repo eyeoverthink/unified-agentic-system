@@ -75,7 +75,7 @@ export class ProviderError extends Error {
   }
 }
 
-async function httpJson(url, { method = 'GET', body, headers = {}, timeoutMs = 30000, signal, provider = null } = {}) {
+async function httpJson(url, { method = 'GET', body, headers = {}, timeoutMs = 30000, signal, provider = null, forbidRedirects = false } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(new ProviderError(`timeout after ${timeoutMs}ms`, { code: 'ETIMEDOUT', provider })), timeoutMs);
   const onAbort = () => ctrl.abort(signal.reason);
@@ -84,6 +84,7 @@ async function httpJson(url, { method = 'GET', body, headers = {}, timeoutMs = 3
     const res = await fetch(url, {
       method,
       signal: ctrl.signal,
+      redirect: forbidRedirects ? 'manual' : 'follow',
       headers: { 'content-type': 'application/json', ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -109,21 +110,27 @@ export class OllamaProvider {
   constructor(cfg = {}) {
     this.name = 'ollama';
     this.driver = 'ollama';
-    this.remote = false;
     this.url = (cfg.url || 'http://127.0.0.1:11434').replace(/\/$/, '');
+    this.remote = cfg.remote !== undefined ? Boolean(cfg.remote) : !isLocalEndpoint(this.url);
+    this.apiKey = cfg.apiKey || '';
     this.numCtx = cfg.numCtx || 8192;
     this.keepAlive = cfg.keepAlive || '10m';
     this.timeoutMs = cfg.timeoutMs || 240000;
+    this.forbidRedirects = Boolean(cfg.forbidRedirects);
     this.modelsDir = cfg.modelsDir || '';
     this.models = [];
     this.lastCheck = 0;
     this.lastError = null;
   }
 
+  authHeaders() {
+    return this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {};
+  }
+
   async refresh(force = false) {
     if (!force && Date.now() - this.lastCheck < 15000) return this.models;
     try {
-      const data = await httpJson(`${this.url}/api/tags`, { timeoutMs: 4000, provider: this.name });
+      const data = await httpJson(`${this.url}/api/tags`, { timeoutMs: 4000, provider: this.name, headers: this.authHeaders(), forbidRedirects: this.forbidRedirects });
       this.models = (data.models || []).map((m) => ({
         name: m.name,
         size: m.size,
@@ -196,7 +203,8 @@ export class OllamaProvider {
         method: 'POST',
         body: JSON.stringify(body),
         signal: ctrl.signal,
-        headers: { 'content-type': 'application/json' },
+        redirect: this.forbidRedirects ? 'manual' : 'follow',
+        headers: { 'content-type': 'application/json', ...this.authHeaders() },
       });
       if (!res.ok) {
         throw new ProviderError(`ollama HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`, { status: res.status, provider: this.name });
@@ -241,6 +249,8 @@ export class OllamaProvider {
       body: { model, input: texts, keep_alive: this.keepAlive },
       timeoutMs: 60000,
       provider: this.name,
+      headers: this.authHeaders(),
+      forbidRedirects: this.forbidRedirects,
     });
     if (!Array.isArray(data.embeddings)) throw new ProviderError('ollama embed returned no embeddings', { provider: this.name });
     return data.embeddings;
@@ -256,6 +266,7 @@ export class OpenAICompatProvider {
     this.apiKey = cfg.apiKey || '';
     this.configured = cfg.models || (cfg.model ? [cfg.model] : []);
     this.extraHeaders = cfg.headers || {};
+    this.forbidRedirects = Boolean(cfg.forbidRedirects);
     this.remote = cfg.remote !== undefined ? Boolean(cfg.remote) : !isLocalEndpoint(this.url);
     this.models = [...this.configured];
     this.lastError = null;
@@ -274,7 +285,7 @@ export class OpenAICompatProvider {
     if (!this.enabled) return [];
     if (!force && Date.now() - this.lastCheck < 30000) return this.models;
     try {
-      const data = await httpJson(`${this.url}/models`, { headers: this.#headers(), timeoutMs: 5000, provider: this.name });
+      const data = await httpJson(`${this.url}/models`, { headers: this.#headers(), timeoutMs: 5000, provider: this.name, forbidRedirects: this.forbidRedirects });
       const ids = (data.data || []).map((m) => m.id).filter(Boolean);
       this.models = ids.length ? ids : [...this.configured];
       this.lastError = null;
@@ -309,6 +320,7 @@ export class OpenAICompatProvider {
       timeoutMs: 180000,
       signal,
       provider: this.name,
+      forbidRedirects: this.forbidRedirects,
     });
     const text = data.choices?.[0]?.message?.content ?? '';
     return {
@@ -330,6 +342,7 @@ export class OpenAICompatProvider {
       headers: this.#headers(),
       timeoutMs: 60000,
       provider: this.name,
+      forbidRedirects: this.forbidRedirects,
     });
     return (data.data || []).map((d) => d.embedding);
   }

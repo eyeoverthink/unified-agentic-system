@@ -108,6 +108,36 @@ export function registerMediaTools(registry, { assets, media, comfyui }) {
     });
 
     registry.register({
+      name: 'media_generate_inpaint',
+      category: 'media',
+      risk: 'approval',
+      timeoutMs: 60000,
+      description: 'Regenerate a SELECTED REGION of a registry image — masked inpainting: transparent pixels in the mask regenerate, opaque pixels preserve (implementation-exact alpha semantics). Completes the image primitive trio: txt2img creates, img2img varies, inpaint repairs/replaces. Zero specialist weights — works with any checkpoint in the server inventory. MASK HONESTY: the mask must be a rgba png matching source dimensions exactly (silent rescaling refused; alpha-less masks regenerate NOTHING server-side — implementation truth — and are refused before upload); outputs re-render through the VAE so unmasked regions are lossy server-side — the IDE composites outside-mask pixels byte-exact from the source by default and registers the raw render as a separate artifact; the boundary is a hard seam, disclosed. Byte-identical source/mask refused. Provenance chains source+mask+job+graph.',
+      params: {
+        type: 'object',
+        required: ['assetId', 'maskAssetId', 'prompt', 'checkpoint'],
+        properties: {
+          assetId: { type: 'string', minLength: 1, description: 'registry image asset id — the image to repair/replace a region of' },
+          maskAssetId: { type: 'string', minLength: 1, description: 'registry image asset id — the mask: transparent alpha = regenerate, opaque = preserve, dimensions must match source exactly' },
+          prompt: { type: 'string', minLength: 1, description: 'what the masked region should become' },
+          negative: { type: 'string', description: 'negative prompt — what to avoid' },
+          checkpoint: { type: 'string', description: 'model file — inventory names come from comfyui_nodes; never substituted silently' },
+          noiseMask: { type: 'boolean', description: 'confine sampling noise to the masked region (default true — the implementation default, intent-preserving)' },
+          denoise: { type: 'number', description: '(0, 1], default 1 — inpainting at less than full denoise is usually unintended' },
+          steps: { type: 'integer', description: '1-150' },
+          cfg: { type: 'number', description: '0-30' },
+          seed: { type: 'integer', description: 'fixed seeds are the reproducibility contract' },
+          sampler: { type: 'string' },
+          scheduler: { type: 'string' },
+        },
+      },
+      run: async (params, ctx) => {
+        const out = await media.generateInpaint({ ...params, actor: ctx.agentId || 'operator' });
+        return { job: out.job, compiled: out.compiled, inventory: out.inventory, graphId: out.graphId, sourceUploadedAs: out.sourceUploadedAs, maskUploadedAs: out.maskUploadedAs };
+      },
+    });
+
+    registry.register({
       name: 'media_generate_img2img',
       category: 'media',
       risk: 'approval',

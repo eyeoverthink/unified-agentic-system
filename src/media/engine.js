@@ -8,6 +8,9 @@ import { compileImg2Img } from './img2img.js';
 import { compileTxt2Music, verifyMusicAgainstInventory } from './txt2music.js';
 import { compileTxt2Video, compileImg2Video, compileFlfVideo, verifyVideoAgainstInventory } from './txt2video.js';
 import { compileImg2Model, verifyModel3DAgainstInventory } from './img2model.js';
+import { compileInpaint, verifyInpaintAgainstInventory } from './inpaint.js';
+import { compositeInpaint } from './inpaint-composite.js';
+import { decodePng } from '../skydive/png.js';
 
 export class MediaEngine {
   constructor({ store, assets, comfyui, ledger = null, bus = null }) {
@@ -169,6 +172,83 @@ export class MediaEngine {
     });
     const submission = await this.generate({ graphId: saved.graph.id, actor });
     return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id, sourceAssetId: assetId, uploadedAs: upload.name };
+  }
+
+  /**
+   * Inpaint generation (milestone 84): regenerate a selected region of a registry image.
+   * The mask is a second registry image whose alpha channel is implementation-exact —
+   * transparent pixels are the regenerated region. Dimensions must match exactly; the
+   * server would silently bilinear-rescale a mismatched mask, and silent geometric drift
+   * is refused here exactly as everywhere else in the lane. The inpaint context rides in
+   * the job's inputs_json so collect() composites byte-exact outside-mask preservation.
+   */
+  async generateInpaint({ assetId, maskAssetId, prompt, negative, checkpoint, noiseMask, denoise, steps, cfg, seed, sampler, scheduler, actor = 'operator' } = {}) {
+    if (!assetId) throw new Error('assetId is required — inpainting repairs an existing asset, never creates from nothing');
+    if (!maskAssetId) throw new Error('maskAssetId is required — inpainting without a mask is img2img, honestly a different lane');
+    const prepare = (id, role) => {
+      const { asset, buf } = this.assets.readArtifact(id); // throws on missing/integrity failure — honest refusal
+      if (asset.kind !== 'image') throw new Error(`${role} asset ${id} is ${asset.kind || 'untyped'}, not an image — inpainting operands must be image bytes`);
+      const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[asset.mime];
+      if (!ext) throw new Error(`${role} asset mime ${asset.mime} unsupported — inpainting operands are png/jpeg/webp, verified formats only`);
+      return { asset, buf, name: `uas-${role === 'mask' ? 'mask' : 'src'}-${sha256(buf).slice(0, 24)}.${ext}` };
+    };
+    const source = prepare(assetId, 'source');
+    const mask = prepare(maskAssetId, 'mask');
+    if (source.asset.sha256 === mask.asset.sha256) {
+      throw new Error('source and mask are byte-identical — a mask is a separate composition, never the image itself; inpainting refuses rather than wasting GPU on a meaningless operation');
+    }
+    if (source.asset.width && mask.asset.width && (source.asset.width !== mask.asset.width || source.asset.height !== mask.asset.height)) {
+      throw new Error(`mask dimensions ${mask.asset.width}x${mask.asset.height} != source ${source.asset.width}x${source.asset.height} — masks are never rescaled silently; compose the mask at source geometry exactly`);
+    }
+    // alpha-channel honesty, verified through the IDE's own codec before any upload:
+    // LoadImage emits a ZERO mask for images without an alpha band (implementation truth,
+    // nodes.py) — a mask png/jpeg without alpha would silently regenerate NOTHING while
+    // burning full GPU. refuse exactly: masks are rgba pngs, decodable by the same codec
+    // that composites at collect.
+    if (mask.asset.mime !== 'image/png') {
+      throw new Error(`mask asset mime ${mask.asset.mime} — masks are png exactly: jpeg has no alpha channel at all, webp alpha support is unverified by the IDE codec; the mask semantics ARE the alpha channel`);
+    }
+    {
+      let maskDecoded = null;
+      try { maskDecoded = decodePng(mask.buf); } catch (e) { throw new Error(`mask undecodable by the IDE codec (${e.message}) — the same codec composites at collect, so undecodable masks are refused before upload, never after GPU`); }
+      if (maskDecoded.bpp !== 4) {
+        throw new Error(`mask png has no alpha channel (color type bpp ${maskDecoded.bpp}) — the server regenerates NOTHING without alpha (implementation truth: no alpha band means a zero mask). compose the mask rgba: transparent pixels are the regenerated region`);
+      }
+    }
+    const compiled = compileInpaint({
+      prompt, negative, checkpoint,
+      sourceImage: source.name, maskImage: mask.name,
+      noiseMask, denoise, steps, cfg, seed, sampler, scheduler,
+    });
+    let inventory = null;
+    try {
+      const info = await this.comfyui.objectInfo();
+      inventory = verifyInpaintAgainstInventory({ checkpoint: compiled.summary.checkpoint }, info);
+      if (!inventory.ok) {
+        throw new Error(`server inventory refusal: ${inventory.problems.join('; ')}`);
+      }
+    } catch (e) {
+      if (e.message.startsWith('server inventory refusal')) throw e;
+      inventory = { ok: null, problems: [], note: 'server unreachable — inventory unverified; submission error will surface exactly' };
+    }
+    // content-addressed uploads — both operands before save, fail-closed ordering exact
+    for (const operand of [source, mask]) {
+      const upload = await this.comfyui.uploadImage({ name: operand.name, bytes: operand.buf });
+      if (!upload?.name) throw new Error(`upload response malformed — server did not confirm the ${operand === source ? 'source' : 'mask'} operand`);
+      operand.uploadedAs = upload.name;
+    }
+    const saved = this.saveGraph({
+      name: `inpaint ${compiled.summary.checkpoint} seed${compiled.summary.seed}`,
+      graph: compiled.graph,
+      notes: `compiled from intent+asset+mask — source asset ${assetId} (${source.asset.sha256.slice(0, 12)}…), mask asset ${maskAssetId} (${mask.asset.sha256.slice(0, 12)}…), seed ${compiled.summary.seed}, noise_mask ${compiled.summary.noiseMask} — transparent mask pixels regenerate, opaque preserve; outside-mask byte-preservation composited at collect`,
+      actor,
+    });
+    const submission = await this.generate({
+      graphId: saved.graph.id,
+      inputs: { inpaint: { sourceAssetId: assetId, maskAssetId, sourceName: source.name, maskName: mask.name } },
+      actor,
+    });
+    return { ...submission, compiled: compiled.summary, inventory, graphId: saved.graph.id, sourceAssetId: assetId, maskAssetId, sourceUploadedAs: source.uploadedAs, maskUploadedAs: mask.uploadedAs };
   }
 
   /**
@@ -378,7 +458,7 @@ export class MediaEngine {
    * The graph is validated before submission; the job row is durable so outputs can be
    * collected later even if the IDE restarts.
    */
-  async generate({ graphId = null, graph = null, actor = 'operator' } = {}) {
+  async generate({ graphId = null, graph = null, inputs = null, actor = 'operator' } = {}) {
     let parsed = graph;
     let gid = graphId;
     if (graphId) {
@@ -397,8 +477,8 @@ export class MediaEngine {
     const now = nowIso();
     this.store.run(
       `INSERT INTO media_jobs (id, type, status, server, graph_id, client_id, inputs_json, actor, created, updated)
-       VALUES (?, 'comfyui-generate', 'submitting', ?, ?, ?, '{}', ?, ?, ?)`,
-      id, this.comfyui.baseUrl, gid, clientId, actor, now, now,
+       VALUES (?, 'comfyui-generate', 'submitting', ?, ?, ?, ?, ?, ?, ?)`,
+      id, this.comfyui.baseUrl, gid, clientId, inputs ? JSON.stringify(inputs) : '{}', actor, now, now,
     );
 
     try {
@@ -471,6 +551,46 @@ export class MediaEngine {
           actor,
         });
         collected.push({ assetId: asset.id, nodeId, filename: f.filename, bytes: asset.bytes, sha256: asset.sha256 });
+      }
+    }
+
+    // milestone-84 inpaint compositing: the server re-renders the whole image through the
+    // VAE, so unmasked regions return lossy-recompressed. The operator's stated intent is
+    // "only this region changes" — composite byte-exact outside-mask preservation through
+    // the IDE's own codec, register the composite as the creative artifact, and link the
+    // raw server render in provenance. Refusals (undecodable bytes, dimension drift)
+    // degrade to the raw render with the reason disclosed in the job row — never silent.
+    const inpaintCtx = job.inputs?.inpaint;
+    if (inpaintCtx && collected.length) {
+      const imageEntry = collected.find((c) => {
+        const a = this.assets.get(c.assetId);
+        return a?.kind === 'image';
+      });
+      if (imageEntry) {
+        try {
+          const { buf: sourceBuf } = this.assets.readArtifact(inpaintCtx.sourceAssetId);
+          const { buf: maskBuf } = this.assets.readArtifact(inpaintCtx.maskAssetId);
+          const { buf: renderBuf } = this.assets.readArtifact(imageEntry.assetId);
+          const { bytes: composited, stats } = compositeInpaint(sourceBuf, renderBuf, maskBuf);
+          const { asset: compAsset } = this.assets.register(composited, {
+            mime: 'image/png',
+            title: `inpaint-composite-${imageEntry.filename}`,
+            source: 'generated',
+            provenance: {
+              jobId, promptId: job.promptId, graphId: job.graphId, server: this.comfyui.baseUrl,
+              composited: true, rawAssetId: imageEntry.assetId,
+              sourceAssetId: inpaintCtx.sourceAssetId, maskAssetId: inpaintCtx.maskAssetId,
+              compositeStats: { preserved: stats.preserved, regenerated: stats.regenerated, blended: stats.blended },
+            },
+            actor,
+          });
+          collected.push({ assetId: compAsset.id, nodeId: imageEntry.nodeId, filename: `composite-${imageEntry.filename}`, bytes: compAsset.bytes, sha256: compAsset.sha256, composited: true, stats: { preserved: stats.preserved, regenerated: stats.regenerated, blended: stats.blended } });
+        } catch (e) {
+          // fail-open with exact disclosure — the generation itself succeeded; the composite
+          // is a post-process guarantee. the raw render remains the artifact and the reason
+          // is in the job row, never silent.
+          this.store.run('UPDATE media_jobs SET error = ?, updated = ? WHERE id = ?', `inpaint composite skipped: ${e.message}`, nowIso(), jobId);
+        }
       }
     }
 

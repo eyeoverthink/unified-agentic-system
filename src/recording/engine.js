@@ -125,6 +125,11 @@ export class RecordingEngine {
     const outFile = path.join(jobDir, `${jobId}.mp4`);
     const argv = [
       '-y', '-f', 'concat', '-safe', '0', '-i', listPath,
+      // passthrough frame mode: input frames carry exact uniform timestamps by construction,
+      // so duplication/drop is never needed — and version-dependent cfr inference can never
+      // materialize phantom frames (ffmpeg 6.1 counted 74 frames from 24 inputs in cfr mode
+      // where 9.x counts exactly; fleet director review). exactness by construction, not luck.
+      '-fps_mode', 'passthrough',
       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-threads', '1',
       '-movflags', '+faststart',
       outFile,

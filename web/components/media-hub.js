@@ -108,9 +108,11 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
     // keep the img2img source picker in sync — png/jpeg/webp images only, exactly what the engine accepts
     const picker = container.querySelector('#mh-i2i-asset');
     const endPicker = container.querySelector('#mh-flf-end-asset');
+    const maskPicker = container.querySelector('#mh-mask-asset');
     if (picker) {
       const prev = picker.value;
       const endPrev = endPicker?.value;
+      const maskPrev = maskPicker?.value;
       const eligible = ui.assets.filter((a) => a.kind === 'image' && ['image/png', 'image/jpeg', 'image/webp'].includes(a.mime));
       picker.innerHTML = eligible.length
         ? eligible.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml((a.title || a.id).slice(0, 40))}${a.width ? ` (${a.width}×${a.height})` : ''}</option>`).join('')
@@ -119,6 +121,10 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
       if (endPicker) {
         endPicker.innerHTML = picker.innerHTML;
         if (eligible.some((a) => a.id === endPrev)) endPicker.value = endPrev;
+      }
+      if (maskPicker) {
+        maskPicker.innerHTML = picker.innerHTML;
+        if (eligible.some((a) => a.id === maskPrev)) maskPicker.value = maskPrev;
       }
     }
 
@@ -283,6 +289,7 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
                 <option value="video">video — motion from intent</option>
                 <option value="img2video">img2video — animate an asset</option>
                 <option value="flfvideo">flf video — direct motion between keyframes</option>
+                <option value="inpaint">inpaint — regenerate a masked region</option>
                 <option value="img2model">img2model — solidify an asset</option>
               </select></label>
               <label class="mh-img-only">model <input id="mh-checkpoint" placeholder="pick from inventory" data-mh-busy style="width:220px"></label>
@@ -290,6 +297,7 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
               <label class="mh-t2i-only">h <input id="mh-height" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px"></label>
               <label class="mh-asset-only" style="display:none">source asset <select id="mh-i2i-asset" data-mh-busy style="max-width:200px"></select></label>
               <label class="mh-flf-only" style="display:none">end frame <select id="mh-flf-end-asset" data-mh-busy style="max-width:200px"></select></label>
+              <label class="mh-inpaint-only" style="display:none">mask <select id="mh-mask-asset" data-mh-busy style="max-width:200px"></select></label>
               <label class="mh-i2i-only" style="display:none" title="low preserves structure, high reimagines, 1 is honestly full regeneration">denoise <input id="mh-denoise" type="number" value="0.75" step="0.05" min="0.01" max="1" data-mh-busy style="width:64px"></label>
               <label class="mh-music-only" style="display:none" title="generation time scales with this — honestly">seconds <input id="mh-music-seconds" type="number" value="30" step="1" min="1" max="600" data-mh-busy style="width:70px"></label>
               <label class="mh-music-only" style="display:none">bpm <input id="mh-music-bpm" type="number" value="120" min="10" max="300" data-mh-busy style="width:64px"></label>
@@ -305,7 +313,7 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
               <label>seed <input id="mh-seed" type="number" value="0" min="0" data-mh-busy style="width:90px" title="fixed seed = reproducible pixels exactly"></label>
               <button data-mh-busy id="mh-generate-image-btn">Generate</button>
             </div>
-            <p class="at-note" id="mh-gen-note">Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. inpainting/lora/upscaling are honestly absent.</p>
+            <p class="at-note" id="mh-gen-note">Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. inpainting exists (selective regeneration, milestone 84); lora/upscaling are honestly absent.</p>
           </section>
 
           <section class="sky-panel">
@@ -358,8 +366,9 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
       const mode = container.querySelector('#mh-gen-mode')?.value || 'txt2img';
       for (const el of container.querySelectorAll('.mh-t2i-only')) el.style.display = mode === 'txt2img' ? '' : 'none';
       for (const el of container.querySelectorAll('.mh-i2i-only')) el.style.display = mode === 'img2img' ? '' : 'none';
-      for (const el of container.querySelectorAll('.mh-asset-only')) el.style.display = (mode === 'img2img' || mode === 'img2video' || mode === 'img2model' || mode === 'flfvideo') ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-asset-only')) el.style.display = (mode === 'img2img' || mode === 'img2video' || mode === 'img2model' || mode === 'flfvideo' || mode === 'inpaint') ? '' : 'none';
       for (const el of container.querySelectorAll('.mh-flf-only')) el.style.display = mode === 'flfvideo' ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-inpaint-only')) el.style.display = mode === 'inpaint' ? '' : 'none';
       for (const el of container.querySelectorAll('.mh-model-only')) el.style.display = mode === 'img2model' ? '' : 'none';
       for (const el of container.querySelectorAll('.mh-prompt-wrap')) el.style.display = mode === 'img2model' ? 'none' : '';
       for (const el of container.querySelectorAll('.mh-music-only')) el.style.display = mode === 'music' ? '' : 'none';
@@ -378,9 +387,11 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
               ? 'img2video: the source asset becomes the first frame of motion — the creative chain closing (text became pixels became movement). DIMENSION HONESTY: the server scales the start image into the latent geometry — output is the compiled width/height, not the source dimensions. Same honest cost as video — minutes even warm. Provenance chains source asset → graph → job → video.'
             : mode === 'flfvideo'
               ? 'flf video: TWO keyframes composed by you — start asset plus end frame — the model interpolates the path between them. MOTION HONESTY: the in-between is hallucinated, no physics, no guarantee; close keyframes interpolate, distant ones morph. Byte-identical keyframes are refused. Dimensions follow the compiled geometry, not the sources. Minutes-scale cost.'
+            : mode === 'inpaint'
+              ? 'inpaint: regenerate a SELECTED REGION — transparent mask pixels regenerate, opaque preserve (never inverted). The mask must be a rgba png at source dimensions exactly — alpha-less masks regenerate nothing (implementation truth) and are refused. RE-RENDER TRUTH: the server re-renders everything through the VAE — the IDE composites outside-mask pixels byte-exact from your source and registers the raw render separately; the boundary is a hard seam, disclosed.'
             : mode === 'img2model'
               ? 'img2model: the source asset becomes SOLID GEOMETRY — a printable, measurable mesh. STRUCTURAL HONESTY: conditioning is visual only — no text prompt exists in this architecture (the field is hidden because it would be a lie); compose txt2img first for text-to-3D. Geometry only, no texture (upstream limitation). COST: the heaviest generation class — measured honestly. Output parses dependency-free and converts to STL for fabrication.'
-              : 'Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. inpainting/lora/upscaling are honestly absent.';
+              : 'Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. inpainting exists (selective regeneration, milestone 84); lora/upscaling are honestly absent.';
       }
     };
     container.querySelector('#mh-gen-mode')?.addEventListener('change', syncGenMode);
@@ -429,6 +440,10 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
         payload.audioAssetId = container.querySelector('#mh-audio-asset')?.value || undefined;
         delete payload.checkpoint;
         endpoint = '/api/media/generate-img2video';
+      } else if (mode === 'inpaint') {
+        payload.assetId = container.querySelector('#mh-i2i-asset')?.value;
+        payload.maskAssetId = container.querySelector('#mh-mask-asset')?.value;
+        endpoint = '/api/media/generate-inpaint';
       } else if (mode === 'flfvideo') {
         payload.startAssetId = container.querySelector('#mh-i2i-asset')?.value;
         payload.endAssetId = container.querySelector('#mh-flf-end-asset')?.value;
@@ -456,6 +471,7 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
       if (mode !== 'music' && mode !== 'video' && mode !== 'img2video' && mode !== 'flfvideo' && mode !== 'img2model' && !payload.checkpoint) { setOutput('pick a model — Inventory server models lists exactly what the server has; never substituted'); return; }
       if ((mode === 'img2img' || mode === 'img2video' || mode === 'img2model') && !payload.assetId) { setOutput(`pick a source asset — ${mode} creates from an existing image, never from nothing`); return; }
       if (mode === 'flfvideo' && (!payload.startAssetId || !payload.endAssetId)) { setOutput('pick BOTH keyframes — first-last-frame video composes two images, never one, never none'); return; }
+      if (mode === 'inpaint' && (!payload.assetId || !payload.maskAssetId)) { setOutput('pick a source image AND a mask — inpainting repairs a region, it never guesses which one'); return; }
       setBusy(true);
       setOutput(`compiling canonical ${mode} workflow exactly, inventory-verifying, submitting…`);
       try {

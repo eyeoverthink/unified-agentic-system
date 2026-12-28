@@ -305,6 +305,14 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     width: body.width, height: body.height, steps: body.steps, cfg: body.cfg, seed: body.seed,
     sampler: body.sampler, scheduler: body.scheduler, actor: 'operator',
   }));
+  add('POST', '/api/media/generate-inpaint', ({ body }) => a.media.generateInpaint({
+    assetId: need(body.assetId, 'assetId required — inpainting repairs an existing asset, never creates from nothing'),
+    maskAssetId: need(body.maskAssetId, 'maskAssetId required — inpainting without a mask is img2img, honestly a different lane'),
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, checkpoint: need(body.checkpoint, 'checkpoint required — inventory names come from /api/media/nodes; never substituted'),
+    noiseMask: body.noiseMask, denoise: body.denoise, steps: body.steps, cfg: body.cfg, seed: body.seed,
+    sampler: body.sampler, scheduler: body.scheduler, actor: 'operator',
+  }));
   add('POST', '/api/media/generate-img2img', ({ body }) => a.media.generateImg2Img({
     assetId: need(body.assetId, 'assetId required — img2img creates from an existing asset, never from nothing'),
     prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),

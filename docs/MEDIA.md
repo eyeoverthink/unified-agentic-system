@@ -39,7 +39,7 @@ The browser smoke uses a controlled fake ComfyUI server owned by the test for th
 
 ## Create from prompt (milestone 75)
 
-The intent-first surface: a prompt, a model from the server inventory, and honest parameters — the IDE compiles the canonical workflow as a pure function of the inputs. What you compile is exactly what executes: checkpoint loader, dual CLIP encoders, latent, sampler, decode, save — no hidden nodes, no silent quality fixes. Honestly absent: inpainting, controlnet, loras, upscaling — each is deliberate future graph work, never faked. Timing honesty: a cold model load takes minutes on the local GPU; warm generation is seconds (measured ~2s for 512x512/8-step on the GTX 1660 Ti).
+The intent-first surface: a prompt, a model from the server inventory, and honest parameters — the IDE compiles the canonical workflow as a pure function of the inputs. What you compile is exactly what executes: checkpoint loader, dual CLIP encoders, latent, sampler, decode, save — no hidden nodes, no silent quality fixes. Honestly absent here but present elsewhere in this lane: inpainting exists (milestone 84, below); controlnet, loras, upscaling remain deliberate future graph work, never faked. Timing honesty: a cold model load takes minutes on the local GPU; warm generation is seconds (measured ~2s for 512x512/8-step on the GTX 1660 Ti).
 
 ## Vary an asset — img2img (milestone 76)
 
@@ -49,6 +49,18 @@ The creative loop closes: any png/jpeg/webp image in the registry (imported OR p
 - **denoise is the creative control**: low values preserve source structure, high values reimagine, exactly 1 is honestly full regeneration — disclosed, never hidden.
 - **Provenance chains across generations**: the compiled graph carries the source identity inside itself (the content-addressed filename), the graph notes chain the source asset id, and the output asset links job and graph — a generated image feeding back as input is fully traceable in the signed ledger.
 - Inventory refusal happens **before upload** — a bad checkpoint never leaves orphaned files on the server.
+
+## Repair a region — inpainting (milestone 84)
+
+The image primitive trio completes: generation (txt2img), variation (img2img), and now **selective regeneration** — the operator marks a region with a mask, the model reimagines exactly that region, and the rest of the image stays theirs.
+
+- **Mask semantics implementation-exact**: the mask image's alpha channel is the semantics — transparent pixels regenerate, opaque pixels preserve. Read at source in the server's own nodes.py: `mask = 1. - mask` inverts so alpha-zero means "noise goes here". Never inverted, test-enforced.
+- **The canonical pass-through graph**: `InpaintModelConditioning` consumes raw text conditioning plus source image plus mask and emits the conditioned positive/negative/latent triple the sampler consumes directly — the same three-output shape the video lane's fun-inpaint uses, one abstraction level down. `noise_mask` defaults true: sampling is confined to the masked region.
+- **Re-render truth, honestly disclosed**: the server re-renders the ENTIRE image through the VAE — outside-mask pixels return lossy-recompressed (measured at oracle time: mean diff 0.6 outside vs 361.5 inside, 603x selectivity). The IDE composites: outside-mask pixels restored **byte-exact from the operator's source** through the IDE's own PNG codec, the composite registered as the creative artifact, the raw server render registered separately, provenance chaining all three operands. The boundary is a hard seam — disclosed, never hidden.
+- **The guarantee no other lane can make**: outside-mask preservation is machine-verified **per-pixel** in the live crown — zero mismatches tolerated. Video can't do this. Music can't. The image lane's static structure makes exactness possible.
+- **Refusals as features**: byte-identical source+mask refused (self-masking is meaningless); dimension-mismatched mask refused before upload (the server would silently rescale the mask — dishonest); **alpha-less masks refused** — implementation truth: LoadImage emits a zero mask for images without an alpha band, so an rgb png or jpeg mask would silently regenerate NOTHING while burning full GPU; masks are rgba pngs exactly, verified through the IDE codec before upload; the mask upload is content-addressed with a distinct `uas-mask-` prefix so roles are provenance-visible.
+- **Any checkpoint works** — inpainting is architecture-level, not a special model: the animagine/sdxl checkpoints already downloaded inpaint directly. Zero new weights.
+- Honestly absent: masked-region blur/feathering (the seam is hard, disclosed), inpaint-model-specific checkpoints (none downloaded — an owner bandwidth decision), the UI mask painter (masks are composed externally or programmatically for now — the picker's honesty note says so).
 
 ## Compose music — ACE-Step 1.5 (milestone 77)
 

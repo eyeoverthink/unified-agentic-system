@@ -172,6 +172,7 @@ async function startFakeComfy() {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
         CheckpointLoaderSimple: { input: { required: { ckpt_name: [['realistic-test.safetensors', 'anime-test.safetensors'], {}] } } },
+        InpaintModelConditioning: { input: { required: {} } },
         LoraLoader: { input: { required: { lora_name: [['detail-test.safetensors'], {}] } } },
         VAELoader: { input: { required: { vae_name: [['vae-test.safetensors', 'ace_1.5_vae.safetensors', 'wan2.2_vae.safetensors'], {}] } } },
         UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors', 'wan2.2_ti2v_5B_fp16.safetensors', 'wan2.2_fun_inpaint_5B_bf16.safetensors'], {}] } } },
@@ -1310,6 +1311,142 @@ test('RUB-MEDIA-11: first-last-frame video — canonical fun-inpaint graph exact
       const uploadsBefore = fake.uploads.size;
       await assert.rejects(() => media.generateFlfVideo({ startAssetId: 'nonexistent', endAssetId: regB.asset.id, prompt: 'x' }), /not found|missing|unknown|integrity/i, 'missing start asset refuses honestly');
       await assert.rejects(() => media.generateFlfVideo({ startAssetId: regA.asset.id, endAssetId: regA.asset.id, prompt: 'x' }), /byte-identical/, 'identical keyframes refused at engine level too');
+      assert.equal(fake.uploads.size, uploadsBefore, 'refusals happen before upload — no orphaned server state');
+    } finally {
+      await ctx.cleanup();
+      await fake.close();
+    }
+  }
+});
+
+test('RUB-MEDIA-12: inpaint — canonical pass-through graph exact, mask semantics implementation-exact, compositing byte-exact outside, refusal classes honest', async () => {
+  const { compileInpaint, verifyInpaintAgainstInventory } = await import('../src/media/inpaint.js');
+  const { compositeInpaint } = await import('../src/media/inpaint-composite.js');
+  const { encodePng, decodePng } = await import('../src/skydive/png.js');
+
+  // 1. compiler exactness — the canonical any-checkpoint inpaint shape node-by-node
+  const base = { prompt: 'a glowing orb', checkpoint: 'anime-test.safetensors', sourceImage: 'uas-src-aaa.png', maskImage: 'uas-mask-bbb.png', seed: 7 };
+  const inp = compileInpaint(base);
+  assert.equal(inp.graph['1'].class_type, 'CheckpointLoaderSimple', 'checkpoint loader at id 1');
+  assert.equal(inp.graph['6'].class_type, 'InpaintModelConditioning', 'node 6 is exactly InpaintModelConditioning');
+  assert.deepEqual(inp.graph['6'].inputs.positive, ['2', 0], 'positive conditioning enters the masking node raw');
+  assert.deepEqual(inp.graph['6'].inputs.mask, ['5', 1], 'mask wired to LoadImage output 1 — the MASK output, never the IMAGE output');
+  assert.equal(inp.graph['6'].inputs.noise_mask, true, 'noise_mask defaults true — sampling confined, implementation default exact');
+  assert.deepEqual(inp.graph['7'].inputs.positive, ['6', 0], 'sampler positive is the conditioning node output 0 — pass-through exact');
+  assert.deepEqual(inp.graph['7'].inputs.negative, ['6', 1], 'sampler negative is output 1');
+  assert.deepEqual(inp.graph['7'].inputs.latent_image, ['6', 2], 'sampler latent is output 2 — the three-output shape exactly as flf-video');
+  assert.equal(inp.graph['7'].inputs.denoise, 1, 'denoise defaults 1 — full regeneration of the masked region');
+  assert.equal(inp.graph['5'].inputs.image, 'uas-mask-bbb.png', 'mask LoadImage references the exact upload name');
+
+  // 2. validation honesty — every constraint exact
+  assert.throws(() => compileInpaint({ ...base, checkpoint: '' }), /checkpoint is required/, 'empty checkpoint refused');
+  assert.throws(() => compileInpaint({ ...base, sourceImage: '../evil.png' }), /sourceImage/, 'path-traversal source refused at compile time');
+  assert.throws(() => compileInpaint({ ...base, maskImage: '../evil.png' }), /maskImage/, 'path-traversal mask refused at compile time');
+  assert.throws(() => compileInpaint({ ...base, sourceImage: 'same.png', maskImage: 'same.png' }), /byte-identical/, 'byte-identical source+mask refused');
+  assert.throws(() => compileInpaint({ ...base, denoise: 0 }), /denoise/, 'zero denoise refused');
+  assert.throws(() => compileInpaint({ ...base, prompt: '' }), /prompt is required/, 'empty prompt refused');
+
+  // 3. inventory honesty — unknown checkpoint and missing node class refuse
+  const fakeInfo = {
+    CheckpointLoaderSimple: { input: { required: { ckpt_name: [['anime-test.safetensors'], {}] } } },
+    InpaintModelConditioning: { input: { required: {} } },
+  };
+  assert.equal(verifyInpaintAgainstInventory({ checkpoint: 'anime-test.safetensors' }, fakeInfo).ok, true, 'complete inventory passes');
+  const noNode = { CheckpointLoaderSimple: fakeInfo.CheckpointLoaderSimple };
+  const badInv = verifyInpaintAgainstInventory({ checkpoint: 'anime-test.safetensors' }, noNode);
+  assert.equal(badInv.ok, false, 'missing InpaintModelConditioning refuses');
+  assert.ok(badInv.problems[0].includes('InpaintModelConditioning'), 'refusal names the exact node class');
+  const badCkpt = verifyInpaintAgainstInventory({ checkpoint: 'nonexistent.safetensors' }, fakeInfo);
+  assert.equal(badCkpt.ok, false, 'unknown checkpoint refuses — no substitution ever');
+
+  // 4. honesty disclosures present in the compile summary
+  assert.ok(inp.summary.maskHonesty.includes('transparent'), 'mask semantics disclosed — transparent regenerates');
+  assert.ok(inp.summary.rerenderHonesty.includes('re-renders'), 're-render truth disclosed');
+  assert.ok(inp.summary.seamHonesty.includes('seam'), 'seam honesty disclosed');
+
+  // 5. compositing exactness — the byte-level guarantee machine-verified
+  const W = 16; const H = 16;
+  const mkPx = (fn, bpp) => {
+    const px = Buffer.allocUnsafe(W * H * bpp);
+    for (let i = 0; i < W * H; i++) { const [r, g, b, a] = fn(i); px[i * bpp] = r; px[i * bpp + 1] = g; px[i * bpp + 2] = b; if (bpp === 4) px[i * bpp + 3] = a; }
+    return px;
+  };
+  // deterministic non-trivial pixel content — patterns, not constants
+  const srcPng = encodePng({ width: W, height: H, bpp: 3, pixels: mkPx((i) => [(i * 7) % 256, (i * 13) % 256, (i * 29) % 256], 3) });
+  const renPng = encodePng({ width: W, height: H, bpp: 3, pixels: mkPx((i) => [(i * 3 + 200) % 256, (i * 5) % 256, (i * 11) % 256], 3) });
+  // mask: right half transparent (regenerate), left half opaque (preserve)
+  const mskPng = encodePng({ width: W, height: H, bpp: 4, pixels: mkPx((i) => (i % W) < W / 2 ? [255, 255, 255, 255] : [255, 255, 255, 0], 4) });
+  const { bytes, stats } = compositeInpaint(srcPng, renPng, mskPng);
+  assert.equal(stats.preserved + stats.regenerated + stats.blended, W * H, 'pixel classes partition exactly');
+  assert.equal(stats.preserved, W * H / 2, 'half preserved');
+  assert.equal(stats.regenerated, W * H / 2, 'half regenerated');
+  const comp = decodePng(bytes);
+  let outsideExact = true; let insideExact = true;
+  for (let i = 0; i < W * H; i++) {
+    const x = i % W;
+    if (x < W / 2) {
+      // opaque region — must be byte-exact source
+      if (comp.pixels[i * 3] !== (i * 7) % 256 || comp.pixels[i * 3 + 1] !== (i * 13) % 256) outsideExact = false;
+    } else {
+      // transparent region — must be the render exactly
+      if (comp.pixels[i * 3] !== (i * 3 + 200) % 256 || comp.pixels[i * 3 + 1] !== (i * 5) % 256) insideExact = false;
+    }
+  }
+  assert.ok(outsideExact, 'outside-mask pixels byte-exact from source — the compositing guarantee');
+  assert.ok(insideExact, 'inside-mask pixels exactly the render — the generation preserved');
+
+  // compositing refusals — dimension mismatch and bpp violations refuse honestly
+  const wrongSize = encodePng({ width: 8, height: 8, bpp: 3, pixels: mkPx((i) => [0, 0, 0], 3).subarray(0, 8 * 8 * 3) });
+  assert.throws(() => compositeInpaint(srcPng, wrongSize, mskPng), /dimensions/, 'render dimension mismatch refused');
+  const noAlpha = encodePng({ width: W, height: H, bpp: 3, pixels: mkPx((i) => [255, 255, 255], 3) });
+  assert.throws(() => compositeInpaint(srcPng, renPng, noAlpha), /bpp|rgba/, 'rgb mask refused — alpha is the semantics');
+
+  // 6. engine lifecycle — upload, compile, dimension validation, version, submit against the fake
+  {
+    const fake = await startFakeComfy();
+    const ctx = await createTestAgency({
+      overrides: { media: { comfyuiUrl: fake.url } },
+    });
+    try {
+      const media = ctx.agency.media;
+      const pngA = makePng(64, 64);
+      pngA[26] = 1;
+      const maskPx64 = Buffer.allocUnsafe(64 * 64 * 4);
+      for (let i = 0; i < 64 * 64; i++) {
+        maskPx64[i * 4] = 255; maskPx64[i * 4 + 1] = 255; maskPx64[i * 4 + 2] = 255;
+        maskPx64[i * 4 + 3] = (i % 64) < 32 ? 255 : 0;
+      }
+      const maskPngFixture = encodePng({ width: 64, height: 64, bpp: 4, pixels: maskPx64 });
+      const regSrc = ctx.agency.mediaAssets.register(pngA, { mime: 'image/png', title: 'inpaint-src.png', source: 'imported', actor: 'test' });
+      const regMask = ctx.agency.mediaAssets.register(maskPngFixture, { mime: 'image/png', title: 'inpaint-mask.png', source: 'imported', actor: 'test' });
+
+      const out = await media.generateInpaint({ assetId: regSrc.asset.id, maskAssetId: regMask.asset.id, prompt: 'the region becomes a gem', checkpoint: 'anime-test.safetensors', steps: 4, seed: 42, actor: 'test' });
+      assert.ok(out.job.id, 'inpaint job created through the real lifecycle');
+      assert.ok(/^uas-src-[0-9a-f]{24}\.png$/.test(out.sourceUploadedAs), 'source upload content-addressed');
+      assert.ok(/^uas-mask-[0-9a-f]{24}\.png$/.test(out.maskUploadedAs), 'mask upload content-addressed with the mask prefix — roles distinct in provenance');
+      const row = media.graphWithSource(out.graphId);
+      assert.ok(row.notes.includes(regSrc.asset.id) && row.notes.includes(regMask.asset.id), 'graph notes chain BOTH operand asset ids');
+      assert.equal(row.graph['6'].class_type, 'InpaintModelConditioning', 'versioned graph is the inpaint shape');
+      // the inpaint context rides in the job inputs — collect compositing depends on it
+      const jobRow = media.job(out.job.id);
+      assert.ok(jobRow.inputs?.inpaint?.sourceAssetId === regSrc.asset.id, 'job inputs carry the inpaint source context');
+      assert.ok(jobRow.inputs?.inpaint?.maskAssetId === regMask.asset.id, 'job inputs carry the inpaint mask context');
+
+      // dimension-mismatch refusal — the server would silently rescale; the engine refuses first
+      const mismatch = makePng(32, 32);
+      mismatch[26] = 3;
+      const regMismatch = ctx.agency.mediaAssets.register(mismatch, { mime: 'image/png', title: 'wrong-size.png', source: 'imported', actor: 'test' });
+      const uploadsBefore = fake.uploads.size;
+      await assert.rejects(() => media.generateInpaint({ assetId: regSrc.asset.id, maskAssetId: regMismatch.asset.id, prompt: 'x', checkpoint: 'anime-test.safetensors' }), /dimensions|never rescaled/, 'dimension-mismatched mask refused honestly');
+      await assert.rejects(() => media.generateInpaint({ assetId: regSrc.asset.id, maskAssetId: regSrc.asset.id, prompt: 'x', checkpoint: 'anime-test.safetensors' }), /byte-identical/, 'self-masking refused');
+      // alpha-honesty refusals — implementation truth: no alpha band means a zero mask,
+      // the server would silently regenerate NOTHING while burning full GPU
+      const rgbMaskPx = Buffer.allocUnsafe(64 * 64 * 3);
+      const rgbMask = encodePng({ width: 64, height: 64, bpp: 3, pixels: rgbMaskPx });
+      const regRgbMask = ctx.agency.mediaAssets.register(rgbMask, { mime: 'image/png', title: 'rgb-mask.png', source: 'imported', actor: 'test' });
+      await assert.rejects(() => media.generateInpaint({ assetId: regSrc.asset.id, maskAssetId: regRgbMask.asset.id, prompt: 'x', checkpoint: 'anime-test.safetensors' }), /no alpha channel/, 'rgb-png mask refused — alpha is the semantics');
+      const regJpegMask = ctx.agency.mediaAssets.register(Buffer.from('ffd8ffe0-not-a-real-jpeg-but-mime-registered', 'latin1'), { mime: 'image/jpeg', title: 'mask.jpg', source: 'imported', actor: 'test' });
+      await assert.rejects(() => media.generateInpaint({ assetId: regSrc.asset.id, maskAssetId: regJpegMask.asset.id, prompt: 'x', checkpoint: 'anime-test.safetensors' }), /masks are png exactly/, 'jpeg mask refused — jpeg has no alpha at all');
       assert.equal(fake.uploads.size, uploadsBefore, 'refusals happen before upload — no orphaned server state');
     } finally {
       await ctx.cleanup();

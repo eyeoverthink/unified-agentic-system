@@ -570,8 +570,13 @@ async function bootUi() {
     setStatus(`Asking ${agent}...`);
     try {
       const res = await api(`/api/agents/${encodeURIComponent(agent)}/ask`, { method: 'POST', body: JSON.stringify({ task, privacy }) });
-      setStatus(`Answer (${res.model || 'skill'}): ${String(res.final || '').slice(0, 140)}`);
+      const box = document.getElementById('intent-answer');
+      if (box) {
+        box.textContent = String(res.final || '');
+        box.hidden = !box.textContent;
+      }
       await refreshAll();
+      setStatus(`Answered by ${res.model || 'skill'}`);
     } catch (e) {
       setStatus(`Error: ${e.message}`);
     }

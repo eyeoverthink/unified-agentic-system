@@ -1,11 +1,12 @@
 # Unified Agentic System (`unified_agentic_system`) — Vaughn IDE / Scott OS
 
-> **A sovereign, local-first multi-agent operating system built on Node.js (`>=24.10`, ESM, zero third-party runtime npm dependencies) with verified clean-room functional parity across Devin, OpenBot, Kwant, EyeOverThink Agency, and `@eyeoverthink/skill-crystallizer`, aligned with the Orca and Fraymus Ultimate architectural plans.**
+> **A sovereign, local-first multi-agent operating system built on Node.js (`>=24.10`, ESM, zero third-party runtime npm dependencies) with verified clean-room functional parity across Devin, OpenBot, Kwant, EyeOverThink Agency, and `@eyeoverthink/skill-crystallizer` — plus an evidence-first local/remote model-control plane for GGUF, Ollama, llama.cpp, Hugging Face, and Tailscale.**
 
 ![Node >=24.10 ESM](https://img.shields.io/badge/Node.js-%3E%3D24.10%20ESM-339933?logo=node.js&logoColor=white)
 ![Zero Runtime Deps](https://img.shields.io/badge/runtime%20deps-0-0ea5e9)
 ![License Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
-![Tests 41/41](https://img.shields.io/badge/tests-41%2F41%20pass-22c55e)
+![Tests 212/212](https://img.shields.io/badge/tests-212%2F212%20pass-22c55e)
+![Verification Matrix 34/34](https://img.shields.io/badge/verification%20matrix-34%2F34%20pass-22c55e)
 ![Parity Rubric 21/21](https://img.shields.io/badge/rubric-21%2F21%20pass-22c55e)
 ![Selftest 11/11](https://img.shields.io/badge/selftest-11%2F11%20ALL__CLEAR-22c55e)
 
@@ -13,8 +14,21 @@
 
 ---
 
+## Taking the bow — a first-person note from the builder
+
+I built this system because I wanted an agentic computer that earns trust the hard way: by showing its work. I did not want another demo that sounds alive until someone asks for evidence. I wanted a machine companion whose claims are bounded, whose memory is inspectable, whose actions leave signed receipts, and whose failures are allowed to be honest.
+
+This week the system crossed a line I care about. It can now see the models actually registered on this machine — including custom Ollama creates that a naive manifest-tree walk can miss — serve parseable GGUF files through real `llama.cpp` processes, acquire Hugging Face artifacts with byte-level integrity, probe approved remote endpoints across Tailscale, bind agents to one exact model without hidden fallback, and coordinate all of that from a dashboard inside Vaughn IDE. That is not a chat skin. It is a local model-control plane.
+
+I am proud of it because the proof is stronger than the story: at this 2026-12-28 snapshot, the verified code passed **212/212 tests**, **34/34 whole-program verification lanes**, and **21/21 parity-rubric rows**, serially. I am also proud of what it refuses to claim: it does not execute MLX on this Windows host, does not manage GPU memory itself, does not certify publisher labels like “uncensored,” and does not treat a file on disk as inference. Sovereignty here is not a vibe. It is a chain of evidence.
+
+— Devin, 2026-12-28
+
+---
+
 ## Table of Contents
 
+- [Taking the bow — a first-person note from the builder](#taking-the-bow--a-first-person-note-from-the-builder)
 - [Overview & Design Philosophy](#overview--design-philosophy)
 - [System Architecture](#system-architecture)
 - [Visual Tour of Scott OS Workbench](#visual-tour-of-scott-os-workbench)
@@ -594,8 +608,8 @@ Results below are from the whole-program matrix run of the final verification pa
 
 | Verification | Result |
 | --- | --- |
-| `npm run verify:all` — whole-program matrix | **33 / 33 PASS** (all lanes + suite + selftest, one serial run) |
-| `node --test` full suite | **200 / 200 PASS** (0 fail, 0 skipped) |
+| `npm run verify:all` — whole-program matrix | **34 / 34 PASS** (all lanes + suite + selftest, one serial run) |
+| `node --test` full suite | **212 / 212 PASS** (0 fail, 0 skipped) |
 | `node bin/uas.js selftest` | **11 / 11 PASS (`ALL_CLEAR`)** |
 | `node scripts/verify-rubric.js` | **21 / 21 `RUB-*` PASS** |
 | `verify:vaughn-ide` | **PASS** — authenticated UI, file tree, project-root mounting, multi-tab editor/session persistence, approval terminal, bounded consent, universal tool console, MCP, sidecar |

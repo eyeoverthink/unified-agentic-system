@@ -101,6 +101,7 @@ function switchTab(tab) {
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
   renderActiveTab();
+  globalThis.scrollTo?.(0, 0);
 }
 
 function renderProvidersView(container) {

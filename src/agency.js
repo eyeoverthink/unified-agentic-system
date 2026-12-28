@@ -427,7 +427,7 @@ export class Agency {
       store: this.store, ledger: this.ledger, bus: this.bus, home: weightsHome,
       ollama: {
         url: this.cfg.ollama?.url || 'http://127.0.0.1:11434',
-        modelsDir: this.cfg.weights?.ollamaModelsDir || process.env.OLLAMA_MODELS || null,
+        modelsDir: this.cfg.weights?.ollamaModelsDir || this.cfg.ollama?.modelsDir || process.env.OLLAMA_MODELS || null,
       },
     });
     this.downloads = new DownloadManager({ store: this.store, ledger: this.ledger, bus: this.bus, destDir: path.join(weightsHome, 'downloads') });

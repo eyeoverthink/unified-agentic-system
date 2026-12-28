@@ -182,6 +182,20 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
   fs.mkdirSync(path.join(ollamaDir, 'manifests-v2', 'ollama.com', 'eyeoverthink', 'customline'), { recursive: true });
   fs.writeFileSync(path.join(ollamaDir, 'manifests-v2', 'ollama.com', 'eyeoverthink', 'customline', '3b'), manifest);
 
+  // --- API-only custom registration fixture: no manifest-tree entry at all ---
+  const customBytes = makeGguf({ arch: 'customapi', name: 'custom-only' });
+  const customHash = createHash('sha256').update(customBytes).digest('hex');
+  fs.writeFileSync(path.join(ollamaDir, 'blobs', `sha256-${customHash}`), customBytes);
+  const customManifest = Buffer.from(JSON.stringify({
+    schemaVersion: 2,
+    layers: [
+      { mediaType: 'application/vnd.ollama.image.model', digest: `sha256:${customHash}`, size: customBytes.length },
+      { mediaType: 'application/vnd.ollama.image.template', digest: 'sha256:' + '2'.repeat(64), size: 10 },
+    ],
+  }), 'utf8');
+  const customManifestHash = createHash('sha256').update(customManifest).digest('hex');
+  fs.writeFileSync(path.join(ollamaDir, 'blobs', `sha256-${customManifestHash}`), customManifest);
+
   // --- fixture download server ---
   const payload = Buffer.concat([Buffer.from('weight-bytes-'), crypto_random(64 * 1024)]);
   const payloadHash = createHash('sha256').update(payload).digest('hex');
@@ -194,7 +208,21 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
   await new Promise((r) => redirectTarget.listen(0, '127.0.0.1', r));
   const redirectTargetPort = redirectTarget.address().port;
   const server = http.createServer((req, res) => {
-    if (req.url === '/weights/cross-redirect.bin') {
+    if (req.url === '/api/tags') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        models: [
+          {
+            name: 'custom-only:latest', digest: customManifestHash, size: customBytes.length,
+            details: { family: 'customfam', parameter_size: '0.1B', quantization_level: 'Q4_K_M' },
+          },
+          {
+            name: 'testmodel:latest', digest: '1'.repeat(64), size: blobBytes.length,
+            details: { family: 'fixturefam', parameter_size: '0.1B', quantization_level: 'Q4_K_M' },
+          },
+        ],
+      }));
+    } else if (req.url === '/weights/cross-redirect.bin') {
       res.writeHead(302, { location: `http://127.0.0.1:${redirectTargetPort}/weights/good.bin` });
       res.end();
     } else if (req.url === '/weights/good.bin') {
@@ -231,6 +259,28 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
     const tags = [rows[0].ollama_tag, ...(rows[0].meta.aliases || [])];
     assert.ok(tags.includes('testmodel:latest'), `expected testmodel:latest in ${tags}`);
     assert.ok(tags.includes('eyeoverthink/customline:3b'), `expected namespaced tag in ${tags}`);
+
+    // --- API-first scan: custom-created registrations are canonical API truth even without a tree entry ---
+    assert.equal(fs.existsSync(path.join(ollamaDir, 'manifests-v2', 'ollama.com', 'library', 'custom-only', 'latest')), false);
+    const invApi = new WeightInventory({ store, home, ollama: { url: base, modelsDir: ollamaDir } });
+    const apiScan = await invApi.scanOllama();
+    assert.equal(apiScan.reachable, true);
+    assert.equal(apiScan.served, 2);
+    assert.equal(apiScan.apiResolved, 1);
+    assert.equal(apiScan.onDisk, 2);
+    assert.deepEqual(apiScan.tags.sort(), ['custom-only:latest', 'testmodel:latest']);
+    const rowsAfterApi = invApi.list({ source: 'ollama' });
+    assert.equal(rowsAfterApi.length, 2);
+    const customRow = rowsAfterApi.find((r) => r.sha256 === customHash);
+    assert.ok(customRow, 'API-only custom model blob was not inventoried');
+    assert.equal(customRow.ollama_tag, 'custom-only:latest');
+    assert.equal(customRow.arch.architecture, 'customapi');
+    assert.equal(customRow.arch.servedFamily, 'customfam');
+    assert.equal(customRow.meta.resolution, 'api-digest-blob');
+    const representedTags = rowsAfterApi.flatMap((r) => [r.ollama_tag, ...(r.meta.aliases || [])]);
+    for (const tag of ['custom-only:latest', 'testmodel:latest', 'eyeoverthink/customline:3b']) {
+      assert.ok(representedTags.includes(tag), `expected ${tag} represented in inventory aliases`);
+    }
 
     // --- downloads: verified success ---
     const dl = new DownloadManager({ store, destDir: dlDir });

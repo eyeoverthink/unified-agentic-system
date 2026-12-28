@@ -387,8 +387,10 @@ async function refreshAll() {
 async function refreshAllOnce() {
   try {
     const authStatus = await api('/api/auth/status');
-    if (!authStatus?.ok && !state.token) {
-      setStatus('Enter API Bearer token or open a kl1.* signin link to authenticate.');
+    if (!authStatus?.ok) {
+      setStatus(state.token
+        ? 'Not connected: the app refused this token. Enter the current API token, or open a new kl1.* signin link.'
+        : 'Enter API Bearer token or open a kl1.* signin link to authenticate.');
       renderChrome();
       renderActiveTab();
       return;

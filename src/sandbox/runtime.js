@@ -27,12 +27,17 @@ export function isPrivateIp(ip) {
 }
 
 export class SandboxRuntime {
-  constructor({ cfg = null, policy = null, ledger = null, workspaceDir = null } = {}) {
+  constructor({ cfg = null, policy = null, ledger = null, workspaceDir = null, store = null } = {}) {
+    this.store = store;
     this.cfg = cfg || { workspaceDir: process.cwd(), security: { httpAllowlist: ['localhost', '127.0.0.1'] }, limits: { toolTimeoutMs: 30000 } };
     this.policy = policy;
     this.ledger = ledger;
     this.primaryRoot = path.resolve(workspaceDir || this.cfg.workspaceDir || process.cwd());
     this.workspaceRoots = [this.primaryRoot];
+    // folders the operator mounted stay mounted after a restart; ones that are gone are skipped
+    for (const dir of this.store?.kvGet?.('sandbox:roots', []) || []) {
+      if (!this.workspaceRoots.includes(dir) && fs.existsSync(dir) && fs.statSync(dir).isDirectory()) this.workspaceRoots.push(dir);
+    }
     this.processes = new Map(); // shellId -> { id, proc, command, cwd, stdout, stderr, exitCode, running, startedAt }
   }
 
@@ -43,6 +48,7 @@ export class SandboxRuntime {
     }
     if (!this.workspaceRoots.includes(resolved)) {
       this.workspaceRoots.push(resolved);
+      this.store?.kvSet?.('sandbox:roots', this.workspaceRoots.slice(1));
       this.ledger?.append('sandbox.add_workspace', { dir: resolved }, 'sandbox');
     }
     return { added: resolved, roots: [...this.workspaceRoots] };

@@ -569,7 +569,7 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
     const input = container.querySelector('#ide-terminal-input');
     const command = input?.value?.trim();
     if (!command) return;
-    const res = await callTool('exec', { command, background, timeoutMs: 60000 });
+    const res = await callTool('exec', { command, background, timeoutMs: 60000, ...(local.activeRoot !== '.' ? { cwd: local.activeRoot } : {}) });
     const data = res?.data || res?.output || res;
     setOutput(pretty(data), 'ide-terminal-output');
     if (res?.ok && background && data?.shellId) {

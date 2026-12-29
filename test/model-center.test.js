@@ -548,6 +548,68 @@ test('RUB-MODELCENTER-02: endpoint registration stores secrets only in vault, re
   }
 });
 
+test('RUB-MODELCENTER-02b: when the chosen model disappears, agents bound to a model that is still served keep it, and nothing else is served', async () => {
+  let models = ['alpha', 'beta'];
+  const asked = [];
+  const endpoint = await listen((req, res) => {
+    const send = (obj) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (req.method === 'GET') return send({ data: models.map((id) => ({ id })) });
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    return req.on('end', () => {
+      const { model } = JSON.parse(raw);
+      asked.push(model);
+      send({ model, choices: [{ message: { role: 'assistant', content: JSON.stringify({ thought: 't', final: `from ${model}`, confidence: 0.9 }) } }], usage: {} });
+    });
+  });
+  const ctx = await createTestAgency();
+  try {
+    const { modelCenter: mc, router } = ctx.agency;
+    const ep = await mc.registerEndpoint({ label: 'Two Models', url: `${endpoint.url}/v1`, driver: 'llamacpp', actor: 'test' });
+    const profileId = `mcep_${ep.id}`;
+    mc.setEndpointModel(ep.id, 'alpha', { actor: 'test' });
+    const onAlpha = mc.createAgent({ name: 'On Alpha', endpointId: ep.id, actor: 'test' }).agent.id;
+    mc.setEndpointModel(ep.id, 'beta', { actor: 'test' });
+    const onBeta = mc.createAgent({ name: 'On Beta', endpointId: ep.id, actor: 'test' }).agent.id;
+    mc.setEndpointModel(ep.id, 'alpha', { actor: 'test' });
+
+    models = ['beta'];
+    assert.equal((await mc.probeEndpoint(ep.id, { actor: 'test' })).hintMiss, 'alpha');
+    const kept = async (why) => {
+      assert.equal((await ctx.agency.ask(onBeta, 'hello', { privacy: 'private' })).final, 'from beta', why);
+      asked.length = 0;
+      await assert.rejects(() => router.candidates({ model: 'alpha', profileId }), /alpha is not served/);
+      await assert.rejects(() => router.candidates({ profileId }), /no exact/, 'a request that names no model gets none');
+      assert.equal((await router.candidates({ role: 'reason' })).some((c) => c.profile?.id === profileId), false, 'ordinary routing leaves the endpoint alone');
+      assert.throws(() => mc.createAgent({ name: 'New One', endpointId: ep.id, actor: 'test' }), /no exact configured model/, 'one model left is still not a choice');
+      await assert.rejects(() => ctx.agency.ask(onAlpha, 'hello', { privacy: 'private' }), /alpha is not served/);
+      assert.deepEqual(asked, [], 'no other model was asked');
+    };
+    await kept('its model is still served');
+    mc.setEndpointEnabled(ep.id, false, { actor: 'test' });
+    await assert.rejects(() => router.candidates({ model: 'beta', profileId }), /disabled/);
+    mc.setEndpointEnabled(ep.id, true, { actor: 'test' });
+    await kept('the same after off and on');
+
+    // nobody is bound to what is left: the endpoint stays down, also after off and on
+    models = ['gamma'];
+    await mc.probeEndpoint(ep.id, { actor: 'test' });
+    assert.equal(router.getProfile(profileId).enabled, false);
+    mc.setEndpointEnabled(ep.id, false, { actor: 'test' });
+    mc.setEndpointEnabled(ep.id, true, { actor: 'test' });
+    assert.equal(router.getProfile(profileId).enabled, false, 'enabling does not choose a model');
+
+    // the chosen model is back: ordinary service again
+    models = ['alpha', 'beta'];
+    await mc.probeEndpoint(ep.id, { actor: 'test' });
+    assert.equal(router.getProfile(profileId).config.model, 'alpha');
+    assert.equal((await router.candidates({ role: 'reason' })).some((c) => c.profile?.id === profileId), true);
+  } finally {
+    await ctx.cleanup();
+    await closeServer(endpoint.server);
+  }
+});
+
 test('RUB-MODELCENTER-03: managed llama.cpp lifecycle uses API-key auth, smoke proof, exact agent binding, and clean stop', async () => {
   const dir = tmpdir('uas-mc-runtime-');
   const ctx = await createTestAgency();

@@ -480,7 +480,7 @@ export class ModelRouter {
       if (!model && configuredModel && endpointModels.length && !endpointModels.includes(configuredModel)) {
         throw new Error(`configured model ${configuredModel} is not served by explicit profile ${profileId}`);
       }
-      const models = model ? [model] : (configuredModel ? [configuredModel] : [...endpointModels]);
+      const models = model ? [model] : (configuredModel ? [configuredModel] : (prof.config?.exactOnly ? [] : [...endpointModels]));
       if (!models.length) throw new Error(`explicit model profile ${profileId} has no exact configured/probed model`);
       for (const m of [...new Set(models)]) {
         const ep = eps.find((item) => item.model === m) || null;
@@ -509,7 +509,7 @@ export class ModelRouter {
 
     // 4. Configured SQLite llm_profiles ordered by priority
     for (const prof of this.listProfiles({ enabledOnly: true })) {
-      if (!this.isProfileAvailable(prof)) continue;
+      if (!this.isProfileAvailable(prof) || prof.config?.exactOnly) continue;
       const prov = this.profileProviders.get(prof.id);
       if (!prov) continue;
       const eps = this.store.all('SELECT * FROM llm_profile_endpoints WHERE profile_id = ? AND enabled = 1 ORDER BY priority ASC', prof.id);

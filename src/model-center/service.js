@@ -501,7 +501,7 @@ export class ModelCenterService {
         JSON.stringify(uniqueModels), nowIso(), nowIso(), JSON.stringify(meta), id,
       );
       let profile = null;
-      if (hintMiss) {
+      if (hintMiss && !this.#servedBindings(id, uniqueModels)) {
         // serving anything under a model the operator did not choose would be silent
         // substitution: routing for this endpoint stays down until an exact model is chosen
         const missProfileId = endpointProfileId(id);
@@ -524,6 +524,9 @@ export class ModelCenterService {
             managed: true,
             source: 'model-center',
             forbidRedirects: true,
+            // no model is chosen here, but agents bound to a model this server still has
+            // keep it: the profile then answers only a request that names its exact model
+            ...(hintMiss ? { exactOnly: true } : {}),
           },
           endpoints: profileModels.slice(0, 100).map((m, i) => ({ url: apiBase, model: m, priority: i + 1 })),
         });
@@ -543,12 +546,18 @@ export class ModelCenterService {
     }
   }
 
+  /** How many agents are bound to this endpoint with a model that is in the given list. */
+  #servedBindings(id, models) {
+    return this.store.all('SELECT model FROM model_agent_bindings WHERE endpoint_id = ?', id).filter((b) => models.includes(b.model)).length;
+  }
+
   setEndpointEnabled(id, enabled, { actor = 'operator' } = {}) {
     const ep = this.#endpointRow(id);
     if (!ep) throw new Error('endpoint not found');
     this.store.run('UPDATE model_endpoints SET enabled = ?, updated = ? WHERE id = ?', enabled ? 1 : 0, nowIso(), id);
     const profileId = endpointProfileId(id);
-    this.store.run('UPDATE llm_profiles SET enabled = ?, updated = ? WHERE id = ?', enabled && ep.status === 'online' ? 1 : 0, nowIso(), profileId);
+    const on = enabled && ep.status === 'online' && (!ep.meta?.modelHintMiss || this.#servedBindings(id, ep.models));
+    this.store.run('UPDATE llm_profiles SET enabled = ?, updated = ? WHERE id = ?', on ? 1 : 0, nowIso(), profileId);
     if (!enabled) this.router?.retireProfileProvider?.(profileId);
     this.ledger?.append('modelcenter.endpoint.enabled', { id, enabled: Boolean(enabled) }, actor);
     return this.#endpointRow(id);
@@ -647,7 +656,7 @@ export class ModelCenterService {
     const requested = model ? String(model).trim() : null;
     if (requested && (requested.length > 180 || [...requested].some((c) => c.charCodeAt(0) < 32))) throw new Error('model must be 1..180 visible characters');
     let exactModel = requested || base.profile.config?.model || null;
-    if (!exactModel && uniqueModels.length === 1) exactModel = uniqueModels[0];
+    if (!exactModel && uniqueModels.length === 1 && !base.profile.config?.exactOnly) exactModel = uniqueModels[0];
     if (!exactModel) throw new Error(`profile ${base.profile.id} has no exact configured model; choose one explicitly before binding`);
     if (uniqueModels.length && !uniqueModels.includes(exactModel)) throw new Error(`model ${exactModel} is not served by profile ${base.profile.id}`);
     return { ...base, model: exactModel };

@@ -16,7 +16,10 @@ test('a mounted folder: search hits open, consent for its full path holds, and i
   const [hit] = await call('rg', { pattern: 'needle', path: dir });
   assert.equal(await call('read', { path: hit.file }), 'needle here\n');
   const ran = await call('exec', { command: 'pwd', cwd: dir });
-  assert.equal(ran.stdout.trim(), dir);
+  // pwd text is shell-canonical, not byte-stable across platforms: msys bash on Windows
+  // renders the user temp mount as /tmp/..., some Linuxes symlink /tmp. The mkdtemp suffix
+  // is random-unique, so the basename alone proves the exec landed in the mounted folder.
+  assert.equal(path.basename(ran.stdout.trim()), path.basename(dir));
   a.approvals.createGrant({ scope: 'workspace-write', constraints: { pathPrefixes: [dir] }, maxUses: 5, ttlMinutes: 5 });
   assert.ok(a.approvals.consumeGrant('write', { path: path.join(dir, 'b.txt') }), 'covered by the full path');
   assert.equal(a.approvals.consumeGrant('write', { path: `${dir}-other/b.txt` }), null, 'a neighbour is not covered');

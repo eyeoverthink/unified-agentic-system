@@ -218,5 +218,4 @@ export function renderMailHub(container, { state, api, onRefresh }) {
   render();
   renderOpenMessage();
   refresh().catch((e) => setOutput(`load failed: ${e.message}`));
-  onRefresh?.(() => refresh().catch(() => {}));
 }

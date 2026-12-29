@@ -36,7 +36,10 @@ function pathCovered(args, prefixes) {
   const rel = normalizeConsentPath(args?.path || args?.filePath || args?.file);
   if (!rel || rel === '..' || rel.startsWith('../')) return false;
   return prefixes.some((raw) => {
-    let prefix = normalizeConsentPath(raw).replace(/^[/]+/, '');
+    // a full path is matched as a full path; anything else is relative to the workspace
+    let prefix = normalizeConsentPath(raw);
+    if (!rel.startsWith('/')) prefix = prefix.replace(/^[/]+/, '');
+    if (prefix === '/') return false;
     while (prefix.length > 1 && prefix.endsWith('/')) prefix = prefix.slice(0, -1);
     return prefix && prefix !== '..' && !prefix.startsWith('../') && (rel === prefix || rel.startsWith(`${prefix}/`));
   });

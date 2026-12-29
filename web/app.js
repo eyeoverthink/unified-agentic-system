@@ -102,6 +102,7 @@ function switchTab(tab) {
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
   renderActiveTab();
+  globalThis.scrollTo?.(0, 0);
 }
 
 function renderProvidersView(container) {
@@ -388,8 +389,10 @@ async function refreshAll() {
 async function refreshAllOnce() {
   try {
     const authStatus = await api('/api/auth/status');
-    if (!authStatus?.ok && !state.token) {
-      setStatus('Enter API Bearer token or open a kl1.* signin link to authenticate.');
+    if (!authStatus?.ok) {
+      setStatus(state.token
+        ? 'Not connected: the app refused this token. Enter the current API token, or open a new kl1.* signin link.'
+        : 'Enter API Bearer token or open a kl1.* signin link to authenticate.');
       renderChrome();
       renderActiveTab();
       return;
@@ -572,8 +575,13 @@ async function bootUi() {
     setStatus(`Asking ${agent}...`);
     try {
       const res = await api(`/api/agents/${encodeURIComponent(agent)}/ask`, { method: 'POST', body: JSON.stringify({ task, privacy }) });
-      setStatus(`Answer (${res.model || 'skill'}): ${String(res.final || '').slice(0, 140)}`);
+      const box = document.getElementById('intent-answer');
+      if (box) {
+        box.textContent = String(res.final || '');
+        box.hidden = !box.textContent;
+      }
       await refreshAll();
+      setStatus(`Answered by ${res.model || 'skill'}`);
     } catch (e) {
       setStatus(`Error: ${e.message}`);
     }

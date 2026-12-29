@@ -399,7 +399,7 @@ export class Agency {
     this.kuramotoConsensus = kuramotoConsensus;
 
     // M4: Sandbox, Browser, CUA, Remote Desktop, AgentDB, Dev Mode
-    this.sandbox = new SandboxRuntime({ cfg: this.cfg, policy: this.policy, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
+    this.sandbox = new SandboxRuntime({ cfg: this.cfg, policy: this.policy, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir, store: this.store });
     const browserIdentity = new BrowserIdentity();
     this.browser = new BrowserCdp({ cfg: this.cfg, sandbox: this.sandbox, identity: browserIdentity, vault: this.vault, ledger: this.ledger, bus: this.bus, approvals: this.approvals, policy: this.policy });
     this.previewProxy = new BrowserPreviewProxy({ sandbox: this.sandbox });

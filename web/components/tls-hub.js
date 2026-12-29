@@ -162,5 +162,4 @@ export function renderTlsHub(container, { state, api, onRefresh }) {
   render();
   renderLists();
   refresh().catch((e) => setOutput(`load failed: ${e.message}`));
-  onRefresh?.(() => refresh().catch(() => {}));
 }

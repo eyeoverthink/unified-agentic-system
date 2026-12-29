@@ -112,8 +112,8 @@ test('RUB-REC-01: PNG IHDR parsing exact, dimension mismatch and odd dimensions 
     const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-test-o-'));
     try {
       await runProcess('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'testsrc=size=62x48:rate=1:duration=2', '-pix_fmt', 'rgb24', path.join(dir2, 'f-%04d.png')], { timeoutMs: 30000 });
-      // 62 is even — make truly odd via crop
-      await runProcess('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=red:size=63x47:rate=1:duration=2', '-pix_fmt', 'rgb24', path.join(dir2, 'g-%04d.png')], { timeoutMs: 30000 });
+      // 62 is even. ffmpeg 6.1 rounds a 63x47 `color` picture down to 62x46; testsrc keeps the odd size
+      await runProcess('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'testsrc=size=63x47:rate=1:duration=2', '-pix_fmt', 'rgb24', path.join(dir2, 'g-%04d.png')], { timeoutMs: 30000 });
       for (const f of fs.readdirSync(dir2).filter((x) => x.startsWith('f-'))) fs.rmSync(path.join(dir2, f));
       await assert.rejects(() => eng.assemble({ framesDir: dir2, fps: 8, register: false }), /not even/);
     } finally {

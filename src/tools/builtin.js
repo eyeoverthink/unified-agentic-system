@@ -489,6 +489,13 @@ export function registerBuiltinTools(registry, deps = {}) {
     },
   });
 
+  // a hit in a mounted folder is named by its full path, because a path that climbs
+  // out of the built-in workspace cannot be opened again
+  const hitPath = (f) => {
+    const rel = path.relative(sandbox.primaryRoot, f);
+    return (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ? f : rel).replace(/\\/g, '/');
+  };
+
   const rgImpl = ({ pattern, path: rel = '.', maxResults = 100 }) => {
     const base = resolve(rel);
     const re = new RegExp(pattern, 'i');
@@ -503,7 +510,7 @@ export function registerBuiltinTools(registry, deps = {}) {
       const lines = text.split(/\r?\n/);
       for (let i = 0; i < lines.length; i++) {
         if (re.test(lines[i])) {
-          hits.push({ file: path.relative(sandbox.primaryRoot, f).replace(/\\/g, '/'), line: i + 1, text: lines[i].slice(0, 240) });
+          hits.push({ file: hitPath(f), line: i + 1, text: lines[i].slice(0, 240) });
           if (hits.length >= maxResults) return hits;
         }
       }

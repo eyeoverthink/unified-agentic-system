@@ -181,7 +181,7 @@ export class WorkflowEngine {
   }
 
   list() {
-    return this.store.all('SELECT id, name, description, version, api_key_hash IS NOT NULL AS deployed, updated FROM workflows ORDER BY updated DESC LIMIT 200');
+    return this.store.all("SELECT id, name, description, version, api_key_hash IS NOT NULL AS deployed, json_array_length(def, '$.nodes') AS node_count, updated FROM workflows ORDER BY updated DESC LIMIT 200");
   }
 
   remove(id) {

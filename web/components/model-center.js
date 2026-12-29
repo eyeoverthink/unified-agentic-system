@@ -343,8 +343,8 @@ export function renderModelCenter(container, { state, api, onRefresh }) {
           <strong>${escapeHtml(ep.label)}</strong> <code>${escapeHtml(ep.id)}</code>
           <span><span class="sky-pill ${ep.status === 'online' ? 'ok' : ep.status === 'error' ? 'bad' : 'warn'}">${escapeHtml(ep.status)}</span><span class="sky-pill">${escapeHtml(ep.driver)}</span><span class="sky-pill ${ep.enabled ? 'ok' : 'bad'}">${ep.enabled ? 'enabled' : 'disabled'}</span><span class="sky-pill">${ep.api_key_ref ? 'vault key' : 'no key'}</span></span>
           <span class="at-meta">${escapeHtml(ep.url)} · models: ${escapeHtml((ep.models || []).slice(0, 6).join(', ') || 'none probed')}</span>
-          ${ep.meta?.modelHintMiss ? `<div class="at-note">model '${escapeHtml(ep.meta.modelHintMiss)}' was not found on this server — this endpoint serves nothing until an exact model is chosen below.</div>` : ''}
-          ${ep.models?.length ? `<label class="at-note">Exact model <select data-mc-busy data-endpoint-model-select="${escapeHtml(ep.id)}">${ep.models.map((m) => `<option value="${escapeHtml(m)}" ${m === ep.meta?.selectedModel ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select></label><div class="at-note">Applies to agents created/re-created after this selection; existing bindings remain pinned to their recorded model.</div>` : ''}
+          ${ep.meta?.modelHintMiss ? `<div class="at-note">model '${escapeHtml(ep.meta.modelHintMiss)}' was not found on this server — choose an exact model below. Until then only agents already bound to a model that is still listed here get answers.</div>` : ''}
+          ${ep.models?.length ? `<label class="at-note">Exact model <select data-mc-busy data-endpoint-model-select="${escapeHtml(ep.id)}">${ep.models.includes(ep.meta?.selectedModel) ? '' : '<option value="" selected disabled>choose a model…</option>'}${ep.models.map((m) => `<option value="${escapeHtml(m)}" ${m === ep.meta?.selectedModel ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select></label><div class="at-note">Applies to agents created/re-created after this selection; existing bindings remain pinned to their recorded model.</div>` : ''}
           ${ep.last_error ? `<div class="at-purpose">${escapeHtml(ep.last_error)}</div>` : ''}
         </div>
         <div class="at-row-actions">
@@ -357,7 +357,7 @@ export function renderModelCenter(container, { state, api, onRefresh }) {
     el.querySelectorAll('[data-probe-endpoint]').forEach((btn) => btn.addEventListener('click', () => action(async () => {
       const res = await api(`/api/model-center/endpoints/${encodeURIComponent(btn.dataset.probeEndpoint)}/probe`, { method: 'POST', body: '{}' });
       setOutput(res.ok
-        ? { probed: res.endpoint.id, models: res.models, latencyMs: res.latencyMs, ...(res.hintMiss ? { warning: `model '${res.hintMiss}' was not found on this server — nothing is served until you choose an exact model` } : {}) }
+        ? { probed: res.endpoint.id, models: res.models, latencyMs: res.latencyMs, ...(res.hintMiss ? { warning: `model '${res.hintMiss}' was not found on this server — choose an exact model; until then only agents already bound to a model that is still listed get answers` } : {}) }
         : { probeFailed: res.error });
     })));
     el.querySelectorAll('[data-toggle-endpoint]').forEach((btn) => btn.addEventListener('click', () => action(async () => {

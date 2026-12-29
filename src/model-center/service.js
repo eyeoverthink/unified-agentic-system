@@ -486,33 +486,50 @@ export class ModelCenterService {
       }
       const uniqueModels = [...new Set(models)].slice(0, 100);
       const hint = ep.meta?.modelHint;
-      const selected = hint && uniqueModels.includes(hint) ? hint : (uniqueModels[0] || null);
+      // a hint the server's probed list does not hold is not exact model evidence: select
+      // nothing and name the miss, never silently substitute the server's first model
+      const hintMiss = Boolean(hint) && uniqueModels.length > 0 && !uniqueModels.includes(hint);
+      const selected = hint
+        ? (uniqueModels.includes(hint) ? hint : null)
+        : (uniqueModels[0] || null);
       const profileModels = uniqueModels.length ? uniqueModels : (selected ? [selected] : []);
+      const meta = { ...ep.meta, apiBase, selectedModel: selected };
+      if (hintMiss) meta.modelHintMiss = hint;
+      else delete meta.modelHintMiss;
       this.store.run(
         "UPDATE model_endpoints SET status = 'online', models_json = ?, last_error = NULL, last_probed = ?, updated = ?, meta_json = ? WHERE id = ?",
-        JSON.stringify(uniqueModels), nowIso(), nowIso(), JSON.stringify({ ...ep.meta, apiBase, selectedModel: selected }), id,
+        JSON.stringify(uniqueModels), nowIso(), nowIso(), JSON.stringify(meta), id,
       );
-      const profile = this.router?.upsertProfile?.({
-        id: endpointProfileId(id),
-        driver: ep.driver,
-        name: `Endpoint ${ep.label}`,
-        endpoint: apiBase,
-        protocol: ep.driver === 'ollama' ? 'ollama' : 'openai-compat',
-        apiKeyRef: ep.api_key_ref,
-        priority: 12,
-        enabled: Boolean(ep.enabled),
-        config: {
-          model: selected,
-          models: profileModels,
-          endpointId: id,
-          managed: true,
-          source: 'model-center',
-          forbidRedirects: true,
-        },
-        endpoints: profileModels.slice(0, 100).map((m, i) => ({ url: apiBase, model: m, priority: i + 1 })),
-      });
-      this.ledger?.append('modelcenter.endpoint.probe', { id, ok: true, modelCount: uniqueModels.length, latencyMs: Date.now() - started }, actor);
-      return { ok: true, endpoint: this.#endpointRow(id), models: uniqueModels, latencyMs: Date.now() - started, profile };
+      let profile = null;
+      if (hintMiss) {
+        // serving anything under a model the operator did not choose would be silent
+        // substitution: routing for this endpoint stays down until an exact model is chosen
+        const missProfileId = endpointProfileId(id);
+        this.store.run('UPDATE llm_profiles SET enabled = 0, updated = ? WHERE id = ?', nowIso(), missProfileId);
+        this.router?.retireProfileProvider?.(missProfileId);
+      } else {
+        profile = this.router?.upsertProfile?.({
+          id: endpointProfileId(id),
+          driver: ep.driver,
+          name: `Endpoint ${ep.label}`,
+          endpoint: apiBase,
+          protocol: ep.driver === 'ollama' ? 'ollama' : 'openai-compat',
+          apiKeyRef: ep.api_key_ref,
+          priority: 12,
+          enabled: Boolean(ep.enabled),
+          config: {
+            model: selected,
+            models: profileModels,
+            endpointId: id,
+            managed: true,
+            source: 'model-center',
+            forbidRedirects: true,
+          },
+          endpoints: profileModels.slice(0, 100).map((m, i) => ({ url: apiBase, model: m, priority: i + 1 })),
+        });
+      }
+      this.ledger?.append('modelcenter.endpoint.probe', { id, ok: true, modelCount: uniqueModels.length, latencyMs: Date.now() - started, ...(hintMiss ? { hintMiss: hint } : {}) }, actor);
+      return { ok: true, endpoint: this.#endpointRow(id), models: uniqueModels, latencyMs: Date.now() - started, profile, ...(hintMiss ? { hintMiss: hint } : {}) };
     } catch (err) {
       this.store.run(
         "UPDATE model_endpoints SET status = 'error', last_error = ?, last_probed = ?, updated = ? WHERE id = ?",
@@ -549,6 +566,7 @@ export class ModelCenterService {
       throw new Error(`model ${cleanModel} is not in this endpoint's probed model list`);
     }
     const meta = { ...ep.meta, modelHint: cleanModel, selectedModel: cleanModel };
+    delete meta.modelHintMiss;
     this.store.run('UPDATE model_endpoints SET meta_json = ?, updated = ? WHERE id = ?', JSON.stringify(meta), nowIso(), id);
     if (ep.status === 'online') {
       const apiBase = ep.meta?.apiBase || ep.url;

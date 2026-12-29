@@ -329,6 +329,18 @@ test('RUB-MODELCENTER-02: endpoint registration stores secrets only in vault, re
       () => ctx.agency.modelCenter.createAgent({ name: 'Unproven Hint Backend', endpointId: hintedEmptyRegistered.id, actor: 'test' }),
       /no exact configured model/,
     );
+    const missedHintRegistered = await ctx.agency.modelCenter.registerEndpoint({ label: 'Hinted Populated Model List', url: `${endpoint.url}/v1`, driver: 'llamacpp', apiKey: secret, model: 'not-on-this-server', actor: 'test' });
+    assert.equal(missedHintRegistered.status, 'online', 'a reachable server with a populated model list is still endpoint health evidence');
+    assert.equal(missedHintRegistered.meta.selectedModel, null, 'a hint missing from a populated probed list must never silently substitute the server first model');
+    assert.equal(missedHintRegistered.meta.modelHintMiss, 'not-on-this-server', 'the miss is named so the operator can choose');
+    assert.equal(missedHintRegistered.probe.hintMiss, 'not-on-this-server', 'the probe result carries the miss for immediate surfacing');
+    const missProfileRow = ctx.agency.store.get('SELECT * FROM llm_profiles WHERE id = ?', `mcep_${missedHintRegistered.id}`);
+    assert.equal(!missProfileRow || missProfileRow.enabled === 0, true, 'serving anything under an unchosen model would be silent substitution: routing stays down');
+    const chosen = ctx.agency.modelCenter.setEndpointModel(missedHintRegistered.id, 'backup-model', { actor: 'test' });
+    assert.equal(chosen.meta.selectedModel, 'backup-model');
+    assert.equal(chosen.meta.modelHintMiss, undefined, 'choosing an exact model clears the miss');
+    assert.equal(ctx.agency.router.getProfile(`mcep_${missedHintRegistered.id}`).config.model, 'backup-model', 'routing comes up once the operator chooses');
+
     const redirectRegistered = await ctx.agency.modelCenter.registerEndpoint({ label: 'Redirecting Endpoint', url: `${endpoint.url}/redirect/v1`, driver: 'llamacpp', apiKey: secret, actor: 'test' });
     assert.equal(redirectRegistered.status, 'error');
     assert.match(redirectRegistered.last_error, /redirect/i, 'credential-bearing endpoint probes must refuse redirects instead of following them blindly');

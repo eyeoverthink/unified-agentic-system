@@ -108,6 +108,9 @@ import { registerMusicTools } from './music/tools.js';
 import { LocalCA } from './net/ca.js';
 import { TlsProxyEngine } from './net/tls-proxy.js';
 import { registerTlsTools } from './net/tls-tools.js';
+import { AcmeClient } from './net/acme.js';
+import { Gateway } from './net/gateway.js';
+import { registerGatewayTools } from './net/gateway-tools.js';
 import { HostEngine } from './hosting/engine.js';
 import { registerHostingTools } from './hosting/tools.js';
 import { FabricationEngine } from './fabrication/engine.js';
@@ -430,6 +433,8 @@ export class Agency {
     this.circuit = new CircuitEngine({ home: this.cfg.home, store: this.store, creations: this.creations, ledger: this.ledger, bus: this.bus });
     this.localCA = new LocalCA({ home: this.cfg.home, store: this.store, ledger: this.ledger });
     this.tlsProxy = new TlsProxyEngine({ home: this.cfg.home, store: this.store, ca: this.localCA, ledger: this.ledger, bus: this.bus });
+    this.acme = new AcmeClient({ home: this.cfg.home, store: this.store, ledger: this.ledger, bus: this.bus, staging: Boolean(this.cfg.acme?.staging) });
+    this.gateway = new Gateway({ home: this.cfg.home, store: this.store, ca: this.localCA, acme: this.acme, ledger: this.ledger, bus: this.bus });
     this.mail = new MailEngine({ store: this.store, ledger: this.ledger, bus: this.bus, cfg: this.cfg.mail || {}, ca: this.localCA });
     this.companionPairing = new CompanionPairing({ store: this.store, ledger: this.ledger });
     this.ouroboros = new OuroborosLoop({ store: this.store, ledger: this.ledger });
@@ -568,6 +573,7 @@ export class Agency {
     registerTimelineTools(this.tools, { timeline: this.timeline });
     registerMusicTools(this.tools, { music: this.music });
     registerTlsTools(this.tools, { ca: this.localCA, tlsProxy: this.tlsProxy });
+    registerGatewayTools(this.tools, { gateway: this.gateway, acme: this.acme });
     registerHostingTools(this.tools, { hosting: this.hosting });
     registerFabricationTools(this.tools, { fabrication: this.fabrication });
     registerCrmTools(this.tools, { crm: this.crm });
@@ -888,6 +894,7 @@ export class Agency {
   }
 
   async shutdown() {
+    await this.gateway?.stop().catch(() => {});
     await this.tlsProxy?.shutdown().catch(() => {});
     await this.deployTransport?.stop().catch(() => {});
     for (const t of this.timers) clearInterval(t);

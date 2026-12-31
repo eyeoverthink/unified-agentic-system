@@ -1203,6 +1203,20 @@ export const MIGRATIONS = [
   ALTER TABLE timeline_clips ADD COLUMN title_size INTEGER NOT NULL DEFAULT 48;
   ALTER TABLE timeline_clips ADD COLUMN title_color TEXT NOT NULL DEFAULT 'white';
   `,
+  // v30: Internet exposure — public gateway with virtual host routing and ACME certificates
+  `
+  CREATE TABLE IF NOT EXISTS gateway_vhosts (
+    id TEXT PRIMARY KEY,
+    domain TEXT NOT NULL UNIQUE,
+    backend_host TEXT NOT NULL DEFAULT '127.0.0.1',
+    backend_port INTEGER NOT NULL,
+    cert_source TEXT NOT NULL DEFAULT 'local-ca',
+    cert_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'operator'
+  );
+  `,
 ];
 
 export class Store {

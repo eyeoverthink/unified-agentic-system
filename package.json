@@ -42,6 +42,7 @@
     "verify:tls": "node scripts/verify-tls.mjs",
     "verify:crm": "node scripts/verify-crm.mjs",
     "verify:circuit": "node scripts/verify-circuit.mjs",
+    "verify:gateway": "node scripts/verify-gateway.mjs",
     "verify:all": "node scripts/verify-all.mjs",
     "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
   },

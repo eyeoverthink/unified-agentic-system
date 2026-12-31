@@ -35,6 +35,9 @@ function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+const EDITOR_LINE_PX = 18; // 12px at 1.5, as .ide-highlight and .ide-editor-input have it
+const LONG_FILE_LINES = 2000;
+
 function highlightCode(source, language) {
   const src = String(source ?? '');
   const renderTokens = (re, classify) => {
@@ -118,6 +121,8 @@ const ideSession = {
 
 export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
   const local = ideSession;
+  const renderId = (local.renders = (local.renders || 0) + 1);
+  let coloredFrom = 0; // first line the coloured layer holds
 
   const workspace = state.config?.workspace || state.config?.workspaceDir || 'sandbox workspace';
   const agents = state.agents || [];
@@ -295,9 +300,33 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
     tabs.querySelectorAll('.ide-tab-close').forEach((btn) => btn.addEventListener('click', () => closeOpenFile(btn.dataset.close)));
   }
 
-  function syncEditorChrome() {
+  // The editor's own text is transparent; what you see is the coloured layer behind it, so
+  // the two must move together, sideways too. A long file is coloured only around what is in
+  // view: colouring all of it on every key took over a second at 20,000 lines.
+  function alignEditorLayers(repaint = false) {
     const ta = container.querySelector('#ide-editor-input');
     const hl = container.querySelector('#ide-highlight');
+    const nums = container.querySelector('#ide-line-numbers');
+    if (!ta) return;
+    const top = ta.scrollTop || 0;
+    const long = lineCount() > LONG_FILE_LINES;
+    if (hl && (repaint || long)) {
+      let text = local.currentText;
+      coloredFrom = 0;
+      if (long) {
+        coloredFrom = Math.max(0, Math.floor(top / EDITOR_LINE_PX) - 20);
+        const inView = Math.ceil(Math.max(ta.clientHeight || 0, globalThis.innerHeight || 900) / EDITOR_LINE_PX);
+        text = text.split('\n').slice(coloredFrom, coloredFrom + inView + 40).join('\n');
+      }
+      hl.innerHTML = `<div class="ide-highlight-text">${highlightCode(text + '\n', language())}</div>`;
+    }
+    const layer = hl?.firstElementChild;
+    if (layer?.style) layer.style.transform = `translate(${-(ta.scrollLeft || 0)}px, ${coloredFrom * EDITOR_LINE_PX - top}px)`;
+    if (nums) nums.scrollTop = top;
+  }
+
+  function syncEditorChrome() {
+    const ta = container.querySelector('#ide-editor-input');
     const nums = container.querySelector('#ide-line-numbers');
     const status = container.querySelector('#ide-editor-status');
     const pathEl = container.querySelector('#ide-current-path');
@@ -310,13 +339,12 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
     }
     local.dirty = local.currentText !== local.savedText;
     const count = lineCount();
-    if (nums) nums.textContent = Array.from({ length: count }, (_, i) => i + 1).join('\n');
-    if (hl) {
-      hl.innerHTML = highlightCode(local.currentText + '\n', language());
-      hl.scrollTop = ta.scrollTop;
-      hl.scrollLeft = ta.scrollLeft;
+    if (nums && local.lineNumbersFor !== `${renderId}:${count}`) {
+      // the spare lines at the end leave room to scroll as far as the editor does
+      nums.textContent = `${Array.from({ length: count }, (_, i) => i + 1).join('\n')}\n\n`;
+      local.lineNumbersFor = `${renderId}:${count}`;
     }
-    if (nums) nums.scrollTop = ta.scrollTop;
+    alignEditorLayers(true);
     if (status) {
       status.textContent = `${local.dirty ? 'modified' : 'saved'} · ${count} lines · ${local.currentText.length} chars · ${language()}`;
     }
@@ -400,7 +428,7 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
     const root = container.querySelector('#ide-file-tree');
     if (!root) return;
     const rows = fileRows(local.activeRoot);
-    root.innerHTML = rows.join('') || '<div class="ide-empty">Loading workspace…</div>';
+    root.innerHTML = rows.join('') || `<div class="ide-empty">${local.tree.has(local.activeRoot) ? 'This folder is empty. New file starts one.' : 'Loading workspace…'}</div>`;
     root.querySelectorAll('.ide-file-row').forEach((row) => {
       row.addEventListener('click', async () => {
         const p = row.dataset.path;
@@ -424,28 +452,81 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
       switchOpenFile(filePath);
       return;
     }
-    const res = await callTool('read', { path: filePath }, { askApproval: false });
+    const res = await callTool('read', { path: filePath, withMeta: true }, { askApproval: false });
     if (!res?.ok) {
       setOutput(res?.output || `Could not read ${filePath}`);
       return;
     }
-    const text = typeof res.data === 'string' ? res.data : String(res.output || '');
-    local.openFiles.set(filePath, { text, savedText: text });
+    const raw = res.data && typeof res.data === 'object' && typeof res.data.text === 'string' ? res.data.text : (typeof res.data === 'string' ? res.data : String(res.output || ''));
+    const sha256 = res.data && typeof res.data === 'object' ? res.data.sha256 || null : null;
+    // a textarea only holds \n: edit in that form, remember the file's own line
+    // ending, and put it back on save so a save never rewrites every line
+    const crlf = (raw.match(/\r\n/g) || []).length;
+    const eol = crlf > (raw.match(/\n/g) || []).length / 2 ? '\r\n' : '\n';
+    const text = raw.replace(/\r\n?/g, '\n');
+    local.openFiles.set(filePath, { text, savedText: text, sha256, eol });
     setEditorFile(filePath, text, text);
+  }
+
+  async function writeWithBase(content, base) {
+    const eol = local.openFiles.get(local.currentPath)?.eol || '\n';
+    const args = { path: local.currentPath, content: eol === '\n' ? content : content.replace(/\n/g, eol) };
+    if (base) args.baseSha256 = base;
+    return callTool('write', args);
   }
 
   async function saveFile() {
     const ta = container.querySelector('#ide-editor-input');
     if (!local.currentPath || !ta) return;
     const content = ta.value;
-    const res = await callTool('write', { path: local.currentPath, content });
-    setOutput(res?.output || res?.data || res);
-    if (res?.ok) {
+    const entry = local.openFiles.get(local.currentPath);
+    const res = await writeWithBase(content, entry?.sha256);
+    const conflicted = !res?.ok && typeof (res?.output || '') === 'string' && res.output.includes('CONFLICT:');
+    if (conflicted) {
+      // someone else's work landed on disk since this tab read the file — the
+      // write was refused rather than silently overwriting it (duet review).
+      // the three honest actions, no silent path: reload theirs, overwrite
+      // deliberately, or keep editing and decide later.
+      const reload = globalThis.confirm
+        ? globalThis.confirm(`${local.currentPath} changed on disk since you opened it — your save was NOT written.\n\nOK: reload the disk version (your unsaved edits are replaced)\nCancel: choose overwrite or keep editing`)
+        : false;
+      if (reload) {
+        // forget the tab before reopening: openFile() starts by remembering the current
+        // one, which would put the old text back without its sha256
+        const again = local.currentPath;
+        local.openFiles.delete(again);
+        local.currentPath = null;
+        await openFile(again);
+        return;
+      }
+      const overwrite = globalThis.confirm
+        ? globalThis.confirm(`Overwrite the disk version of ${local.currentPath} with your edits instead?\n\nOK: overwrite deliberately\nCancel: keep editing, save later`)
+        : false;
+      if (!overwrite) {
+        setOutput(`save refused — ${local.currentPath} changed on disk; your edits are still in the editor, unsaved`);
+        return;
+      }
+      const forced = await writeWithBase(content, null);
+      setOutput(forced?.output || forced?.data || forced);
+      if (!forced?.ok) return;
+      const newHash = forced.data && typeof forced.data === 'object' ? forced.data.sha256 || null : null;
       local.currentText = content;
       local.savedText = content;
       local.dirty = false;
       if (local.openFiles.has(local.currentPath)) {
-        local.openFiles.set(local.currentPath, { text: content, savedText: content });
+        local.openFiles.set(local.currentPath, { ...local.openFiles.get(local.currentPath), text: content, savedText: content, sha256: newHash });
+      }
+      syncEditorChrome();
+      return;
+    }
+    setOutput(res?.output || res?.data || res);
+    if (res?.ok) {
+      const newHash = res.data && typeof res.data === 'object' ? res.data.sha256 || null : null;
+      local.currentText = content;
+      local.savedText = content;
+      local.dirty = false;
+      if (local.openFiles.has(local.currentPath)) {
+        local.openFiles.set(local.currentPath, { ...local.openFiles.get(local.currentPath), text: content, savedText: content, sha256: newHash });
       }
       syncEditorChrome();
       onRefresh?.();
@@ -516,7 +597,7 @@ export function renderPersonalIde(container, { state, api, onRefresh } = {}) {
     const input = container.querySelector('#ide-terminal-input');
     const command = input?.value?.trim();
     if (!command) return;
-    const res = await callTool('exec', { command, background, timeoutMs: 60000 });
+    const res = await callTool('exec', { command, background, timeoutMs: 60000, ...(local.activeRoot !== '.' ? { cwd: local.activeRoot } : {}) });
     const data = res?.data || res?.output || res;
     setOutput(pretty(data), 'ide-terminal-output');
     if (res?.ok && background && data?.shellId) {
@@ -800,6 +881,15 @@ npm run rubric</textarea></div>
     `;
   }
 
+  // a refresh draws this screen again (every save asks for one): note where the cursor was,
+  // so typing goes on where it stopped
+  const oldEditor = container.querySelector('#ide-editor-input');
+  const caret = oldEditor && local.currentPath && !oldEditor.disabled ? {
+    focused: globalThis.document?.activeElement === oldEditor,
+    start: oldEditor.selectionStart, end: oldEditor.selectionEnd, direction: oldEditor.selectionDirection,
+    top: oldEditor.scrollTop, left: oldEditor.scrollLeft,
+  } : null;
+
   container.innerHTML = `
     <div class="ide-shell">
       <div class="ide-topbar">
@@ -891,7 +981,7 @@ npm run rubric</textarea></div>
 
     const ta = container.querySelector('#ide-editor-input');
     ta?.addEventListener('input', syncEditorChrome);
-    ta?.addEventListener('scroll', syncEditorChrome);
+    ta?.addEventListener('scroll', () => alignEditorLayers());
     ta?.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
@@ -942,6 +1032,12 @@ npm run rubric</textarea></div>
 
   attachStaticHandlers();
   attachPanelHandlers();
+  if (caret) {
+    const ta = container.querySelector('#ide-editor-input');
+    if (caret.focused) ta?.focus?.({ preventScroll: true });
+    ta?.setSelectionRange?.(caret.start, caret.end, caret.direction);
+    if (ta) { ta.scrollTop = caret.top; ta.scrollLeft = caret.left; }
+  }
   syncEditorChrome();
   renderRoots();
 

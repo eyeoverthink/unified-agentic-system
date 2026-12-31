@@ -227,3 +227,49 @@ test('RUB-STUDIO-03: honest refusals — ffmpeg absent, zero-frame source, delet
     cleanup(home);
   }
 });
+
+test('RUB-STUDIO-04: dimensional honesty — frame dimension parsers exact on real encoded bytes, mismatch invariant documented', async () => {
+  const { jpegDimensions, pngDimensions } = await import('../src/studio/engine.js');
+  const { execFileSync } = await import('node:child_process');
+
+  // 1. JPEG parse exact on real encoded bytes at known dimensions — including the odd width
+  //    that killed x264 in production (837x540 pre-override garbage frame)
+  for (const [w, h] of [[960, 540], [837, 540], [2, 2], [1919, 1079]]) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'studidim-'));
+    try {
+      const jpg = path.join(tmp, 'f.jpg');
+      execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc=size=${w}x${h}:rate=1`, '-frames:v', '1', '-q:v', '3', jpg]);
+      const dim = jpegDimensions(fs.readFileSync(jpg));
+      assert.deepStrictEqual(dim, { width: w, height: h }, `jpeg ${w}x${h} parses exact`);
+    } finally {
+      cleanup(tmp);
+    }
+  }
+
+  // 2. PNG parse exact on real encoded bytes
+  for (const [w, h] of [[960, 540], [837, 540], [3, 3]]) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'studidim-'));
+    try {
+      const png = path.join(tmp, 'f.png');
+      execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc=size=${w}x${h}:rate=1`, '-frames:v', '1', png]);
+      const dim = pngDimensions(fs.readFileSync(png));
+      assert.deepStrictEqual(dim, { width: w, height: h }, `png ${w}x${h} parses exact`);
+    } finally {
+      cleanup(tmp);
+    }
+  }
+
+  // 3. corrupt/foreign input never produces phantom dimensions — honest null
+  assert.strictEqual(jpegDimensions(Buffer.alloc(0)), null, 'empty is unknown');
+  assert.strictEqual(jpegDimensions(Buffer.from('not a jpeg at all')), null, 'text is unknown');
+  assert.strictEqual(pngDimensions(Buffer.alloc(0)), null, 'empty png is unknown');
+  assert.strictEqual(pngDimensions(Buffer.from('not a png either')), null, 'text png is unknown');
+  const truncJpg = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(4, 0)]);
+  assert.strictEqual(jpegDimensions(truncJpg), null, 'truncated jpeg is unknown, never phantom');
+
+  // 4. the invariant itself is source-enforced: mismatched frames drop with disclosure
+  const src = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'src', 'studio', 'engine.js'), 'utf8');
+  assert.match(src, /framesDropped/, 'drop count disclosed');
+  assert.match(src, /dim\.width !== source\.width \|\| dim\.height !== source\.height/, 'browser viewport mismatch drops');
+  assert.match(src, /dim\.width !== state\.frameWidth \|\| dim\.height !== state\.frameHeight/, 'screen mid-recording resize drops');
+});

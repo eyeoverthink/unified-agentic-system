@@ -299,6 +299,59 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     parentId: body.parentId || null, notes: body.notes || '', actor: 'operator',
   }));
   add('POST', '/api/media/graphs/validate', ({ body }) => a.media.validateGraphSource(need(body.graph, 'graph required')));
+  add('POST', '/api/media/generate-image', ({ body }) => a.media.generateImage({
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, checkpoint: need(body.checkpoint, 'checkpoint required — inventory names come from /api/media/nodes; never substituted'),
+    width: body.width, height: body.height, steps: body.steps, cfg: body.cfg, seed: body.seed,
+    sampler: body.sampler, scheduler: body.scheduler, actor: 'operator',
+  }));
+  add('POST', '/api/media/generate-inpaint', ({ body }) => a.media.generateInpaint({
+    assetId: need(body.assetId, 'assetId required — inpainting repairs an existing asset, never creates from nothing'),
+    maskAssetId: need(body.maskAssetId, 'maskAssetId required — inpainting without a mask is img2img, honestly a different lane'),
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, checkpoint: need(body.checkpoint, 'checkpoint required — inventory names come from /api/media/nodes; never substituted'),
+    noiseMask: body.noiseMask, denoise: body.denoise, steps: body.steps, cfg: body.cfg, seed: body.seed,
+    sampler: body.sampler, scheduler: body.scheduler, actor: 'operator',
+  }));
+  add('POST', '/api/media/generate-img2img', ({ body }) => a.media.generateImg2Img({
+    assetId: need(body.assetId, 'assetId required — img2img creates from an existing asset, never from nothing'),
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, checkpoint: need(body.checkpoint, 'checkpoint required — inventory names come from /api/media/nodes; never substituted'),
+    denoise: body.denoise, steps: body.steps, cfg: body.cfg, seed: body.seed,
+    sampler: body.sampler, scheduler: body.scheduler, actor: 'operator',
+  }));
+  add('POST', '/api/media/generate-music', ({ body }) => a.media.generateMusic({
+    tags: need(body.tags, 'tags required — music without intent is meaningless'),
+    lyrics: body.lyrics, unet: body.unet, clip1: body.clip1, clip2: body.clip2, vae: body.vae,
+    seconds: body.seconds, bpm: body.bpm, keyscale: body.keyscale, timesignature: body.timesignature,
+    language: body.language, seed: body.seed, steps: body.steps, actor: 'operator',
+  }));
+  add('POST', '/api/media/generate-video', ({ body }) => a.media.generateVideo({
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, unet: body.unet, clip: body.clip, vae: body.vae,
+    width: body.width, height: body.height, frames: body.frames, fps: body.fps,
+    steps: body.steps, cfg: body.cfg, seed: body.seed, audioAssetId: body.audioAssetId, actor: 'operator',
+  }));
+  add('POST', '/api/media/generate-model3d', ({ body }) => a.media.generateModel3D({
+    assetId: need(body.assetId, 'assetId required — image-to-3D creates from an existing asset, never from nothing'),
+    checkpoint: body.checkpoint, resolution: body.resolution, octreeResolution: body.octreeResolution,
+    numChunks: body.numChunks, steps: body.steps, cfg: body.cfg, seed: body.seed, threshold: body.threshold, actor: 'operator',
+  }));
+  add('POST', '/api/media/generate-img2video', ({ body }) => a.media.generateImg2Video({
+    assetId: need(body.assetId, 'assetId required — image-to-video creates from an existing asset, never from nothing'),
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, unet: body.unet, clip: body.clip, vae: body.vae,
+    width: body.width, height: body.height, frames: body.frames, fps: body.fps,
+    steps: body.steps, cfg: body.cfg, seed: body.seed, audioAssetId: body.audioAssetId, actor: 'operator',
+  }));
+  add('POST', '/api/media/generate-flf-video', ({ body }) => a.media.generateFlfVideo({
+    startAssetId: need(body.startAssetId, 'startAssetId required — first-last-frame video composes two keyframes, never none'),
+    endAssetId: need(body.endAssetId, 'endAssetId required — first-last-frame video composes two keyframes, never one'),
+    prompt: need(body.prompt, 'prompt required — generation without intent is meaningless'),
+    negative: body.negative, unet: body.unet, clip: body.clip, vae: body.vae,
+    width: body.width, height: body.height, frames: body.frames, fps: body.fps,
+    steps: body.steps, cfg: body.cfg, seed: body.seed, audioAssetId: body.audioAssetId, actor: 'operator',
+  }));
 
   add('GET', '/api/media/jobs', () => a.media.listJobs({}));
   add('GET', '/api/media/jobs/:id', ({ params }) => {
@@ -355,6 +408,61 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     name: need(body.name, 'name required'), spec: body.spec || {}, datasetId: need(body.datasetId, 'datasetId required'), actor: 'operator',
   }));
   add('POST', '/api/training/jobs/:id/cancel', ({ params }) => a.training.cancel(params.id, { actor: 'operator' }));
+
+  // ---------- Model Command Center ----------
+  add('GET', '/api/model-center/capabilities', async () => a.modelCenter.capabilities());
+  add('GET', '/api/model-center/status', () => a.modelCenter.status());
+  add('GET', '/api/model-center/tailscale', () => a.modelCenter.tailscaleStatus());
+  add('POST', '/api/model-center/tailscale/probe', ({ body }) => a.modelCenter.probeTailscaleServices({ host: need(body.host, 'host required'), ports: body.ports, actor: 'operator' }));
+
+  add('GET', '/api/model-center/runtimes', () => a.llamaRuntimes.list({}));
+  add('POST', '/api/model-center/runtimes', async ({ body }) => a.llamaRuntimes.start({
+    weightId: body.weightId || null,
+    modelPath: body.modelPath || null,
+    alias: body.alias || null,
+    host: body.host || '127.0.0.1',
+    port: Number(body.port) || 0,
+    ctxSize: body.ctxSize,
+    gpuLayers: body.gpuLayers,
+    device: body.device || null,
+    threads: body.threads,
+    exposeTailnet: Boolean(body.exposeTailnet),
+    startupTimeoutMs: body.startupTimeoutMs,
+    actor: 'operator',
+  }));
+  add('POST', '/api/model-center/runtimes/:id/stop', async ({ params }) => a.llamaRuntimes.stop(params.id, { actor: 'operator' }));
+  add('POST', '/api/model-center/runtimes/:id/smoke', async ({ params, body }) => a.llamaRuntimes.smoke(params.id, { prompt: body.prompt }));
+  add('GET', '/api/model-center/runtimes/:id/log', ({ params, url }) => a.llamaRuntimes.logTail(params.id, { bytes: Number(url.searchParams.get('bytes')) || 8192 }));
+
+  add('GET', '/api/model-center/endpoints', () => a.modelCenter.listEndpoints({}));
+  add('POST', '/api/model-center/endpoints', async ({ body }) => a.modelCenter.registerEndpoint({ ...body, actor: 'operator' }));
+  add('POST', '/api/model-center/endpoints/:id/probe', async ({ params }) => a.modelCenter.probeEndpoint(params.id, { actor: 'operator' }));
+  add('POST', '/api/model-center/endpoints/:id/enabled', ({ params, body }) => a.modelCenter.setEndpointEnabled(params.id, Boolean(body.enabled), { actor: 'operator' }));
+  add('POST', '/api/model-center/endpoints/:id/model', ({ params, body }) => a.modelCenter.setEndpointModel(params.id, need(body.model, 'model required'), { actor: 'operator' }));
+  add('DELETE', '/api/model-center/endpoints/:id', ({ params }) => a.modelCenter.deleteEndpoint(params.id, { actor: 'operator' }));
+
+  add('GET', '/api/model-center/hf/search', async ({ url }) => a.modelCenter.searchHf({
+    query: need(url.searchParams.get('query'), 'query required'),
+    format: url.searchParams.get('format') || 'gguf',
+    limit: Number(url.searchParams.get('limit')) || 12,
+    tokenVaultId: url.searchParams.get('tokenVaultId') || null,
+  }));
+  add('GET', '/api/model-center/hf/files', async ({ url }) => a.modelCenter.hfFiles({
+    repo: need(url.searchParams.get('repo'), 'repo required'),
+    revision: url.searchParams.get('revision') || 'main',
+    tokenVaultId: url.searchParams.get('tokenVaultId') || null,
+  }));
+  add('POST', '/api/model-center/hf/download', async ({ body }) => a.modelCenter.downloadHf({
+    repo: need(body.repo, 'repo required'),
+    file: need(body.file, 'file required'),
+    revision: body.revision || 'main',
+    tokenVaultId: body.tokenVaultId || null,
+    actor: 'operator',
+  }));
+
+  add('GET', '/api/model-center/agents', () => a.modelCenter.listBoundAgents({}));
+  add('POST', '/api/model-center/agents', ({ body }) => a.modelCenter.createAgent({ ...body, actor: 'operator' }));
+  add('POST', '/api/model-center/crew', ({ body }) => a.modelCenter.createCrew({ ...body, actor: 'operator' }));
 
   // ---------- Feeds ----------
   add('GET', '/api/feeds/capabilities', () => ({
@@ -567,6 +675,21 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
     filePath: need(body.filePath, 'filePath required'),
   }));
 
+  // ---------- Simulation lane ----------
+  add('GET', '/api/simulation', () => ({ capabilities: a.simulation.capabilities() }));
+  add('POST', '/api/simulation/worlds', ({ body }) => a.simulation.createWorld({
+    gravity: body.gravity, restitution: body.restitution ?? 0.8, groundPlane: body.groundPlane ?? null, actor: 'operator',
+  }));
+  add('POST', '/api/simulation/bodies', ({ body }) => a.simulation.addBody({ ...body, actor: 'operator' }));
+  add('POST', '/api/simulation/step', ({ body }) => a.simulation.step({
+    worldId: need(body.worldId, 'worldId required'), dt: need(body.dt, 'dt required'), steps: body.steps, actor: 'operator',
+  }));
+  add('POST', '/api/simulation/state', ({ body }) => a.simulation.state({ worldId: need(body.worldId, 'worldId required') }));
+  add('POST', '/api/simulation/render', ({ body }) => a.simulation.renderState({ worldId: need(body.worldId, 'worldId required') }));
+  add('POST', '/api/simulation/export', ({ body }) => a.simulation.exportTrajectory({
+    worldId: need(body.worldId, 'worldId required'), dt: need(body.dt, 'dt required'), steps: need(body.steps, 'steps required'), actor: 'operator',
+  }));
+
   // ---------- Circuit design ----------
   add('GET', '/api/circuit', () => ({ capabilities: a.circuit.capabilities() }));
   add('POST', '/api/circuit/solve', ({ body }) => a.circuit.solve({
@@ -574,6 +697,37 @@ export function registerCoreRoutes({ add, agency, auth, HttpError, need, found, 
   }));
   add('POST', '/api/circuit/analyze', ({ body }) => a.circuit.analyze({
     netlist: need(body.netlist, 'netlist required'),
+  }));
+  add('POST', '/api/circuit/solve-ac', ({ body }) => a.circuit.solveAc({
+    netlist: need(body.netlist, 'netlist required'),
+    frequencies: need(body.frequencies, 'frequencies required'),
+    title: body.title, actor: 'operator',
+  }));
+  add('POST', '/api/circuit/solve-transient', ({ body }) => a.circuit.solveTransient({
+    netlist: need(body.netlist, 'netlist required'),
+    dt: need(body.dt, 'dt required'),
+    steps: need(body.steps, 'steps required'),
+    title: body.title, actor: 'operator',
+  }));
+  add('POST', '/api/circuit/analyze-ac', ({ body }) => a.circuit.analyzeAc({
+    netlist: need(body.netlist, 'netlist required'),
+    frequencies: need(body.frequencies, 'frequencies required'),
+  }));
+  add('POST', '/api/circuit/layout-schematic', ({ body }) => a.circuit.layoutSchematic({
+    schematic: need(body.schematic, 'schematic required'),
+  }));
+  add('POST', '/api/circuit/solve-schematic', ({ body }) => a.circuit.solveSchematic({
+    schematic: body.schematic, analysis: body.analysis || 'dc', frequencies: body.frequencies,
+    dt: body.dt, steps: body.steps, title: body.title, actor: 'operator',
+  }));
+  add('POST', '/api/circuit/solve-ssac', ({ body }) => a.circuit.solveSmallSignalAc({
+    netlist: need(body.netlist, 'netlist required'),
+    frequencies: need(body.frequencies, 'frequencies required'),
+    title: body.title, actor: 'operator',
+  }));
+  add('POST', '/api/circuit/analyze-ssac', ({ body }) => a.circuit.analyzeSmallSignalAc({
+    netlist: need(body.netlist, 'netlist required'),
+    frequencies: need(body.frequencies, 'frequencies required'),
   }));
 
   // ---------- Service hosting ----------

@@ -17,8 +17,8 @@
 // - Caps: 24 clips, 10 minutes total, 1920x1080 max — the compiler is not a farm.
 //
 // NOT built (visible in capabilities): effects/filters on clips beyond compositing,
-// keyframes, arbitrary multi-layer compositing, live preview scrubbing, fade types
-// other than 'fade'.
+// keyframes, arbitrary multi-layer compositing, live preview scrubbing. Transitions are
+// the validated xfade subset: fade/wipes/slides/dissolve/radial/pixelize.
 import fs from 'node:fs';
 import path from 'node:path';
 import { newId, nowIso } from '../core/util.js';
@@ -28,6 +28,10 @@ const MAX_CLIPS = 24;
 const MAX_DURATION_MS = 10 * 60 * 1000;
 const MAX_WIDTH = 1920;
 const MAX_HEIGHT = 1080;
+
+// ffmpeg xfade transition types this lane honestly supports — a documented subset of
+// what ffmpeg offers, validated strictly because the value enters a filter graph.
+export const TRANSITION_TYPES = ['fade', 'wipeleft', 'wiperight', 'wipeup', 'wipedown', 'slideleft', 'slideright', 'slideup', 'slidedown', 'dissolve', 'radial', 'pixelize'];
 
 function msToSec(ms) {
   return (ms / 1000).toFixed(3);
@@ -78,9 +82,9 @@ export class TimelineEngine {
 
   capabilities() {
     return {
-      model: 'main video track (free positioning, gaps auto-filled, per-clip speed ramps), PiP overlay track (positioned windows, stills or video), title track (drawtext with real fonts), audio track (mixed over video audio), fade transitions between contiguous main-track clips',
+      model: 'main video track (free positioning, gaps auto-filled, per-clip speed ramps), PiP overlay track (positioned windows, stills or video), title track (drawtext with real fonts), audio track (mixed over video audio), typed transitions (xfade subset — fade/wipes/slides/dissolve/radial/pixelize) between contiguous main-track clips',
       caps: { maxClips: MAX_CLIPS, maxDurationMs: MAX_DURATION_MS, maxWidth: MAX_WIDTH, maxHeight: MAX_HEIGHT },
-      honesty: 'Timeline compilation to real ffmpeg filter_complex — not a full NLE: now with PiP overlays, drawtext titles, and exact speed ramps (probe-verified zero-delta). Still honestly missing: effects/filters beyond compositing, keyframes, live preview scrubbing; fade is the only transition; overlay audio does not mix. Render provenance stores the exact argv and the compiler\u2019s duration math for independent checking.',
+      honesty: 'Timeline compilation to real ffmpeg filter_complex — not a full NLE: now with PiP overlays, drawtext titles, exact speed ramps (probe-verified zero-delta), and per-clip color correction (ffmpeg eq — brightness/contrast/saturation/gamma, pixel-proven). Still honestly missing: effects beyond eq grading, keyframes, live preview scrubbing; transitions are the documented xfade subset, not arbitrary keyframed effects; overlay audio does not mix. Render provenance stores the exact argv and the compiler\u2019s duration math for independent checking.',
     };
   }
 
@@ -107,10 +111,12 @@ export class TimelineEngine {
     const clips = this.store.all('SELECT * FROM timeline_clips WHERE timeline_id = ? ORDER BY track, position_ms ASC', id)
       .map((c) => ({
         id: c.id, track: c.track, trackIndex: c.track_index, assetRef: c.asset_ref,
-        inMs: c.in_ms, outMs: c.out_ms, positionMs: c.position_ms, transitionMs: c.transition_ms,
+        inMs: c.in_ms, outMs: c.out_ms, positionMs: c.position_ms, transitionMs: c.transition_ms, transitionType: c.transition_type || 'fade',
         volume: c.volume, speed: c.speed ?? 1,
         overlayX: c.overlay_x, overlayY: c.overlay_y,
         titleText: c.title_text, titleSize: c.title_size ?? 48, titleColor: c.title_color ?? 'white',
+        color: (c.color_brightness != null || c.color_contrast != null || c.color_saturation != null || c.color_gamma != null)
+          ? { brightness: c.color_brightness, contrast: c.color_contrast, saturation: c.color_saturation, gamma: c.color_gamma } : null,
       }));
     return { id: row.id, title: row.title, width: row.width, height: row.height, fps: row.fps, created: row.created, clips };
   }
@@ -128,7 +134,7 @@ export class TimelineEngine {
     return { deleted: tl.title };
   }
 
-  addClip(timelineId, { track = 'video', assetRef, inMs = 0, outMs = null, positionMs = 0, transitionMs = 0, volume = 1.0, speed = 1.0, overlayX = null, overlayY = null, titleText = null, titleSize = 48, titleColor = 'white', actor = 'operator' }) {
+  addClip(timelineId, { track = 'video', assetRef, inMs = 0, outMs = null, positionMs = 0, transitionMs = 0, transitionType = 'fade', volume = 1.0, speed = 1.0, overlayX = null, overlayY = null, titleText = null, titleSize = 48, titleColor = 'white', color = null, actor = 'operator' }) {
     const tl = this.getTimeline(timelineId);
     if (!tl) throw new Error('timeline not found');
     if (!['video', 'audio', 'overlay', 'title'].includes(track)) throw new Error('track must be video, audio, overlay, or title');
@@ -137,6 +143,20 @@ export class TimelineEngine {
     if (positionMs < 0 || inMs < 0) throw new Error('positions and in-points must be non-negative');
     if (outMs != null && outMs <= inMs) throw new Error('out-point must be after in-point');
     if (transitionMs < 0) throw new Error('transition must be non-negative');
+    if (!TRANSITION_TYPES.includes(transitionType)) throw new Error(`unknown transition type "${transitionType}" — honestly supported: ${TRANSITION_TYPES.join(', ')}`);
+    const colorKeys = color ? Object.keys(color) : [];
+    for (const k of colorKeys) if (!['brightness', 'contrast', 'saturation', 'gamma'].includes(k)) throw new Error(`unknown color correction key "${k}" — honestly supported: brightness, contrast, saturation, gamma`);
+    const colorRanges = { brightness: [-1, 1], contrast: [0, 4], saturation: [0, 4], gamma: [0.1, 10] };
+    const colorVals = {};
+    for (const [k, [lo, hi]] of Object.entries(colorRanges)) {
+      const v = color?.[k];
+      if (v == null) { colorVals[k] = null; continue; }
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new Error(`color ${k} must be a finite number in [${lo}, ${hi}] — beyond that is signal destruction, not grading`);
+      colorVals[k] = v;
+    }
+    if (colorVals.brightness != null || colorVals.contrast != null || colorVals.saturation != null || colorVals.gamma != null) {
+      if (track !== 'video') throw new Error('color correction applies to main-track video honestly — overlay/audio/title grading is not built');
+    }
     if (!(speed >= 0.25 && speed <= 4)) throw new Error('speed must be 0.25..4 — beyond that is honestly unintelligible playback, not editing');
     if (speed !== 1 && track !== 'video') throw new Error('speed ramps apply to main-track video clips honestly — overlay/title/audio speed is not built');
     if (track === 'overlay') {
@@ -156,8 +176,8 @@ export class TimelineEngine {
     if (track !== 'title') this.#resolveRef(assetRef);
     const id = newId('tlc');
     this.store.run(
-      'INSERT INTO timeline_clips (id, timeline_id, track, track_index, asset_ref, in_ms, out_ms, position_ms, transition_ms, volume, speed, overlay_x, overlay_y, title_text, title_size, title_color, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      id, timelineId, track, 0, String(assetRef ?? '(title)'), inMs, outMs, positionMs, transitionMs, volume, speed, overlayX, overlayY, titleText, titleSize, titleColor, nowIso(),
+      'INSERT INTO timeline_clips (id, timeline_id, track, track_index, asset_ref, in_ms, out_ms, position_ms, transition_ms, transition_type, volume, speed, overlay_x, overlay_y, title_text, title_size, title_color, color_brightness, color_contrast, color_saturation, color_gamma, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      id, timelineId, track, 0, String(assetRef ?? '(title)'), inMs, outMs, positionMs, transitionMs, transitionType, volume, speed, overlayX, overlayY, titleText, titleSize, titleColor, colorVals.brightness, colorVals.contrast, colorVals.saturation, colorVals.gamma, nowIso(),
     );
     return this.getTimeline(timelineId);
   }
@@ -218,7 +238,7 @@ export class TimelineEngine {
       // the rounding is recorded in provenance, never hidden
       const speed = clip.speed ?? 1;
       const durMs = Math.max(1, Math.round(srcDurMs / speed));
-      segs.push({ kind: 'clip', clip, src, inMs, outMs, srcDurMs, durMs, speed, positionMs: clip.positionMs, transitionMs: clip.transitionMs });
+      segs.push({ kind: 'clip', clip, src, inMs, outMs, srcDurMs, durMs, speed, positionMs: clip.positionMs, transitionMs: clip.transitionMs, transitionType: clip.transitionType || 'fade' });
     }
 
     // positions may not overlap — the video track is one stream of pictures
@@ -364,7 +384,18 @@ export class TimelineEngine {
         // speed ramps: video timestamps compressed by exact division, audio by chained atempo
         // (atempo accepts 0.5..2.0 per stage — chaining is the documented correct form)
         const vSpeed = speed !== 1 ? `setpts=PTS/${speed},` : '';
-        filters.push(`[${idx}:v]trim=start=${seekIn}:duration=${srcDur},setpts=PTS-STARTPTS,${vSpeed}scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black,fps=${FPS},format=yuv420p,setsar=1[${vtag}]`);
+        const cc = item.clip?.color;
+        let eqFrag = '';
+        if (cc) {
+          const parts = [];
+          if (cc.brightness != null) parts.push(`brightness=${cc.brightness}`);
+          if (cc.contrast != null) parts.push(`contrast=${cc.contrast}`);
+          if (cc.saturation != null) parts.push(`saturation=${cc.saturation}`);
+          if (cc.gamma != null) parts.push(`gamma=${cc.gamma}`);
+          // validated numeric-only at insertion time — no expression injection is possible by construction
+          if (parts.length) eqFrag = `eq=${parts.join(':')},`;
+        }
+        filters.push(`[${idx}:v]trim=start=${seekIn}:duration=${srcDur},setpts=PTS-STARTPTS,${vSpeed}scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black,${eqFrag}fps=${FPS},format=yuv420p,setsar=1[${vtag}]`);
         if (item.src.probe.audio) {
           const aSpeed = speed !== 1 ? `${atempoChain(speed)},` : '';
           filters.push(`[${idx}:a]atrim=start=${seekIn}:duration=${srcDur},asetpts=PTS-STARTPTS,${aSpeed}aresample=48000,aformat=channel_layouts=stereo[${atag}]`);
@@ -414,7 +445,9 @@ export class TimelineEngine {
         const vout = `xfv${xfCounter}`;
         const aout = `xfa${xfCounter}`;
         xfCounter++;
-        filters.push(`[${accV}][${vlabels[i].tag}]xfade=transition=fade:duration=${transSec}:offset=${offsetSec}[${vout}]`);
+        const ttype = prevItem.transitionType || 'fade';
+        if (!TRANSITION_TYPES.includes(ttype)) throw new Error(`transition type "${ttype}" is not in the honest allowlist — refusing to compile`);
+        filters.push(`[${accV}][${vlabels[i].tag}]xfade=transition=${ttype}:duration=${transSec}:offset=${offsetSec}[${vout}]`);
         filters.push(`[${accA}][${alabels[i].tag}]acrossfade=d=${transSec}[${aout}]`);
         accV = vout;
         accA = aout;

@@ -10,8 +10,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Store } from '../src/storage/db.js';
 import { WeightInventory, parseSafetensorsHeader, parseGgufHeader } from '../src/weights/inventory.js';
-import { DownloadManager, huggingFaceUrl } from '../src/weights/downloads.js';
+import { DownloadManager, huggingFaceUrl, urlForEvidence } from '../src/weights/downloads.js';
 import { TrainingEngine, validateTrainingSpec, TRAINING_BOUNDARY } from '../src/weights/training.js';
+import { fetchFollowingRedirects } from '../src/net/manual-redirects.js';
 
 function tmpdir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -181,11 +182,54 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
   fs.mkdirSync(path.join(ollamaDir, 'manifests-v2', 'ollama.com', 'eyeoverthink', 'customline'), { recursive: true });
   fs.writeFileSync(path.join(ollamaDir, 'manifests-v2', 'ollama.com', 'eyeoverthink', 'customline', '3b'), manifest);
 
+  // --- API-only custom registration fixture: no manifest-tree entry at all ---
+  const customBytes = makeGguf({ arch: 'customapi', name: 'custom-only' });
+  const customHash = createHash('sha256').update(customBytes).digest('hex');
+  fs.writeFileSync(path.join(ollamaDir, 'blobs', `sha256-${customHash}`), customBytes);
+  const customManifest = Buffer.from(JSON.stringify({
+    schemaVersion: 2,
+    layers: [
+      { mediaType: 'application/vnd.ollama.image.model', digest: `sha256:${customHash}`, size: customBytes.length },
+      { mediaType: 'application/vnd.ollama.image.template', digest: 'sha256:' + '2'.repeat(64), size: 10 },
+    ],
+  }), 'utf8');
+  const customManifestHash = createHash('sha256').update(customManifest).digest('hex');
+  fs.writeFileSync(path.join(ollamaDir, 'blobs', `sha256-${customManifestHash}`), customManifest);
+
   // --- fixture download server ---
   const payload = Buffer.concat([Buffer.from('weight-bytes-'), crypto_random(64 * 1024)]);
   const payloadHash = createHash('sha256').update(payload).digest('hex');
+  let redirectTargetAuth = 'not-requested';
+  const redirectTarget = http.createServer((req, res) => {
+    redirectTargetAuth = req.headers.authorization || null;
+    res.writeHead(200, { 'content-length': payload.length });
+    res.end(payload);
+  });
+  await new Promise((r) => redirectTarget.listen(0, '127.0.0.1', r));
+  const redirectTargetPort = redirectTarget.address().port;
   const server = http.createServer((req, res) => {
-    if (req.url === '/weights/good.bin') {
+    if (req.url === '/api/tags') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        models: [
+          {
+            name: 'custom-only:latest', digest: customManifestHash, size: customBytes.length,
+            details: { family: 'customfam', parameter_size: '0.1B', quantization_level: 'Q4_K_M' },
+          },
+          {
+            name: 'testmodel:latest', digest: '1'.repeat(64), size: blobBytes.length,
+            details: { family: 'fixturefam', parameter_size: '0.1B', quantization_level: 'Q4_K_M' },
+          },
+          {
+            name: 'unresolved:latest', digest: '3'.repeat(64), size: 12345,
+            details: { family: 'missingfam', parameter_size: '0.1B', quantization_level: 'Q4_K_M' },
+          },
+        ],
+      }));
+    } else if (req.url === '/weights/cross-redirect.bin') {
+      res.writeHead(302, { location: `http://127.0.0.1:${redirectTargetPort}/weights/good.bin` });
+      res.end();
+    } else if (req.url === '/weights/good.bin') {
       res.writeHead(200, { 'content-length': payload.length });
       res.end(payload);
     } else if (req.url === '/weights/slow.bin') {
@@ -220,6 +264,30 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
     assert.ok(tags.includes('testmodel:latest'), `expected testmodel:latest in ${tags}`);
     assert.ok(tags.includes('eyeoverthink/customline:3b'), `expected namespaced tag in ${tags}`);
 
+    // --- API-first scan: custom-created registrations are canonical API truth even without a tree entry ---
+    assert.equal(fs.existsSync(path.join(ollamaDir, 'manifests-v2', 'ollama.com', 'library', 'custom-only', 'latest')), false);
+    const invApi = new WeightInventory({ store, home, ollama: { url: base, modelsDir: ollamaDir } });
+    const apiScan = await invApi.scanOllama();
+    assert.equal(apiScan.reachable, true);
+    assert.equal(apiScan.served, 3);
+    assert.equal(apiScan.apiResolved, 1);
+    assert.equal(apiScan.treeResolved, 2);
+    assert.equal(apiScan.onDisk, 2);
+    assert.deepEqual(apiScan.tags.sort(), ['custom-only:latest', 'testmodel:latest', 'unresolved:latest']);
+    assert.deepEqual(apiScan.missingTags, ['unresolved:latest']);
+    const rowsAfterApi = invApi.list({ source: 'ollama' });
+    assert.equal(rowsAfterApi.length, 2);
+    const customRow = rowsAfterApi.find((r) => r.sha256 === customHash);
+    assert.ok(customRow, 'API-only custom model blob was not inventoried');
+    assert.equal(customRow.ollama_tag, 'custom-only:latest');
+    assert.equal(customRow.arch.architecture, 'customapi');
+    assert.equal(customRow.arch.servedFamily, 'customfam');
+    assert.equal(customRow.meta.resolution, 'api-digest-blob');
+    const representedTags = rowsAfterApi.flatMap((r) => [r.ollama_tag, ...(r.meta.aliases || [])]);
+    for (const tag of ['custom-only:latest', 'testmodel:latest', 'eyeoverthink/customline:3b']) {
+      assert.ok(representedTags.includes(tag), `expected ${tag} represented in inventory aliases`);
+    }
+
     // --- downloads: verified success ---
     const dl = new DownloadManager({ store, destDir: dlDir });
     const good = await dl.start({ url: `${base}/weights/good.bin`, sha256: payloadHash });
@@ -230,6 +298,17 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
     assert.equal(goodRow.sha256_actual, payloadHash);
     assert.ok(fs.existsSync(goodRow.dest_path));
     assert.equal(createHash('sha256').update(fs.readFileSync(goodRow.dest_path)).digest('hex'), payloadHash);
+
+    // --- redirects are followed hop-by-hop; bearer credentials never cross origins ---
+    const redirected = await dl.start({
+      url: `${base}/weights/cross-redirect.bin`,
+      destPath: `${dlDir}/redirected.bin`,
+      sha256: payloadHash,
+      headers: { authorization: 'Bearer redirect-secret' },
+    });
+    await waitFor(() => dl.get(redirected.id).status === 'completed', 8000);
+    assert.equal(createHash('sha256').update(fs.readFileSync(`${dlDir}/redirected.bin`)).digest('hex'), payloadHash);
+    assert.equal(redirectTargetAuth, null, 'cross-origin redirect target must not receive the original bearer token');
 
     // --- integrity failure: mismatched expected hash fails and removes bytes ---
     const bad = await dl.start({ url: `${base}/weights/good.bin`, destPath: `${dlDir}/corrupt-check.bin`, sha256: 'f'.repeat(64) });
@@ -243,23 +322,57 @@ test('RUB-WEIGHTS-02: ollama manifest resolution, download lifecycle with integr
     await waitFor(() => dl.get(missing.id).status === 'failed', 8000);
     assert.match(dl.get(missing.id).error, /HTTP 404/);
 
-    // --- cancellation ---
+    // --- bounded queueing + cancellation ---
     const slow = await dl.start({ url: `${base}/weights/slow.bin`, destPath: `${dlDir}/slow.bin` });
-    await waitFor(() => dl.get(slow.id).status === 'running');
+    const slow2 = await dl.start({ url: `${base}/weights/slow.bin`, destPath: `${dlDir}/slow-2.bin` });
+    await waitFor(() => dl.get(slow.id).status === 'running' && dl.get(slow2.id).status === 'running', 8000);
+    const queued = await dl.start({ url: `${base}/weights/good.bin`, destPath: `${dlDir}/queued.bin`, sha256: payloadHash });
+    assert.equal(dl.get(queued.id).status, 'queued', 'third download must wait behind the two active slots');
+    assert.equal(dl.get(queued.id).active, false);
+    const queuedCancel = dl.cancel(queued.id);
+    assert.equal(queuedCancel.queued, true);
+    assert.equal(dl.get(queued.id).status, 'cancelled');
     dl.cancel(slow.id);
-    const cancelled = await waitFor(() => ['cancelled', 'failed'].includes(dl.get(slow.id).status), 8000);
-    assert.ok(cancelled, 'slow download never cancelled');
+    dl.cancel(slow2.id);
+    const cancelled = await waitFor(() => ['cancelled', 'failed'].includes(dl.get(slow.id).status) && ['cancelled', 'failed'].includes(dl.get(slow2.id).status), 8000);
+    assert.ok(cancelled, 'slow downloads never cancelled');
     assert.equal(fs.existsSync(`${dl.get(slow.id).dest_path}.part`), false, 'partial bytes must be cleaned up');
+    assert.equal(fs.existsSync(`${dl.get(slow2.id).dest_path}.part`), false, 'partial bytes must be cleaned up');
 
     // --- url validation ---
     assert.throws(() => huggingFaceUrl('not-a-repo', 'x.bin'), /org\/name/);
     assert.equal(huggingFaceUrl('unsloth/llama-3-8b', 'model.safetensors', 'main'),
       'https://huggingface.co/unsloth/llama-3-8b/resolve/main/model.safetensors');
     await assert.rejects(() => dl.start({ url: 'file:///etc/passwd' }), /http\/https/);
+    assert.equal(
+      urlForEvidence('https://user:pass@models.example:8443/file.bin?token=secret#frag'),
+      'https://models.example:8443/file.bin',
+      'persistent download evidence must not retain URL credentials, tokens, or fragments',
+    );
+    const downgradeCalls = [];
+    await assert.rejects(
+      () => fetchFollowingRedirects('https://models.example/file.bin', {
+        fetchImpl: async (url) => {
+          downgradeCalls.push(String(url));
+          return new Response(null, { status: 302, headers: { location: 'http://models.example/file.bin' } });
+        },
+      }),
+      /downgrade/,
+    );
+    assert.deepEqual(downgradeCalls, ['https://models.example/file.bin'], 'an https→http downgrade target must never be connected');
+
+    // --- interrupted rows from a dead process fail closed instead of haunting the queue ---
+    const staleNow = new Date().toISOString();
+    store.run("INSERT INTO download_jobs (id, url, dest_path, status, bytes_total, bytes_done, actor, created, updated) VALUES ('stale-running', 'http://127.0.0.1/x', ?, 'running', NULL, 0, 'test', ?, ?)", `${dlDir}/stale.bin`, staleNow, staleNow);
+    const recovered = new DownloadManager({ store, destDir: dlDir });
+    assert.equal(recovered.get('stale-running').status, 'failed');
+    assert.match(recovered.get('stale-running').error, /process restart/);
   } finally {
     store.close();
     server.closeAllConnections?.();
+    redirectTarget.closeAllConnections?.();
     await new Promise((r) => server.close(r));
+    await new Promise((r) => redirectTarget.close(r));
     cleanup(home, ollamaDir, dlDir);
   }
 });

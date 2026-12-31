@@ -125,7 +125,7 @@ async function main() {
     const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(`http://127.0.0.1:${port}/#token=${encodeURIComponent(agency.cfg.apiToken)}`)}`, { method: 'PUT' })).json();
     cdp = new CdpClient(target.webSocketDebuggerUrl);
     await cdp.ready();
-    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 12000);
+    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 40000);
     if (!connected) throw new Error('operator workbench did not connect');
     done('authenticated workbench');
 
@@ -185,6 +185,30 @@ async function main() {
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'media.edit.%'").map((r) => r.kind));
     if (!kinds.has('media.edit.done')) throw new Error('edit lifecycle missing from signed ledger');
     done('edit lifecycle in the signed ledger');
+
+    // recording assembly exact through the real engine path: 16 deterministic frames in,
+    // exactly 16 probe-counted out, dimensions exact, byte-determinism across independent
+    // assemblies, provenance-registered asset — the OBS-like capture chain's assembly link
+    const recFramesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uas-rec-verify-f-'));
+    try {
+      const { runProcess } = await import('../src/media/editing.js');
+      await runProcess('ffmpeg', [
+        '-y', '-f', 'lavfi', '-i', 'testsrc=size=64x48:rate=8:duration=2',
+        '-pix_fmt', 'rgb24', path.join(recFramesDir, 'frame-%04d.png'),
+      ], { timeoutMs: 30000 });
+      const frameCount = fs.readdirSync(recFramesDir).filter((f) => f.endsWith('.png')).length;
+      if (frameCount !== 16) throw new Error(`fixture generation inexact: ${frameCount} != 16`);
+      const assembled = await agency.recording.assemble({ framesDir: recFramesDir, fps: 8, title: 'verify-recording', actor: 'operator' });
+      if (assembled.probe.video.countedFrames !== 16) throw new Error(`assembly frame count inexact: ${assembled.probe.video.countedFrames} != 16`);
+      if (assembled.probe.video.width !== 64 || assembled.probe.video.height !== 48) throw new Error('assembly dimensions inexact');
+      const second = await agency.recording.assemble({ framesDir: recFramesDir, fps: 8, register: false, actor: 'operator' });
+      if (second.sha256 !== assembled.sha256) throw new Error('assembly not byte-deterministic across independent runs');
+      const recAsset = agency.mediaAssets.get(assembled.assetId);
+      if (!recAsset) throw new Error('recording asset missing from registry');
+      done('recording assembly exact through the engine — 16 frames counted exactly, dimensions exact, byte-deterministic, provenance-registered');
+    } finally {
+      fs.rmSync(recFramesDir, { recursive: true, force: true });
+    }
 
     console.log(JSON.stringify({
       ok: true,

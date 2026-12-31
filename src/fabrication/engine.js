@@ -3,7 +3,7 @@
 // binary STL files and registered as creations — one registry, one export path.
 import fs from 'node:fs';
 import path from 'node:path';
-import { analyzeMeshBuffer, parseStl, parseObj, objToTriangles, analyzeMesh } from './mesh.js';
+import { analyzeMeshBuffer, parseStl, parseObj, objToTriangles, analyzeMesh, massProperties } from './mesh.js';
 import { sliceToGcode } from './slicer.js';
 import { buildPart, writeBinaryStl } from './generate.js';
 import { analyzeGcode } from './gcode.js';
@@ -30,7 +30,7 @@ export class FabricationEngine {
    * Generate a parametric part: spec-validated primitives composed into a real binary STL,
    * analyzed against analytic expectations, optionally registered as a creation.
    */
-  generate({ spec, title = null, register = true, actor = 'operator' }) {
+  generate({ spec, title = null, register = true, actor = 'operator', density = 1 }) {
     if (!Array.isArray(spec)) throw new Error('spec must be an array of { primitive, params, at? }');
     if (spec.length > 64) throw new Error('spec too large — 64 pieces max (this is a parts generator, not a CAD kernel)');
     const triangles = buildPart(spec);
@@ -38,6 +38,10 @@ export class FabricationEngine {
     const buf = writeBinaryStl(triangles, { name: 'uas-parametric' });
     // analyze the real output — the analysis is of the written artifact, not the spec
     const analysis = analyzeMesh(triangles);
+    if (analysis.massProperties && Number(density) !== 1) {
+      // density rescaling is exact linear scaling of mass and inertia; geometry unchanged
+      analysis.massProperties = massProperties(triangles, { density });
+    }
     const id = newId('fab');
     const safeTitle = (title || `part-${id.slice(-6)}`).replace(/[^\w\s.-]+/g, '').slice(0, 80);
     const filePath = path.join(this.dir, `${safeTitle.replace(/\s+/g, '-')}-${id.slice(-6)}.stl`);
@@ -58,7 +62,7 @@ export class FabricationEngine {
     return {
       id, title: safeTitle, filePath, bytes: buf.length, triangles: triangles.length,
       analysis, creation,
-      boundary: 'parametric primitives only — no booleans, sweeps, sketches, or constraints; not a CAD kernel',
+      boundary: 'parametric primitives + exact profile extrusion/revolution + exact box booleans (cell decomposition since milestone 63; curved-mesh booleans remain the frontier) — no constraints; a CAD kernel seed, not a full kernel',
     };
   }
 
@@ -117,7 +121,7 @@ export class FabricationEngine {
    * Exact contracts: layer count is z-range / layerHeight; extrusion is volume
    * conservation; output is byte-deterministic. Open loops are reported honestly.
    */
-  slice({ filePath, layerHeight = 0.2, infillSpacing = 0, nozzleTemp = 205, bedTemp = 60, printSpeed = 40, title = null, register = true, actor = 'operator' } = {}) {
+  slice({ filePath, layerHeight = 0.2, infillSpacing = 0, supportSpacing = 0, supportAngleDeg = 45, nozzleTemp = 205, bedTemp = 60, printSpeed = 40, title = null, register = true, actor = 'operator' } = {}) {
     const abs = path.resolve(filePath);
     if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`file not found: ${filePath}`);
     const stat = fs.statSync(abs);
@@ -130,9 +134,12 @@ export class FabricationEngine {
     const parsed = ext === '.stl' ? parseStl(buf) : objToTriangles(parseObj(buf));
     if (parsed.triangles.length > 200_000) throw new Error(`mesh too large to slice honestly (${parsed.triangles.length} triangles) — cap 200k`);
     if (infillSpacing > 0 && infillSpacing < 0.5) throw new Error('infillSpacing below 0.5mm is denser than the nozzle — refuse dishonest geometry');
+    if (supportSpacing < 0 || supportSpacing > 20) throw new Error('supportSpacing must be 0..20 mm (0 = no supports)');
+    if (supportSpacing > 0 && supportSpacing < 0.5) throw new Error('supportSpacing below 0.5mm is denser than the nozzle — refuse dishonest geometry');
+    if (!(supportAngleDeg > 0 && supportAngleDeg < 90)) throw new Error('supportAngleDeg must be in (0, 90) degrees from vertical');
 
     const started = Date.now();
-    const result = sliceToGcode(parsed.triangles, { layerHeight, infillSpacing, nozzleTemp, bedTemp, printSpeed });
+    const result = sliceToGcode(parsed.triangles, { layerHeight, infillSpacing, supportSpacing, supportAngleDeg, nozzleTemp, bedTemp, printSpeed });
     const id = newId('slice');
     const safeTitle = (title || `slice-${path.basename(abs, ext)}`).replace(/[^\w\s.-]+/g, '').slice(0, 80);
     const outPath = path.join(this.dir, `${safeTitle.replace(/\s+/g, '-')}-${id.slice(-6)}.gcode`);
@@ -151,16 +158,16 @@ export class FabricationEngine {
     return {
       id, title: safeTitle, filePath: outPath, bytes: result.gcode.length, creation,
       stats: result.stats,
-      boundary: 'planar slicing with perimeters + alternating scanline infill — no supports, no retraction tuning, no brim/raft, no adaptive layers, no mesh repair; manifold input assumed, open loops are reported not hidden',
+      boundary: 'planar slicing with perimeters + alternating scanline infill + exact grid-column supports — no retraction tuning, no brim/raft, no adaptive layers, no mesh repair; manifold input assumed, open loops are reported not hidden',
     };
   }
 
   capabilities() {
     return {
-      primitives: ['box', 'cylinder', 'cone', 'sphere'],
+      primitives: ['box', 'cylinder', 'cone', 'sphere', 'extrude', 'revolve', 'boolean'],
       analyzable: ['.stl', '.obj', '.gcode'],
       recognizedOnly: ['.3mf', '.step', '.stp', '.amf', '.dxf', '.kicad_pcb', '.kicad_sch', '.brd', '.gerber'],
-      boundary: 'mesh analysis + parametric generation + G-code statistics + planar slicing (perimeters + alternating scanline infill, deterministic byte-identical output, exact extrusion math). NOT a full slicer: no supports, retraction tuning, brim/raft, adaptive layers, or mesh repair. NOT a CAD kernel (no booleans/sketches/constraints). circuit design is the circuit lane (linear DC MNA solver) — no PCB layout or nonlinear elements anywhere',
+      boundary: 'mesh analysis + parametric generation + G-code statistics + planar slicing (perimeters + alternating scanline infill + exact grid-column supports, deterministic byte-identical output, exact extrusion math). NOT a full slicer: no retraction tuning, brim/raft, adaptive layers, or mesh repair. NOT a full CAD kernel (box booleans exact since milestone 63 — curved-mesh booleans, sketches and constraints remain open). circuit design is the circuit lane — no PCB layout in fabrication',
     };
   }
 }

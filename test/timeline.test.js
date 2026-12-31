@@ -249,3 +249,130 @@ test('RUB-TIMELINE-05: speed ramps — compiler math probe-verified zero-delta i
     await cleanup();
   }
 });
+
+function grabPixel(file, t, x, y, W = 320, H = 240, tmpDir) {
+  const f = path.join(tmpDir, `pxy-${t}-${x}-${y}.raw`);
+  execFileSync('ffmpeg', ['-y', '-ss', String(t), '-i', file, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', f], { stdio: 'pipe' });
+  const buf = fs.readFileSync(f);
+  const off = (Math.floor(y) * W + Math.floor(x)) * 3;
+  return { r: buf[off], g: buf[off + 1], b: buf[off + 2] };
+}
+
+test('RUB-TIMELINE-06: transition types — wipeleft geometry pixel-exact vs fade uniformness; type in argv provenance; unknown types refuse with the allowlist', async () => {
+  const { timeline, fx, home, cleanup } = fixture();
+  try {
+    const { red, blue } = colorFixture(fx);
+
+    // wipeleft: at mid-transition the RIGHT half carries incoming blue, LEFT pure red —
+    // measured independently at quarter positions, not assumed
+    const tw = timeline.createTimeline({ title: 'wipe check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tw.id, { track: 'video', assetRef: red, positionMs: 0, transitionMs: 500, transitionType: 'wipeleft' });
+    timeline.addClip(tw.id, { track: 'video', assetRef: blue, positionMs: 2000 });
+    const wipeResult = await timeline.render(tw.id, {});
+    assert.ok(wipeResult.argv.join(' ').includes('xfade=transition=wipeleft'), 'argv provenance carries the exact transition type');
+    // transition window [1.5,2.0); mid at 1.75
+    const leftQ = grabPixel(wipeResult.file, 1.75, 80, 120, 320, 240, home);
+    assert.ok(leftQ.r > 200 && leftQ.b < 60, `wipeleft mid-transition left quarter pure red (outgoing not yet wiped): ${JSON.stringify(leftQ)}`);
+    const rightQ = grabPixel(wipeResult.file, 1.75, 240, 120, 320, 240, home);
+    assert.ok(rightQ.b > 200 && rightQ.r < 60, `wipeleft mid-transition right three-quarter pure blue (incoming already wiped in): ${JSON.stringify(rightQ)}`);
+
+    // fade same layout: mid-transition is a blend at BOTH quarter positions — no geometry
+    const tf = timeline.createTimeline({ title: 'fade check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tf.id, { track: 'video', assetRef: red, positionMs: 0, transitionMs: 500, transitionType: 'fade' });
+    timeline.addClip(tf.id, { track: 'video', assetRef: blue, positionMs: 2000 });
+    const fadeResult = await timeline.render(tf.id, {});
+    const fadeL = grabPixel(fadeResult.file, 1.75, 80, 120, 320, 240, home);
+    const fadeR = grabPixel(fadeResult.file, 1.75, 240, 120, 320, 240, home);
+    assert.ok(fadeL.r > 60 && fadeL.b > 60, `fade mid blends at left quarter: ${JSON.stringify(fadeL)}`);
+    assert.ok(fadeR.r > 60 && fadeR.b > 60, `fade mid blends at right quarter too — uniform, no wipe geometry: ${JSON.stringify(fadeR)}`);
+
+    // independence: wipe vs fade mid-frames differ byte-wise at the quarter positions,
+    // but post-transition frames are the same content
+    const wipePost = grabPixel(wipeResult.file, 2.2, 160, 120, 320, 240, home);
+    const fadePost = grabPixel(fadeResult.file, 2.2, 160, 120, 320, 240, home);
+    assert.ok(wipePost.b > 200 && fadePost.b > 200, 'post-transition both pure blue — transitions differ in shape, not destination');
+
+    // dissolve and radial compile and render through the same chain — type reaches ffmpeg
+    for (const type of ['dissolve', 'radial', 'slideleft', 'pixelize']) {
+      const tx = timeline.createTimeline({ title: `${type} check`, width: 320, height: 240, fps: 30 });
+      timeline.addClip(tx.id, { track: 'video', assetRef: red, positionMs: 0, transitionMs: 500, transitionType: type });
+      timeline.addClip(tx.id, { track: 'video', assetRef: blue, positionMs: 2000 });
+      const rx = await timeline.render(tx.id, {});
+      assert.ok(rx.argv.join(' ').includes(`xfade=transition=${type}`), `${type} reaches the filter graph`);
+      const post = grabPixel(rx.file, 2.2, 160, 120, 320, 240, home);
+      assert.ok(post.b > 200, `${type} resolves to incoming clip post-transition`);
+    }
+
+    // unknown types refuse at add time with the honest allowlist
+    const t3 = timeline.createTimeline({ title: 'refusal check', width: 320, height: 240, fps: 30 });
+    assert.throws(
+      () => timeline.addClip(t3.id, { track: 'video', assetRef: red, positionMs: 0, transitionMs: 500, transitionType: 'holographic' }),
+      /unknown transition type/,
+      'unknown transition type refuses with the allowlist named',
+    );
+    // filter-graph injection is impossible by construction: allowlist-only validation
+    assert.throws(
+      () => timeline.addClip(t3.id, { track: 'video', assetRef: red, positionMs: 0, transitionMs: 500, transitionType: 'fade:duration=99[x];movie=' }),
+      /unknown transition type/,
+      'injection-shaped input refuses — allowlist validation is the injection defense',
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test('RUB-TIMELINE-07: color correction — saturation=0 pixel-proven grayscale, brightness direction exact, eq in argv provenance, out-of-range refuses honestly', async () => {
+  const { timeline, fx, home, cleanup } = fixture();
+  try {
+    const { red, blue } = colorFixture(fx);
+
+    // saturation=0: pure red source must render gray — r/g/b collapse within tolerance.
+    // This is exact per-pixel arithmetic, not a visual impression.
+    const tg = timeline.createTimeline({ title: 'gray check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tg.id, { track: 'video', assetRef: red, positionMs: 0, color: { saturation: 0 } });
+    const grayResult = await timeline.render(tg.id, {});
+    assert.ok(grayResult.argv.join(' ').includes('eq=saturation=0'), 'exact eq fragment in argv provenance');
+    const gp = grabCenterPixel(grayResult.file, 0.5, 320, 240, home);
+    assert.ok(Math.abs(gp.r - gp.g) < 12 && Math.abs(gp.g - gp.b) < 12, `saturation=0 must render gray (r/g/b collapse): ${JSON.stringify(gp)}`);
+    assert.ok(gp.r > 30 && gp.r < 150, `gray level in the red-luma region, not black/white noise: ${JSON.stringify(gp)}`);
+
+    // brightness direction exact: same red clip, +0.4 vs -0.4 — brightened pixel luma
+    // strictly exceeds, darkened strictly below the ungraded reference
+    const tref = timeline.createTimeline({ title: 'ref check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tref.id, { track: 'video', assetRef: red, positionMs: 0 });
+    const refResult = await timeline.render(tref.id, {});
+    const refPx = grabCenterPixel(refResult.file, 0.5, 320, 240, home);
+
+    const tb = timeline.createTimeline({ title: 'bright check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tb.id, { track: 'video', assetRef: red, positionMs: 0, color: { brightness: 0.4 } });
+    const brightPx = grabCenterPixel((await timeline.render(tb.id, {})).file, 0.5, 320, 240, home);
+
+    const td = timeline.createTimeline({ title: 'dark check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(td.id, { track: 'video', assetRef: red, positionMs: 0, color: { brightness: -0.4 } });
+    const darkPx = grabCenterPixel((await timeline.render(td.id, {})).file, 0.5, 320, 240, home);
+
+    const luma = (p) => 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+    assert.ok(luma(brightPx) > luma(refPx) + 20, `brightened luma ${luma(brightPx).toFixed(1)} must exceed reference ${luma(refPx).toFixed(1)} — direction exact`);
+    assert.ok(luma(darkPx) < luma(refPx) - 20, `darkened luma ${luma(darkPx).toFixed(1)} must fall below reference ${luma(refPx).toFixed(1)} — direction exact`);
+
+    // correction composes with the rest of the chain — grading + transition in one graph
+    const tc = timeline.createTimeline({ title: 'compose check', width: 320, height: 240, fps: 30 });
+    timeline.addClip(tc.id, { track: 'video', assetRef: red, positionMs: 0, transitionMs: 400, transitionType: 'wipeleft', color: { saturation: 0 } });
+    timeline.addClip(tc.id, { track: 'video', assetRef: blue, positionMs: 2000 });
+    const compResult = await timeline.render(tc.id, {});
+    const argvText = compResult.argv.join(' ');
+    assert.ok(argvText.includes('eq=saturation=0') && argvText.includes('xfade=transition=wipeleft'), 'grading and typed transition in one graph');
+    const preTrans = grabCenterPixel(compResult.file, 0.5, 320, 240, home);
+    assert.ok(Math.abs(preTrans.r - preTrans.g) < 12 && Math.abs(preTrans.g - preTrans.b) < 12, `graded clip gray even inside a transition graph: ${JSON.stringify(preTrans)}`);
+
+    // honest refusals — out-of-range, unknown key, wrong track, injection-shaped input
+    const t4 = timeline.createTimeline({ title: 'refusals', width: 320, height: 240, fps: 30 });
+    assert.throws(() => timeline.addClip(t4.id, { track: 'video', assetRef: red, positionMs: 0, color: { brightness: 2 } }), /brightness must be a finite number in \[-1, 1\]/);
+    assert.throws(() => timeline.addClip(t4.id, { track: 'video', assetRef: red, positionMs: 0, color: { saturation: 99 } }), /saturation must be a finite number in \[0, 4\]/);
+    assert.throws(() => timeline.addClip(t4.id, { track: 'video', assetRef: red, positionMs: 0, color: { hue: 1 } }), /unknown color correction key "hue"/);
+    assert.throws(() => timeline.addClip(t4.id, { track: 'video', assetRef: red, positionMs: 0, color: { brightness: '0.5,evil' } }), /finite number/);
+    assert.throws(() => timeline.addClip(t4.id, { track: 'audio', assetRef: red, positionMs: 0, color: { brightness: 0.5 } }), /main-track video honestly/);
+  } finally {
+    await cleanup();
+  }
+});

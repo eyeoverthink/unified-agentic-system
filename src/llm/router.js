@@ -109,7 +109,7 @@ export class CircuitBreaker {
 const HIGH_STAKES = /\b(identity|memory|repair|protocol|chain|continuity|security|delete|payment|legal|medical|private key|credential)\b/i;
 
 export class ModelRouter {
-  constructor(cfg = {}, { edgeHub = null, tracer = null, bus = null, store = null, membrane = null } = {}) {
+  constructor(cfg = {}, { edgeHub = null, tracer = null, bus = null, store = null, membrane = null, vault = null } = {}) {
     this.cfg = {
       ollama: { url: 'http://127.0.0.1:11434', numCtx: 8192, keepAlive: '10m', timeoutMs: 240000 },
       openaiCompat: { url: '', apiKey: '', models: [] },
@@ -124,6 +124,7 @@ export class ModelRouter {
     this.bus = bus;
     this.store = store;
     this.membrane = membrane;
+    this.vault = vault;
 
     this.ollama = new OllamaProvider(this.cfg.ollama || {});
     this.openai = new OpenAICompatProvider(this.cfg.openaiCompat || {});
@@ -175,6 +176,116 @@ export class ModelRouter {
     return b;
   }
 
+  #resolveApiKey(apiKeyRef) {
+    if (!apiKeyRef || !this.vault?.get) return '';
+    try {
+      const secret = this.vault.get(apiKeyRef)?.secret;
+      if (typeof secret === 'string') return secret;
+      if (secret && typeof secret === 'object') return secret.apiKey || secret.token || secret.key || secret.secret || '';
+    } catch { /* locked/missing vault entries fail closed through provider authentication */ }
+    return '';
+  }
+
+  #redactedConfig(config = {}) {
+    const out = { ...config };
+    if ('apiKey' in out) {
+      delete out.apiKey;
+      out.apiKeyConfigured = true;
+    }
+    if ('provider' in out) delete out.provider;
+    return out;
+  }
+
+  #instantiateProfile({ id, driver, endpoint, apiKeyRef = null, config = {}, endpoints = [] }) {
+    if (config.provider) {
+      this.profileProviders.set(id, config.provider);
+      return config.provider;
+    }
+    if (driver === 'edge') return null;
+    const spec = DRIVER_SPECS[driver];
+    const apiKey = config.apiKey || this.#resolveApiKey(apiKeyRef);
+    const p = createProviderDriver(driver, {
+      name: `profile:${id}`,
+      driver,
+      url: endpoint,
+      endpoint,
+      apiKey,
+      model: config.model || spec?.defaultModel,
+      models: config.models || (config.model ? [config.model] : endpoints.map((e) => e.model).filter(Boolean)),
+      remote: config.remote !== undefined ? Boolean(config.remote) : (endpoint ? !isLocalEndpoint(endpoint) : spec?.remote),
+      transport: config.transport,
+      forbidRedirects: Boolean(config.forbidRedirects),
+    });
+    this.profileProviders.set(id, p);
+    return p;
+  }
+
+  #sealProfileKey(id, apiKey, endpoint = null, refOverride = null) {
+    if (!apiKey || !this.vault?.set) return null;
+    const ref = refOverride || `llm-prof-${String(id).replace(/[^A-Za-z0-9_-]/g, '_')}`;
+    this.vault.set({
+      id: ref,
+      source: 'llm-profile',
+      kind: 'api_key',
+      label: `LLM profile ${id}`,
+      origin: endpoint || null,
+      secret: apiKey,
+      meta: { profileId: id, neverDisplay: true },
+    });
+    return ref;
+  }
+
+  /** Move pre-hardening plaintext config.apiKey rows into the vault, then redact the row. */
+  #migrateLegacyProfileSecret(row, config) {
+    if (!config?.apiKey || !this.store || !this.vault?.set) return { apiKeyRef: row.api_key_ref, config };
+    try {
+      const ref = this.#sealProfileKey(row.id, config.apiKey, row.endpoint, row.api_key_ref || null);
+      const redacted = this.#redactedConfig(config);
+      redacted.apiKeyConfigured = true;
+      this.store.run('UPDATE llm_profiles SET api_key_ref = ?, config_json = ?, updated = ? WHERE id = ?', ref, JSON.stringify(redacted), nowIso(), row.id);
+      return { apiKeyRef: ref, config: redacted };
+    } catch {
+      // A locked/unavailable vault must not prevent local routing. The row remains redacted in
+      // every API response; the next successful upsert/hydration retries the migration.
+      return { apiKeyRef: row.api_key_ref, config };
+    }
+  }
+
+  /** Instantiate persisted profiles after a restart. Secrets are resolved transiently from the vault. */
+  hydrateProfiles() {
+    if (!this.store) return 0;
+    let hydrated = 0;
+    const rows = this.store.all('SELECT * FROM llm_profiles ORDER BY priority ASC');
+    for (const row of rows) {
+      const rawConfig = JSON.parse(row.config_json || '{}');
+      if (!row.enabled) {
+        if (rawConfig.apiKey) this.#migrateLegacyProfileSecret(row, rawConfig);
+        continue;
+      }
+      if (this.profileProviders.has(row.id)) {
+        if (rawConfig.apiKey) this.#migrateLegacyProfileSecret(row, rawConfig);
+        continue;
+      }
+      const endpoints = this.store.all('SELECT * FROM llm_profile_endpoints WHERE profile_id = ? ORDER BY priority ASC', row.id);
+      const migrated = this.#migrateLegacyProfileSecret(row, rawConfig);
+      this.#instantiateProfile({
+        id: row.id,
+        driver: row.driver,
+        endpoint: row.endpoint,
+        apiKeyRef: migrated.apiKeyRef,
+        config: rawConfig.apiKey ? rawConfig : migrated.config,
+        endpoints,
+      });
+      hydrated++;
+    }
+    return hydrated;
+  }
+
+  /** Drop a disabled/dead profile's in-memory adapter so its decrypted credential does not linger needlessly. */
+  retireProfileProvider(profileId) {
+    return this.profileProviders.delete(profileId);
+  }
+
   /** Persist or update an LLM profile in SQLite `llm_profiles`. */
   upsertProfile({
     id = newId('prof'),
@@ -187,7 +298,7 @@ export class ModelRouter {
     budgetUsd = null,
     config = {},
     enabled = true,
-    endpoints = [],
+    endpoints = null,
   }) {
     if (!ALL_DRIVER_IDS.includes(driver)) {
       throw new Error(`Unsupported driver "${driver}".`);
@@ -196,6 +307,15 @@ export class ModelRouter {
     const ep = endpoint ?? spec?.defaultEndpoint ?? '';
     const proto = protocol ?? spec?.protocol ?? 'openai-compat';
     const now = nowIso();
+    const runtimeConfig = { ...(config || {}) };
+    const priorKeyRef = this.store?.get('SELECT api_key_ref FROM llm_profiles WHERE id = ?', id)?.api_key_ref || null;
+    let keyRef = apiKeyRef || priorKeyRef || null;
+    if (runtimeConfig.apiKey) {
+      keyRef = this.#sealProfileKey(id, runtimeConfig.apiKey, ep, keyRef);
+      if (!keyRef) throw new Error('apiKey requires the encrypted vault; pass apiKeyRef or configure a vault-backed router');
+    }
+    const persistConfig = this.#redactedConfig(runtimeConfig);
+    if (keyRef && !persistConfig.apiKeyConfigured) persistConfig.apiKeyConfigured = true;
     if (this.store) {
       this.store.run(
         `INSERT INTO llm_profiles (id, driver, name, endpoint, protocol, api_key_ref, priority, limited_until, budget_usd, spent_usd, config_json, enabled, updated)
@@ -203,9 +323,9 @@ export class ModelRouter {
          ON CONFLICT(id) DO UPDATE SET driver=excluded.driver, name=excluded.name, endpoint=excluded.endpoint,
            protocol=excluded.protocol, api_key_ref=excluded.api_key_ref, priority=excluded.priority,
            budget_usd=excluded.budget_usd, config_json=excluded.config_json, enabled=excluded.enabled, updated=excluded.updated`,
-        id, driver, name || driver, ep, proto, apiKeyRef, priority, budgetUsd, JSON.stringify(config), enabled ? 1 : 0, now,
+        id, driver, name || driver, ep, proto, keyRef, priority, budgetUsd, JSON.stringify(persistConfig), enabled ? 1 : 0, now,
       );
-      if (Array.isArray(endpoints) && endpoints.length) {
+      if (Array.isArray(endpoints)) {
         this.store.run('DELETE FROM llm_profile_endpoints WHERE profile_id = ?', id);
         for (const item of endpoints) {
           this.store.run(
@@ -215,21 +335,13 @@ export class ModelRouter {
         }
       }
     }
-    if (config.provider) {
-      this.profileProviders.set(id, config.provider);
-    } else if (driver !== 'edge') {
-      const p = createProviderDriver(driver, {
-        name: `profile:${id}`,
-        driver,
-        url: ep,
-        endpoint: ep,
-        apiKey: config.apiKey || '',
-        model: config.model || spec?.defaultModel,
-        models: config.models || (config.model ? [config.model] : endpoints.map((e) => e.model).filter(Boolean)),
-        remote: config.remote !== undefined ? Boolean(config.remote) : (ep ? !isLocalEndpoint(ep) : spec?.remote),
-        transport: config.transport,
-      });
-      this.profileProviders.set(id, p);
+    const effectiveEndpoints = Array.isArray(endpoints)
+      ? endpoints
+      : (this.store ? this.store.all('SELECT * FROM llm_profile_endpoints WHERE profile_id = ? ORDER BY priority ASC', id) : []);
+    if (enabled) {
+      this.#instantiateProfile({ id, driver, endpoint: ep, apiKeyRef: keyRef, config: runtimeConfig, endpoints: effectiveEndpoints });
+    } else {
+      this.retireProfileProvider(id);
     }
     return this.getProfile(id);
   }
@@ -239,13 +351,13 @@ export class ModelRouter {
     const r = this.store.get('SELECT * FROM llm_profiles WHERE id = ?', id);
     if (!r) return null;
     const endpoints = this.store.all('SELECT * FROM llm_profile_endpoints WHERE profile_id = ? ORDER BY priority ASC', id);
-    return { ...r, enabled: Boolean(r.enabled), config: JSON.parse(r.config_json || '{}'), endpoints };
+    return { ...r, enabled: Boolean(r.enabled), config: this.#redactedConfig(JSON.parse(r.config_json || '{}')), endpoints };
   }
 
   listProfiles({ enabledOnly = false } = {}) {
     if (!this.store) return [];
     const rows = this.store.all(`SELECT * FROM llm_profiles ${enabledOnly ? 'WHERE enabled = 1' : ''} ORDER BY priority ASC, name ASC`);
-    return rows.map((r) => ({ ...r, enabled: Boolean(r.enabled), config: JSON.parse(r.config_json || '{}') }));
+    return rows.map((r) => ({ ...r, enabled: Boolean(r.enabled), config: this.#redactedConfig(JSON.parse(r.config_json || '{}')) }));
   }
 
   setProfileLimitedUntil(profileId, untilMs) {
@@ -305,7 +417,9 @@ export class ModelRouter {
   }
 
   async refresh() {
-    await Promise.all(this.providers.map((p) => p.refresh?.(true)));
+    this.hydrateProfiles();
+    const providers = [...new Set([...this.providers, ...this.profileProviders.values()])];
+    await Promise.all(providers.map((p) => p.refresh?.(true)));
   }
 
   /** Does this candidate send data off the machine? */
@@ -323,7 +437,11 @@ export class ModelRouter {
   }
 
   /** Resolve the ordered candidate list for a role (or explicit model) given privacy constraints. */
-  async candidates({ role = 'reason', model = null, privacy = 'normal', seed, driver = null } = {}) {
+  async candidates({ role = 'reason', model = null, privacy = 'normal', seed, driver = null, profileId = null } = {}) {
+    this.hydrateProfiles();
+    // Built-ins refresh here; profile providers deliberately do not probe on every agent turn.
+    // Their endpoint rows carry explicit model lists so an unreachable remote endpoint cannot
+    // stall unrelated private/local routing work.
     await Promise.all(this.providers.map((p) => p.refresh?.()));
     const wanted = model ? [model, ...(this.cfg.models?.[role] || [])] : [...(this.cfg.models?.[role] || [])];
     const out = [];
@@ -342,6 +460,34 @@ export class ModelRouter {
       seen.add(key);
       if (this.breaker(key).canPass()) out.push(cand);
     };
+
+    // 0. Explicit exact-profile binding (Model Command Center agents). This is intentionally
+    // narrower than normal routing: one configured profile and configured model, no fallback.
+    if (profileId) {
+      const prof = this.getProfile(profileId);
+      if (!prof) throw new Error(`explicit model profile ${profileId} not found`);
+      if (!this.isProfileAvailable(prof)) throw new Error(`explicit model profile ${profileId} is disabled, cooling down, or over budget`);
+      const prov = this.profileProviders.get(prof.id);
+      if (!prov) throw new Error(`explicit model profile ${profileId} has no live provider adapter`);
+      const eps = this.store
+        ? this.store.all('SELECT * FROM llm_profile_endpoints WHERE profile_id = ? AND enabled = 1 ORDER BY priority ASC', prof.id)
+        : (prof.endpoints || []);
+      const endpointModels = eps.map((ep) => ep.model).filter(Boolean);
+      if (model && endpointModels.length && !endpointModels.includes(model)) {
+        throw new Error(`model ${model} is not served by explicit profile ${profileId}`);
+      }
+      const configuredModel = prof.config?.model || null;
+      if (!model && configuredModel && endpointModels.length && !endpointModels.includes(configuredModel)) {
+        throw new Error(`configured model ${configuredModel} is not served by explicit profile ${profileId}`);
+      }
+      const models = model ? [model] : (configuredModel ? [configuredModel] : (prof.config?.exactOnly ? [] : [...endpointModels]));
+      if (!models.length) throw new Error(`explicit model profile ${profileId} has no exact configured/probed model`);
+      for (const m of [...new Set(models)]) {
+        const ep = eps.find((item) => item.model === m) || null;
+        push(prov, m, { profile: prof, endpoint: ep });
+      }
+      return out;
+    }
 
     // 1. GPU overflow to on-device edge when local GPU is busy
     if (this.#overflowToEdge({ role, model, privacy, seed })) {
@@ -363,7 +509,7 @@ export class ModelRouter {
 
     // 4. Configured SQLite llm_profiles ordered by priority
     for (const prof of this.listProfiles({ enabledOnly: true })) {
-      if (!this.isProfileAvailable(prof)) continue;
+      if (!this.isProfileAvailable(prof) || prof.config?.exactOnly) continue;
       const prov = this.profileProviders.get(prof.id);
       if (!prov) continue;
       const eps = this.store.all('SELECT * FROM llm_profile_endpoints WHERE profile_id = ? AND enabled = 1 ORDER BY priority ASC', prof.id);
@@ -437,6 +583,7 @@ export class ModelRouter {
     for (const c of cands) {
       // Double-check strict private guard right before execution
       if (privacy === 'private' && this.isRemote(c)) {
+        errors.push(`${c.key} [privacy]: remote/network backend refused in private mode`);
         continue;
       }
       const span = req.span?.child(`llm ${c.model}`, { kind: 'llm', attrs: { provider: c.provider.name, model: c.model, role: req.role } });

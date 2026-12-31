@@ -149,6 +149,92 @@ npm run verify:desktop-input -- --i-understand
 npm run verify:desktop-input -- --i-understand --neural
 ```
 
+## Pixel-exact template recognition
+
+Since milestone 64 the desktop lane recognizes content with no accessibility surface — icons,
+images, custom-drawn applications — by exact pixel matching:
+
+- `POST /api/desktop/sessions/:id/crop-capture` crops a screen region into a reusable exact
+  PNG template (integer-index copy, codec round-trip byte-exact verification-enforced);
+- `POST /api/desktop/sessions/:id/find-template` scans a fresh capture for byte-equal
+  occurrences and reports positions in absolute screen coordinates, deterministic scan order.
+
+Exactness: the PNG codec is dependency-free (8-bit RGB/RGBA non-interlaced, all five filter
+types, every chunk CRC verified — corrupt input refuses honestly), and a match IS byte
+equality of every template pixel at exactly one integer position. The decisive proof is
+byte-sensitivity: one flipped bit reduces matches to exactly zero — equality, never similarity.
+
+Honest boundary: recognition is equality, not similarity. Scaling, rotation, antialiasing
+variation, and theme changes are NOT recognition here — the template must match the rendering
+exactly. That is the correct primitive for "did this exact icon appear exactly here" questions;
+recognition-under-variation belongs to model-based vision with its honest uncertainty.
+
+Capture paths: `CopyFromScreen` reads the composited screen (occlusion included — the matrix
+caught a real browser window covering the proof region, visually diagnosed). The optional
+`windowHandle` parameter captures one window through `PrintWindow` — occlusion-immune by
+construction, the right primitive for watching a specific application's content even when
+covered; hardware-accelerated content can render incomplete, verified never assumed.
+
+## Template-grounded interaction
+
+Since milestone 65 the recognition loop closes: `POST /api/desktop/sessions/:id/act-on-template`
+(and the `desktop_act_on_template` agent tool) recognize exactly, then click the match center
+(integer-exact `x + floor(width/2)`). The refusal contract is structural, never advisory:
+
+- zero matches refuse — acting blind is the catastrophic failure class of visual automation;
+- multiple matches refuse unless `matchIndex` is passed — ambiguity disclosed, never silently
+  resolved by picking the first hit;
+- refusals happen BEFORE input, so they never consume the interaction budget (test-proven).
+
+The occlusion argument is the composition's deepest property: with screen-composition capture
+an occluded target yields zero matches yields refusal — recognition-gating makes input SAFE
+under occlusion by construction, never wrong. Input positioning is pixel-exact through
+`SetCursorPos` (milestone 65 verifier caught the normalized SendInput move channel one pixel
+off at client level — the lossy roundtrip is replaced by the OS-exact primitive for every
+mouse positioning path: move, click, wheel).
+
+Honest boundary: recognition is point-in-time — the composited screen can change between
+capture and click. Clicks are global screen coordinates by OS construction: `windowHandle`
+capture proves content regardless of z-order but does not move the input target.
+
+## Pixel-exact clipboard images
+
+Since milestone 66 the copy verb closes: the operator can move exact pixels through the real
+Windows clipboard. Three operations, all inside the consented session envelope:
+
+- `POST /api/desktop/sessions/:id/clipboard-write-image` (agent tool `desktop_clipboard_write_image`)
+  writes exact PNG bytes to the clipboard. The PNG clipboard format carries the exact bytes;
+  a bitmap copy is placed alongside for applications that paste bitmaps. This is a user-visible
+  mutation — it REPLACES whatever the clipboard held — so it consumes interaction budget through
+  the standard consent path, exactly like input.
+- `POST /api/desktop/sessions/:id/clipboard-read-image` (`desktop_clipboard_read_image`) reads
+  image content. Observation, never budgeted — but every read is audit-recorded metadata-only
+  (hashes, never content) because clipboard content can be sensitive. `pngExact=true` means the
+  bytes are exactly what was written to the PNG clipboard format; `converted=true` means only a
+  bitmap was present and pixels were re-encoded honestly — never passed off as the original bytes.
+- `POST /api/desktop/sessions/:id/copy-template-to-clipboard` (`desktop_copy_template_to_clipboard`)
+  composes recognition with copying: find the exact template, copy its pixels. Because matching is
+  byte-equality, the copied bytes equal the on-screen match region exactly — the exactness argument
+  is definitional, not empirical. Same structural refusals as act-on-template: zero matches refuse,
+  ambiguity refuses without explicit matchIndex, refusals never consume budget.
+
+The measured facts behind the design: the PNG clipboard format roundtrips byte-identically across
+processes (write in one process, read the identical sha256 in another); the bitmap path serves real
+application paste with exact pixel colors. The clipboard is a shared resource — writes and reads
+retry briefly under contention rather than failing on first touch.
+
+Since milestone 67 the paste half closes with structural consent: `pasteOwnClipboardImage`
+(route `/api/desktop/sessions/:id/paste-own-clipboard-image`, tool `desktop_paste_own_clipboard_image`)
+injects Ctrl+V only when the session itself wrote the clipboard within a freshness window AND the
+current clipboard content re-verifies byte-exact against the write hash immediately before injection.
+The catastrophic failure class of autonomous paste is exfiltration — a blind chord carries whatever
+the clipboard holds — and the gate makes it structurally impossible: the agent can paste exactly
+what it copied and nothing else, ever. Foreign replacement refuses, missing provenance refuses,
+stale provenance refuses, and refusals never consume the interaction budget. The chord lands in
+the focused window — recognition-grounded click first, then paste. Operators wanting free paste
+use `key('ctrl+v')` directly, as before. Copy can only move what is already visible on the
+approved desktop, and every write/read/paste is in the signed action log.
+
 ## Measured desktop planner reality
 
 Controlled owned-window smoke results on this machine:
@@ -211,7 +297,7 @@ npm run rubric
 - Browser autonomous planning is only reliable for narrow simple cases and may depend on deterministic recovery.
 - Desktop autonomous planning is experimental. Semantic UI Automation improves targeting, but model quality remains unproven.
 - Raw `gemma3:latest` desktop vision behavior can target a semantic control yet still fail to recognize completion; do not treat vision output as trustworthy without independent evidence.
-- No semantic payment/password recognition exists for arbitrary image-only desktop interfaces.
+- No semantic payment/password recognition exists for arbitrary image-only desktop interfaces; pixel-exact templates recognize pixel-identical content (since milestone 64) but do not understand variation.
 - No macOS or Linux desktop driver exists.
 - No persistent interactive PTY, debugger, LSP, Monaco editor, mobile mirror, media-generation graph, or continuous deployment loop is part of this milestone.
 - Approval prompts in the Skydive UI still use browser `confirm()` rather than a polished in-app approval center.

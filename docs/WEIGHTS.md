@@ -16,9 +16,9 @@ Weights & Training is the model-control lane: a real inventory of the weights al
 | Dependency-free GGUF v2/v3 metadata parsing (architecture, name, tensor count) | Real | RUB-WEIGHTS-01 |
 | Directory scanning with depth/file bounds, missing-file detection, idempotent re-scans | Real | RUB-WEIGHTS-01 |
 | Explicit streaming sha256 on demand — never during scans | Real | RUB-WEIGHTS-01 |
-| Ollama inventory: served tags + manifest-to-blob resolution, v1 **and** v2 layouts, namespaced tags | Real | RUB-WEIGHTS-02 |
+| Ollama inventory: `/api/tags` as the canonical served-registration census, content-addressed API digest-manifest resolution for custom creates, v1 **and** v2 manifest-tree fallback/supplement, namespaced tags, unresolved served tags surfaced as `missingTags` | Real | RUB-WEIGHTS-02 |
 | Ollama blob hashes free from content addressing (`sha256-<hex>` digests) | Real | RUB-WEIGHTS-02 |
-| Real streaming HTTP downloads: progress, atomic rename, sha256 verification, corrupt bytes never persist | Real | RUB-WEIGHTS-02 |
+| Real streaming HTTP downloads: progress, hop-by-hop redirects with credentials stripped cross-origin, token/credential-scrubbed persistent evidence, atomic rename, sha256 verification, corrupt bytes never persist | Real | RUB-WEIGHTS-02 |
 | Download cancellation with partial-byte cleanup; HTTP errors surfaced | Real | RUB-WEIGHTS-02 |
 | Dataset building from active teachings as JSONL chat rows | Real | RUB-WEIGHTS-03 |
 | Bounded spec validation (method/rank/lr/epochs/batch/steps) | Real | RUB-WEIGHTS-03 |
@@ -34,7 +34,7 @@ npm run verify:weights          # browser smoke, test-owned stub trainer
 npm run verify:weights -- --live  # additionally probes the real Ollama server read-only
 ```
 
-## This machine's real weight inventory (observed 2025-12-25)
+## This machine's real weight inventory (observed 2026-12-28)
 
 `npm run verify:weights -- --live` probed the actual Ollama server read-only:
 
@@ -42,6 +42,7 @@ npm run verify:weights -- --live  # additionally probes the real Ollama server r
 - Vaughn's own line is present and inventoried: `eyeoverthink/FRAYNIX-PROTOCOL:3b`, `fraymus-genesis`, `fraymus-nexus`, `fraymus-oracle`, `gpt-oss-custom:latest`, `clef:27b`.
 - Plus `gpt-oss:20b`/`120b`, `nemotron-3-nano:30b`, `nemotron-3-super` (86.8 GB), `qwen3:8b`, `gemma2/3/4`, `llama3/3.2`, `mistral`, `llava`, `deepseek-r1`.
 - Architectures are parsed live from real GGUF headers (`nemotron_h_moe`, `gpt-oss`, `clef`, …) — not inferred from filenames.
+- Since 2026-12-28 the resolver is API-first: `/api/tags` supplies the canonical registration census, digest-addressed manifest blobs resolve custom-created registrations even if a tree entry is absent, the v1/v2 trees remain fallback/supplement rather than the census of record, and served tags that still cannot be resolved are surfaced explicitly as `missingTags`.
 
 ## Training: how to actually use it
 

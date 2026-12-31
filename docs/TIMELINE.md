@@ -52,7 +52,7 @@ Most "video editor" verification is screenshot-level. This lane is byte-level:
 - **No live preview scrubbing.** The track visualization is the compiler's own output
   (proportional blocks at true positions, gaps shown as hatched black segments), not a
   playback surface. Preview means rendering.
-- **Fade is the only transition.** No wipes, slides, or dissolves-by-other-names.
+- **Transitions are the validated xfade subset.** fade, wipeleft/wiperight/wipeup/wipedown, slideleft/slideright/slideup/slidedown, dissolve, radial, pixelize — twelve types, allowlist-validated (the validation is also the filter-graph injection defense). Wipe directional geometry is pixel-proven: at mid-transition the unwiped side is purely the outgoing clip, distinct from fade's uniform blend. Arbitrary keyframed effects are not transitions and remain unbuilt.
 - **Synchronous renders.** The operator waits for ffmpeg. Long timelines are bounded
   by the caps above, not by a render farm that does not exist.
 
@@ -97,5 +97,5 @@ The depth extension is real compositing, byte-proven:
   atempo stages (the documented ffmpeg form for out-of-range factors). Compiler math is
   probe-verified zero-delta: 4s at 2x renders exactly 2000ms; 2s at 0.5x exactly 4000ms.
 
-**Still honestly missing** (visible in the UI boundary): effects/filters beyond compositing,
-keyframes, live preview scrubbing; fade remains the only transition.
+**Still honestly missing** (visible in the UI boundary): effects beyond eq color correction (per-clip brightness/contrast/saturation/gamma, pixel-proven grayscale),
+keyframes, live preview scrubbing.

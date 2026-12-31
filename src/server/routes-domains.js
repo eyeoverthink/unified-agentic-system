@@ -59,6 +59,40 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
     return { ok: true, serverName: token.serverName, scope: token.scope };
   }, { public: true });
 
+  // ---------- Provider sign-in frame ----------
+  // The callback is browser-facing by design: the redirect arrives as a navigation, and the
+  // operator SEES the outcome — an HTML result page, never a raw json dump. It is public
+  // because the browser carries no api token on a redirect; the state parameter is the
+  // unguessable capability that binds the callback to the pending session exactly.
+  add('GET', '/api/providers', () => ({ providers: a.providers.listProviders() }));
+  add('POST', '/api/providers/:id/configure', ({ params, body }) => a.providers.configureClientId(params.id, need(body.clientId, 'clientId required — paste the exact value from the provider console')));
+  add('POST', '/api/providers/:id/signin', async ({ params, body }) => {
+    const accountSetup = body.username && body.passphrase ? { username: body.username, passphrase: body.passphrase } : null;
+    return a.providers.startSignIn(params.id, { accountSetup });
+  });
+  add('GET', '/api/providers/:id/status', ({ params }) => ({ providerId: params.id, ...a.providers.status(params.id) }));
+  add('POST', '/api/providers/:id/signout', async ({ params }) => a.providers.signOut(params.id));
+  add('GET', '/api/providers/callback', async ({ url, res }) => {
+    const state = url.searchParams.get('state') || '';
+    const code = url.searchParams.get('code') || '';
+    const error = url.searchParams.get('error');
+    const page = (title, detail, ok) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{font-family:system-ui;max-width:480px;margin:80px auto;padding:0 16px;color:#1a1a1a}h1{font-size:22px}.ok{color:#0a7a3d}.bad{color:#b3261e}p{line-height:1.5}</style></head><body>
+      <h1 class="${ok ? 'ok' : 'bad'}">${title}</h1><p>${detail}</p>
+      <p style="color:#666;font-size:13px">you can close this tab and return to the workbench — the connection surface reflects the outcome exactly.</p>
+    </body></html>`;
+    try {
+      if (!state) throw new Error('state missing — the callback is malformed or stale');
+      if (error) throw new Error(`the provider returned an error: ${error}`);
+      if (!code) throw new Error('code missing — the callback is malformed');
+      const result = await a.providers.handleCallback({ state, code, error });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(page(`Connected to ${result.providerId}`, `signed in as <strong>${String(result.username || 'unknown').replace(/[<>&]/g, '')}</strong> — the token is vault-sealed (AES-256-GCM), scope ${String(result.scope || '').replace(/[<>&]/g, '')}, ${result.refreshable ? 'refreshable' : 'not refreshable'}.`, true));
+    } catch (e) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(page('Sign-in did not complete', String(e.message).replace(/[<>&]/g, ''), false));
+    }
+  }, { public: true });
+
   add('GET', '/api/mcp/apps', () => ({
     resources: a.mcpApps.listResources(),
     tools: a.mcpApps.listTools({ caller: 'model' }),
@@ -112,6 +146,13 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
   add('GET', '/api/desktop/sessions/:id', ({ params }) => found(a.desktopBridge.get(params.id), 'desktop session'));
   add('POST', '/api/desktop/sessions/:id/capture', async ({ params, body }) => a.desktopBridge.capture(params.id, { actor: 'operator', clip: body.clip || null }));
   add('POST', '/api/desktop/sessions/:id/inspect', async ({ params, body }) => a.desktopBridge.inspect(params.id, { actor: 'operator', clip: body.clip || null }));
+  add('POST', '/api/desktop/sessions/:id/find-template', async ({ params, body }) => a.desktopBridge.findTemplate(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/crop-capture', async ({ params, body }) => a.desktopBridge.cropCapture(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/act-on-template', async ({ params, body }) => a.desktopBridge.actOnTemplate(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/clipboard-write-image', async ({ params, body }) => a.desktopBridge.clipboardWriteImage(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/clipboard-read-image', async ({ params }) => a.desktopBridge.clipboardReadImage(params.id, { actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/copy-template-to-clipboard', async ({ params, body }) => a.desktopBridge.copyTemplateToClipboard(params.id, { ...body, actor: 'operator' }));
+  add('POST', '/api/desktop/sessions/:id/paste-own-clipboard-image', async ({ params, body }) => a.desktopBridge.pasteOwnClipboardImage(params.id, { ...(body || {}), actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/move', async ({ params, body }) => a.desktopBridge.move(params.id, { ...body, actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/click', async ({ params, body }) => a.desktopBridge.click(params.id, { ...body, actor: 'operator' }));
   add('POST', '/api/desktop/sessions/:id/type', async ({ params, body }) => a.desktopBridge.type(params.id, { ...body, actor: 'operator' }));
@@ -149,6 +190,40 @@ export function registerDomainRoutes({ add, agency, auth, HttpError, need, found
   });
   add('POST', '/api/absorb/download', async ({ body }) => a.absorb.download(need(body.url, 'url required'), { actor: 'operator' }));
   add('POST', '/api/absorb/crawl', async ({ body }) => a.absorb.crawl(need(body.url, 'url required'), { actor: 'operator', maxPages: body.maxPages || 3 }));
+  add('POST', '/api/webview/navigate', async ({ body }) => a.webview.navigate(need(body.url, 'url required'), { actor: 'operator' }));
+  add('POST', '/api/webview/back', async () => a.webview.back());
+  add('POST', '/api/webview/forward', async () => a.webview.forward());
+  add('GET', '/api/webview/state', () => a.webview.state());
+  add('POST', '/api/webview/scrape', async ({ body }) => a.webview.scrape(need(body.url, 'url required'), { actor: 'operator' }));
+  add('POST', '/api/webview/download', async ({ body }) => a.webview.download(need(body.url, 'url required'), { actor: 'operator' }));
+  add('GET', '/api/webview/capabilities', () => a.webview.capabilities());
+  add('POST', '/api/recording/assemble', async ({ body }) => a.recording.assemble({
+    framesDir: need(body.framesDir, 'framesDir required'),
+    fps: body.fps || 10,
+    title: body.title || null,
+    actor: 'operator',
+  }));
+  add('GET', '/api/recording/capabilities', () => a.recording.capabilities());
+  add('GET', '/api/recording/loops', () => a.recording.listLoops());
+  add('POST', '/api/recording/loops/start', async ({ body }) => {
+    const sessionId = need(body.sessionId, 'sessionId required — recording harvests an already-consented desktop session');
+    const session = a.desktopBridge.get(sessionId);
+    if (!session) throw new HttpError(404, 'desktop session not found — start one first (consent discipline)');
+    if (session.status !== 'running') throw new HttpError(409, `desktop session ${sessionId} is ${session.status}, not running`);
+    const producer = async () => {
+      const capture = await a.desktopBridge.capture(sessionId, { actor: 'operator' });
+      return Buffer.from(capture.dataBase64, 'base64');
+    };
+    return await a.recording.startCaptureLoop({
+      frameProducer: producer,
+      intervalMs: body.intervalMs || 500,
+      fps: body.fps || 2,
+      maxFrames: body.maxFrames || 1200,
+      title: body.title || null,
+      actor: 'operator',
+    });
+  });
+  add('POST', '/api/recording/loops/:id/stop', async ({ params }) => a.recording.stopCaptureLoop(params.id, { actor: 'operator' }));
   add('POST', '/api/absorb/knowledge', async ({ body }) => a.absorb.absorb(need(body.url, 'url required'), {
     actor: 'operator',
     extractFacts: body.extractFacts !== false,

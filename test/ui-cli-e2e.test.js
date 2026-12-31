@@ -104,7 +104,7 @@ function createDomShim() {
   return { document, window, makeEl };
 }
 
-test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-Node RFC 6455 WS echo, PWA/30 Web components, Docs & CLI E2E', async () => {
+test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-Node RFC 6455 WS echo, PWA/39 Web components, Docs & CLI E2E', async () => {
   const ctx = await createTestAgency({
     scriptedHandler: (req) => {
       if (req.role === 'plan') {
@@ -200,9 +200,9 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
     assert.equal(rootRes.status, 200);
     assert.match(rootRes.text, /<html/i);
 
-    // 5. All 32 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
+    // 5. All 39 web/components/*.js DOM render/mount checks + Scott OS Intent/Canvas/Proof + mcp-app-host postMessage check
     const compFiles = fs.readdirSync(path.join(ROOT, 'web', 'components')).filter((f) => f.endsWith('.js')).sort();
-    assert.equal(compFiles.length, 34);
+    assert.equal(compFiles.length, 39);
 
     const shim = createDomShim();
     const prevDoc = globalThis.document;
@@ -402,6 +402,12 @@ test('RUB-UI-CLI-01: HTTP 127.0.0.1 auth (401 -> kl1.* HttpOnly cookie), pure-No
       tlsHub.renderTlsHub(tlsEl, { state: stubState, api: stubApi, onRefresh: () => {} });
       assert.match(tlsEl.innerHTML, /cert name/);
       assert.match(tlsEl.innerHTML, /self-signed/);
+
+      const sim = await import('../web/components/simulation-hub.js');
+      const simEl = shim.makeEl('div');
+      sim.renderSimulationHub(simEl, { state: stubState, api: stubApi, onRefresh: () => {} });
+      assert.match(simEl.innerHTML, /Simulation/);
+      assert.match(simEl.innerHTML, /non-convex meshes refused/);
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;

@@ -95,6 +95,12 @@ export class AgentDbSandbox {
   }
 
   #installAuthorizer(db, dbName) {
+    // fail-closed with a clear error: setAuthorizer landed in Node v24.10.0 and was never
+    // backported to the v22 line — without it this sandbox would run UNENFORCED, which is
+    // never acceptable for a security boundary. Refuse loudly instead of degrading silently.
+    if (typeof db.setAuthorizer !== 'function') {
+      throw new Error(`agent-db-sandbox requires node:sqlite setAuthorizer — added in Node v24.10.0; this runtime is ${process.version}. The sandbox refuses to run unenforced — upgrade Node.`);
+    }
     db.enableLoadExtension(false);
     db.setAuthorizer((action, arg1, arg2, dbCtx) => {
       // Block ATTACH / DETACH

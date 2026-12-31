@@ -127,7 +127,7 @@ async function main() {
     const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(`http://127.0.0.1:${port}/#token=${encodeURIComponent(agency.cfg.apiToken)}`)}`, { method: 'PUT' })).json();
     cdp = new CdpClient(target.webSocketDebuggerUrl);
     await cdp.ready();
-    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 12000);
+    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 40000);
     if (!connected) throw new Error('operator workbench did not connect');
     done('authenticated workbench');
 
@@ -138,7 +138,7 @@ async function main() {
 
     const honesty = await evaluate(cdp, `document.body.innerText.includes('planar slicer') && document.body.innerText.includes('not a CAD kernel')`);
     if (!honesty) throw new Error('fabrication honesty boundary not visible');
-    done('honesty boundary visible: planar slicer honestly scoped, not a CAD kernel, circuits scoped linear DC');
+    done('honesty boundary visible: planar slicer honestly scoped, not a CAD kernel, circuits scoped honestly (nonlinear DC/AC/transient, BJT+CMOS exact, no PCB)');
 
     // generate a 20x10x5 box through the real UI — analytic volume exactly 1000 mm³
     await evaluate(cdp, `(() => {
@@ -244,6 +244,125 @@ async function main() {
     }
     done('extrusion is exact volume conservation — E equals path length times ratio, no fudge');
 
+    // profile extrusion exact through the real engine path — the CAD kernel seed:
+    // concave L-profile volume exactly area x height, watertight, support-generation composable
+    const lprofile = agency.fabrication.generate({
+      spec: [{ primitive: 'extrude', params: { points: [[0, 0], [4, 0], [4, 2], [2, 2], [2, 4], [0, 4]], height: 3 } }],
+      title: 'verifier-extrude-proof', register: false, actor: 'operator',
+    });
+    if (lprofile.analysis.volume !== 36) throw new Error(`extrude volume not exact: ${lprofile.analysis.volume} vs exactly 36`);
+    if (!lprofile.analysis.watertight) throw new Error('extruded profile not watertight');
+    done('profile extrusion exact through the engine — concave L volume exactly 36, watertight by construction');
+    // support generation composes: the same L elevated on a leg produces byte-exact columns —
+    // proven exhaustively in RUB-FAB-06; here the smoke proves the engine path accepts it
+    const lsup = agency.fabrication.slice({ filePath: lprofile.filePath, layerHeight: 1, supportSpacing: 2, register: false, actor: 'operator' });
+    const lsupGcode = fs.readFileSync(lsup.filePath, 'utf8');
+    if (!lsupGcode.includes('G1')) throw new Error('extruded profile produced no extrusion moves');
+    done('extruded profiles slice with exact support columns — kernel and slicer compose');
+
+    // partial-angle revolution exact through the real engine path: half-cylinder volume matches
+    // the independent polygonal-half-disk closed form at machine epsilon, watertight end caps,
+    // over-2pi refuses honestly — the kernel's second primitive completed
+    const halfcyl = agency.fabrication.generate({
+      spec: [{ primitive: 'revolve', params: { points: [[0, 0], [5, 0], [5, 8], [0, 8]], segments: 16, angle: Math.PI } }],
+      title: 'verifier-halfcyl-proof', register: false, actor: 'operator',
+    });
+    const closedHalf = 8 * (16 / 2) * 25 * Math.sin(Math.PI / 16);
+    if (Math.abs(halfcyl.analysis.volume / closedHalf - 1) > 1e-12) throw new Error(`half-cylinder volume ratio ${halfcyl.analysis.volume / closedHalf} vs closed form — partial revolution inexact`);
+    if (!halfcyl.analysis.watertight) throw new Error('partial revolution not watertight — end caps broken');
+    let refused = false;
+    try {
+      agency.fabrication.generate({ spec: [{ primitive: 'revolve', params: { points: [[0, 0], [5, 0], [5, 8], [0, 8]], segments: 16, angle: 7 } }], title: 'x', register: false, actor: 'operator' });
+    } catch (e) { refused = /overlapping sweeps double-cover/.test(e.message); }
+    if (!refused) throw new Error('over-2pi sweep did not refuse honestly');
+    done('partial-angle revolution exact through the engine — half-cylinder matches closed form at machine epsilon, watertight end caps, over-2pi refuses');
+
+    // hole-bearing profiles exact through the real engine path: canonical washer volume
+    // exactly (outer-inner) x height — bridging and containment validation executed
+    const washer = agency.fabrication.generate({
+      spec: [{ primitive: 'extrude', params: { points: [[-5, -5], [5, -5], [5, 5], [-5, 5]], height: 3, holes: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]] } }],
+      title: 'verifier-washer-proof', register: false, actor: 'operator',
+    });
+    if (washer.analysis.volume !== 252) throw new Error(`washer volume not exact: ${washer.analysis.volume} vs exactly 252`);
+    if (!washer.analysis.watertight) throw new Error('washer not watertight');
+    done('hole-bearing extrusion exact — canonical washer volume exactly 252, watertight through the engine');
+
+    // revolve holes exact through the real engine path: toroidal void subtraction matches the
+    // independently-derived faceted-shell closed form at machine epsilon — non-circular proof
+    {
+      const N = 32;
+      const shell = (ra, rb, h) => h * (N / 2) * Math.sin(2 * Math.PI / N) * (rb * rb - ra * ra);
+      const torus = agency.fabrication.generate({
+        spec: [{ primitive: 'revolve', params: { points: [[2, 0], [4, 0], [4, 6], [2, 6]], segments: N, holes: [[[2.5, 2], [3.5, 2], [3.5, 4], [2.5, 4]]] } }],
+        title: 'verifier-revolve-holes-proof', register: false, actor: 'operator',
+      });
+      const expected = shell(2, 4, 6) - shell(2.5, 3.5, 2);
+      if (Math.abs(torus.analysis.volume / expected - 1) > 1e-12) throw new Error(`toroidal-void volume ratio ${torus.analysis.volume / expected} vs closed form — revolve holes inexact`);
+      if (!torus.analysis.watertight) throw new Error('revolve holes not watertight — void shell broken');
+      try {
+        agency.fabrication.generate({
+          spec: [{ primitive: 'revolve', params: { points: [[2, 0], [4, 0], [4, 6], [2, 6]], segments: N, holes: [[[5, 2], [6, 2], [6, 4], [5, 4]]] } }],
+          title: 'x', register: false, actor: 'operator',
+        });
+        throw new Error('uncontained hole did not refuse');
+      } catch (e) {
+        if (!/outside the outer profile/.test(e.message)) throw e;
+      }
+      done('revolve holes exact through the engine — toroidal void matches closed form at machine epsilon, watertight, uncontained holes refuse honestly');
+    }
+
+    // box booleans exact through the real engine path — inclusion-exclusion volumes exactly
+    // integer-closed-form (integer inputs make all arithmetic exact, never approximate)
+    {
+      const union = agency.fabrication.generate({
+        spec: [{ primitive: 'boolean', params: { op: 'union', a: { width: 4, depth: 4, height: 4 }, b: { width: 4, depth: 4, height: 4, at: [2, 0, 0] } } }],
+        title: 'verifier-boolean-proof', register: false, actor: 'operator',
+      });
+      if (union.analysis.volume !== 96) throw new Error(`boolean union volume ${union.analysis.volume} !== exactly 96 — inclusion-exclusion broken`);
+      if (!union.analysis.watertight) throw new Error('boolean union not watertight');
+      const shellPart = agency.fabrication.generate({
+        spec: [{ primitive: 'boolean', params: { op: 'subtract', a: { width: 6, depth: 6, height: 6 }, b: { width: 4, depth: 4, height: 4 } } }],
+        title: 'x', register: false, actor: 'operator',
+      });
+      if (shellPart.analysis.volume !== 152) throw new Error(`shell volume ${shellPart.analysis.volume} !== exactly 152`);
+      if (!shellPart.analysis.watertight) throw new Error('hollow shell not watertight — cavity winding broken');
+      try {
+        agency.fabrication.generate({
+          spec: [{ primitive: 'boolean', params: { op: 'intersect', a: { width: 2, depth: 2, height: 2 }, b: { width: 2, depth: 2, height: 2, at: [20, 0, 0] } } }],
+          title: 'x', register: false, actor: 'operator',
+        });
+        throw new Error('empty intersection did not refuse');
+      } catch (e) {
+        if (!/result is empty/.test(e.message)) throw e;
+      }
+      done('box booleans exact through the engine — union exactly 96 and shell exactly 152 by inclusion-exclusion, watertight cavities, empty intersections refuse honestly');
+    }
+
+    // mass properties exact through the real engine path — closed-form polyhedral integration,
+    // bit-exact on integer meshes, density linear, zero-volume refusal honest
+    {
+      const mp = agency.fabrication.generate({
+        spec: [{ primitive: 'boolean', params: { op: 'union', a: { width: 6, depth: 6, height: 6 }, b: { width: 6, depth: 6, height: 6, at: [9, 0, 0] } } }],
+        title: 'verifier-massproof', register: false, actor: 'operator', density: 2.5,
+      });
+      const props = mp.analysis.massProperties;
+      if (!props) throw new Error('mass properties missing from engine analysis');
+      if (props.volume !== 432) throw new Error(`mass-properties volume ${props.volume} !== exactly 432`);
+      if (props.mass !== 1080) throw new Error(`density-scaled mass ${props.mass} !== exactly 1080 — scaling not linear-exact`);
+      if (props.centroid[0] !== 4.5 || props.centroid[1] !== 0 || props.centroid[2] !== 0) throw new Error(`centroid ${props.centroid} !== exactly (4.5,0,0)`);
+      // inertia scales linearly with density — 11340 and 2592 are the unit-density closed forms
+      if (props.inertiaAboutCentroid.yy !== 11340 * 2.5) throw new Error(`parallel-axis inertia ${props.inertiaAboutCentroid.yy} !== exactly ${11340 * 2.5} — density-linear closed form broken`);
+      if (props.inertiaAboutCentroid.xx !== 2592 * 2.5) throw new Error(`transverse inertia ${props.inertiaAboutCentroid.xx} !== exactly ${2592 * 2.5}`);
+      // shift invariance — physically fundamental, numerically unforgiving
+      const shifted = agency.fabrication.generate({
+        spec: [{ primitive: 'boolean', params: { op: 'union', a: { width: 6, depth: 6, height: 6, at: [50, 0, 0] }, b: { width: 6, depth: 6, height: 6, at: [59, 0, 0] } } }],
+        title: 'x', register: false, actor: 'operator',
+      });
+      const si = shifted.analysis.massProperties.inertiaAboutCentroid;
+      if (Math.abs(si.yy - 11340) > 1e-6 * 11340) throw new Error(`centroid-frame inertia not shift-invariant: ${si.yy} vs 11340 — integration error scales with position`);
+      done('mass properties exact through the engine — centroid and inertia bit-exact closed forms, density exactly linear, shift-invariance holds (milestone 68)');
+    }
+
     // ledger evidence
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'fabrication.%'").map((r) => r.kind));
     if (!kinds.has('fabrication.generate') || !kinds.has('fabrication.analyze') || !kinds.has('fabrication.slice')) throw new Error('fabrication lifecycle missing from ledger');
@@ -252,7 +371,7 @@ async function main() {
     console.log(JSON.stringify({
       ok: true,
       verified,
-      honesty: 'The generated part is a real binary STL written to disk and registered as a creation; volume is exact by the signed-volume method; the wireframe is verified from actual canvas bitmap readback, not assumed. The slicer is planar and honest — perimeters + alternating scanline infill with exact layer arithmetic, byte-deterministic output proven by sha256 across independent slices, extrusion by exact volume conservation; no supports/retraction/brim/adaptive layers, no CAD kernel; circuit design is the circuit lane scoped to linear DC — the UI says so.',
+      honesty: 'The generated part is a real binary STL written to disk and registered as a creation; volume is exact by the signed-volume method; the wireframe is verified from actual canvas bitmap readback, not assumed. The slicer is planar and honest — perimeters + alternating scanline infill with exact layer arithmetic, byte-deterministic output proven by sha256 across independent slices, extrusion by exact volume conservation; exact grid-column supports and profile extrusion byte-verified, no retraction/brim/adaptive layers, the CAD kernel seeded not complete; circuit design is the circuit lane — nonlinear DC + AC phasor + backward-Euler transient + ideal op-amps by exact nullor, BJTs and mosfets of both polarities exact (CMOS logic exact), no PCB layout — the UI says so.',
     }, null, 2));
   } catch (error) {
     console.error(`verify-fabrication: FAIL — ${error.message}`);

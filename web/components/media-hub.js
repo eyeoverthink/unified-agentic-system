@@ -104,6 +104,39 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
         </div>
       </div>
     `).join('');
+
+    // keep the img2img source picker in sync — png/jpeg/webp images only, exactly what the engine accepts
+    const picker = container.querySelector('#mh-i2i-asset');
+    const endPicker = container.querySelector('#mh-flf-end-asset');
+    const maskPicker = container.querySelector('#mh-mask-asset');
+    if (picker) {
+      const prev = picker.value;
+      const endPrev = endPicker?.value;
+      const maskPrev = maskPicker?.value;
+      const eligible = ui.assets.filter((a) => a.kind === 'image' && ['image/png', 'image/jpeg', 'image/webp'].includes(a.mime));
+      picker.innerHTML = eligible.length
+        ? eligible.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml((a.title || a.id).slice(0, 40))}${a.width ? ` (${a.width}×${a.height})` : ''}</option>`).join('')
+        : '<option value="">no eligible image assets — import or generate one first</option>';
+      if (eligible.some((a) => a.id === prev)) picker.value = prev;
+      if (endPicker) {
+        endPicker.innerHTML = picker.innerHTML;
+        if (eligible.some((a) => a.id === endPrev)) endPicker.value = endPrev;
+      }
+      if (maskPicker) {
+        maskPicker.innerHTML = picker.innerHTML;
+        if (eligible.some((a) => a.id === maskPrev)) maskPicker.value = maskPrev;
+      }
+    }
+
+    // keep the video soundtrack picker in sync — audio assets only, exactly what the muxer accepts
+    const audioPicker = container.querySelector('#mh-audio-asset');
+    if (audioPicker) {
+      const prev = audioPicker.value;
+      const audioAssets = ui.assets.filter((a) => a.kind === 'audio');
+      audioPicker.innerHTML = '<option value="">none — silent video</option>'
+        + audioAssets.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml((a.title || a.id).slice(0, 40))} (${fmtBytes(a.bytes)})</option>`).join('');
+      if (audioAssets.some((a) => a.id === prev)) audioPicker.value = prev;
+    }
   }
 
   function renderGraphs() {
@@ -244,6 +277,46 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
 
         <div class="at-grid">
           <section class="sky-panel">
+            <h3>Create from prompt</h3>
+            <label class="mh-prompt-wrap">Prompt <input id="mh-prompt" placeholder="a fox made of aurora light, cinematic" data-mh-busy style="width:100%"></label>
+            <label class="mh-negative-wrap">Negative <input id="mh-negative" placeholder="blurry, watermark" data-mh-busy style="width:100%"></label>
+            <label class="mh-music-only" style="display:none">Lyrics <input id="mh-lyrics" placeholder="optional — [Verse]/[Chorus] markers; empty leans instrumental" data-mh-busy style="width:100%"></label>
+            <div class="at-row-actions" style="margin-top:6px;flex-wrap:wrap">
+              <label>mode <select id="mh-gen-mode" data-mh-busy>
+                <option value="txt2img">txt2img — create from intent</option>
+                <option value="img2img">img2img — vary an asset</option>
+                <option value="music">music — compose from tags</option>
+                <option value="video">video — motion from intent</option>
+                <option value="img2video">img2video — animate an asset</option>
+                <option value="flfvideo">flf video — direct motion between keyframes</option>
+                <option value="inpaint">inpaint — regenerate a masked region</option>
+                <option value="img2model">img2model — solidify an asset</option>
+              </select></label>
+              <label class="mh-img-only">model <input id="mh-checkpoint" placeholder="pick from inventory" data-mh-busy style="width:220px"></label>
+              <label class="mh-t2i-only">w <input id="mh-width" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px" title="multiple of 8 — latent geometry"></label>
+              <label class="mh-t2i-only">h <input id="mh-height" type="number" value="512" step="8" min="64" max="2048" data-mh-busy style="width:70px"></label>
+              <label class="mh-asset-only" style="display:none">source asset <select id="mh-i2i-asset" data-mh-busy style="max-width:200px"></select></label>
+              <label class="mh-flf-only" style="display:none">end frame <select id="mh-flf-end-asset" data-mh-busy style="max-width:200px"></select></label>
+              <label class="mh-inpaint-only" style="display:none">mask <select id="mh-mask-asset" data-mh-busy style="max-width:200px"></select></label>
+              <label class="mh-i2i-only" style="display:none" title="low preserves structure, high reimagines, 1 is honestly full regeneration">denoise <input id="mh-denoise" type="number" value="0.75" step="0.05" min="0.01" max="1" data-mh-busy style="width:64px"></label>
+              <label class="mh-music-only" style="display:none" title="generation time scales with this — honestly">seconds <input id="mh-music-seconds" type="number" value="30" step="1" min="1" max="600" data-mh-busy style="width:70px"></label>
+              <label class="mh-music-only" style="display:none">bpm <input id="mh-music-bpm" type="number" value="120" min="10" max="300" data-mh-busy style="width:64px"></label>
+              <label class="mh-music-only" style="display:none">key <input id="mh-music-key" value="C major" data-mh-busy style="width:90px" title="'C major', 'E minor', …"></label>
+              <label class="mh-video-only" style="display:none" title="multiple of 32 — temporal VAE geometry">w <input id="mh-video-width" type="number" value="640" step="32" min="32" max="1280" data-mh-busy style="width:70px"></label>
+              <label class="mh-video-only" style="display:none">h <input id="mh-video-height" type="number" value="352" step="32" min="32" max="1280" data-mh-busy style="width:70px"></label>
+              <label class="mh-video-only" style="display:none" title="4n+1 — temporal VAE structure; duration is frames/fps">frames <input id="mh-video-frames" type="number" value="33" min="5" max="121" data-mh-busy style="width:64px"></label>
+              <label class="mh-video-only" style="display:none">fps <input id="mh-video-fps" type="number" value="16" min="1" max="60" data-mh-busy style="width:56px"></label>
+              <label class="mh-video-only" style="display:none" title="optional — mux a registry audio asset (e.g. txt2music output) into the video container; duration stays frames/fps exactly, longer audio is cut">soundtrack <select id="mh-audio-asset" data-mh-busy style="max-width:180px"><option value="">none — silent video</option></select></label>
+              <label class="mh-model-only" style="display:none" title="latent grid density — template default 3072, drives cost directly">resolution <input id="mh-model-res" type="number" value="1024" step="256" min="256" max="4096" data-mh-busy style="width:80px"></label>
+              <label class="mh-model-only" style="display:none" title="voxel decode density — canonical 256">octree <input id="mh-model-octree" type="number" value="128" step="64" min="64" max="384" data-mh-busy style="width:70px"></label>
+              <label>steps <input id="mh-steps" type="number" value="20" min="1" max="150" data-mh-busy style="width:64px"></label>
+              <label>seed <input id="mh-seed" type="number" value="0" min="0" data-mh-busy style="width:90px" title="fixed seed = reproducible pixels exactly"></label>
+              <button data-mh-busy id="mh-generate-image-btn">Generate</button>
+            </div>
+            <p class="at-note" id="mh-gen-note">Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. inpainting exists (selective regeneration, milestone 84); lora/upscaling are honestly absent.</p>
+          </section>
+
+          <section class="sky-panel">
             <h3>Workflow graph studio</h3>
             <label>Graph name <input id="mh-graph-name" value="starter txt2img" data-mh-busy></label>
             <input type="hidden" id="mh-graph-parent" value="">
@@ -289,6 +362,125 @@ export function renderMediaHub(container, { state, api, onRefresh }) {
     container.querySelector('#mh-save-graph-btn')?.addEventListener('click', () => validateGraph(true));
     container.querySelector('#mh-nodes-btn')?.addEventListener('click', checkNodes);
     container.querySelector('#mh-import-btn')?.addEventListener('click', importFile);
+    const syncGenMode = () => {
+      const mode = container.querySelector('#mh-gen-mode')?.value || 'txt2img';
+      for (const el of container.querySelectorAll('.mh-t2i-only')) el.style.display = mode === 'txt2img' ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-i2i-only')) el.style.display = mode === 'img2img' ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-asset-only')) el.style.display = (mode === 'img2img' || mode === 'img2video' || mode === 'img2model' || mode === 'flfvideo' || mode === 'inpaint') ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-flf-only')) el.style.display = mode === 'flfvideo' ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-inpaint-only')) el.style.display = mode === 'inpaint' ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-model-only')) el.style.display = mode === 'img2model' ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-prompt-wrap')) el.style.display = mode === 'img2model' ? 'none' : '';
+      for (const el of container.querySelectorAll('.mh-music-only')) el.style.display = mode === 'music' ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-video-only')) el.style.display = (mode === 'video' || mode === 'img2video' || mode === 'flfvideo') ? '' : 'none';
+      for (const el of container.querySelectorAll('.mh-img-only')) el.style.display = (mode === 'music' || mode === 'video' || mode === 'img2video' || mode === 'flfvideo' || mode === 'img2model') ? 'none' : '';
+      for (const el of container.querySelectorAll('.mh-negative-wrap')) el.style.display = (mode === 'music' || mode === 'img2model') ? 'none' : '';
+      const note = container.querySelector('#mh-gen-note');
+      if (note) {
+        note.textContent = mode === 'img2img'
+          ? 'img2img: the source asset bytes upload content-addressed and become the latent — output dimensions follow the source exactly (no width/height, honestly). denoise is the creative control: low preserves structure, high reimagines, 1 is honestly full regeneration. Provenance chains input asset → graph → job → output.'
+          : mode === 'music'
+            ? 'music: the prompt becomes style tags — genre, instruments, mood. Compiles the canonical ACE-Step 1.5 workflow exactly — output is lossless FLAC, sample-exact duration, byte-identical given the seed. Time scales with duration honestly: tens of seconds warm, minutes cold. Negative prompting is not part of the ace-step architecture — honestly absent here, not hidden.'
+            : mode === 'video'
+              ? 'video: compiles the canonical wan2.2 ti2v workflow exactly — uni_pc/simple sampling, temporal VAE, fps-packed output. COST IS HONEST: the most expensive generation class — minutes to tens of minutes even warm on this GPU. Dimensions multiples of 32, frames 4n+1. Negative prompting applies (video architectures use it). OPTIONAL SOUNDTRACK: pick an audio asset to fuse music+video — duration stays frames/fps exactly, longer audio is cut at the container boundary.'
+            : mode === 'img2video'
+              ? 'img2video: the source asset becomes the first frame of motion — the creative chain closing (text became pixels became movement). DIMENSION HONESTY: the server scales the start image into the latent geometry — output is the compiled width/height, not the source dimensions. Same honest cost as video — minutes even warm. Provenance chains source asset → graph → job → video.'
+            : mode === 'flfvideo'
+              ? 'flf video: TWO keyframes composed by you — start asset plus end frame — the model interpolates the path between them. MOTION HONESTY: the in-between is hallucinated, no physics, no guarantee; close keyframes interpolate, distant ones morph. Byte-identical keyframes are refused. Dimensions follow the compiled geometry, not the sources. Minutes-scale cost.'
+            : mode === 'inpaint'
+              ? 'inpaint: regenerate a SELECTED REGION — transparent mask pixels regenerate, opaque preserve (never inverted). The mask must be a rgba png at source dimensions exactly — alpha-less masks regenerate nothing (implementation truth) and are refused. RE-RENDER TRUTH: the server re-renders everything through the VAE — the IDE composites outside-mask pixels byte-exact from your source and registers the raw render separately; the boundary is a hard seam, disclosed.'
+            : mode === 'img2model'
+              ? 'img2model: the source asset becomes SOLID GEOMETRY — a printable, measurable mesh. STRUCTURAL HONESTY: conditioning is visual only — no text prompt exists in this architecture (the field is hidden because it would be a lie); compose txt2img first for text-to-3D. Geometry only, no texture (upstream limitation). COST: the heaviest generation class — measured honestly. Output parses dependency-free and converts to STL for fabrication.'
+              : 'Compiles the canonical txt2img workflow exactly — byte-reproducible graph, inventory-verified (never substitutes a model), pixels deterministic given the seed. Generation executes on your ComfyUI server; first run may load the model for minutes, warm runs are seconds. inpainting exists (selective regeneration, milestone 84); lora/upscaling are honestly absent.';
+      }
+    };
+    container.querySelector('#mh-gen-mode')?.addEventListener('change', syncGenMode);
+    syncGenMode();
+    container.querySelector('#mh-generate-image-btn')?.addEventListener('click', async () => {
+      const num = (sel, fallback) => {
+        const v = Number(container.querySelector(sel)?.value);
+        return Number.isFinite(v) && v !== 0 ? v : fallback;
+      };
+      const mode = container.querySelector('#mh-gen-mode')?.value || 'txt2img';
+      const payload = {
+        prompt: container.querySelector('#mh-prompt')?.value?.trim(),
+        negative: container.querySelector('#mh-negative')?.value?.trim() || undefined,
+        checkpoint: container.querySelector('#mh-checkpoint')?.value?.trim(),
+        steps: num('#mh-steps', 20), seed: num('#mh-seed', 0),
+      };
+      let endpoint = '/api/media/generate-image';
+      if (mode === 'img2img') {
+        payload.assetId = container.querySelector('#mh-i2i-asset')?.value;
+        payload.denoise = num('#mh-denoise', 0.75);
+        endpoint = '/api/media/generate-img2img';
+      } else if (mode === 'music') {
+        payload.tags = payload.prompt;
+        payload.lyrics = container.querySelector('#mh-lyrics')?.value?.trim() || undefined;
+        payload.seconds = num('#mh-music-seconds', 30);
+        payload.bpm = num('#mh-music-bpm', 120);
+        payload.keyscale = container.querySelector('#mh-music-key')?.value?.trim() || 'C major';
+        delete payload.prompt;
+        delete payload.negative;
+        delete payload.checkpoint;
+        endpoint = '/api/media/generate-music';
+      } else if (mode === 'video') {
+        payload.width = num('#mh-video-width', 640);
+        payload.height = num('#mh-video-height', 352);
+        payload.frames = num('#mh-video-frames', 33);
+        payload.fps = num('#mh-video-fps', 16);
+        payload.audioAssetId = container.querySelector('#mh-audio-asset')?.value || undefined;
+        delete payload.checkpoint;
+        endpoint = '/api/media/generate-video';
+      } else if (mode === 'img2video') {
+        payload.assetId = container.querySelector('#mh-i2i-asset')?.value;
+        payload.width = num('#mh-video-width', 640);
+        payload.height = num('#mh-video-height', 352);
+        payload.frames = num('#mh-video-frames', 33);
+        payload.fps = num('#mh-video-fps', 16);
+        payload.audioAssetId = container.querySelector('#mh-audio-asset')?.value || undefined;
+        delete payload.checkpoint;
+        endpoint = '/api/media/generate-img2video';
+      } else if (mode === 'inpaint') {
+        payload.assetId = container.querySelector('#mh-i2i-asset')?.value;
+        payload.maskAssetId = container.querySelector('#mh-mask-asset')?.value;
+        endpoint = '/api/media/generate-inpaint';
+      } else if (mode === 'flfvideo') {
+        payload.startAssetId = container.querySelector('#mh-i2i-asset')?.value;
+        payload.endAssetId = container.querySelector('#mh-flf-end-asset')?.value;
+        payload.width = num('#mh-video-width', 640);
+        payload.height = num('#mh-video-height', 640);
+        payload.frames = num('#mh-video-frames', 33);
+        payload.fps = num('#mh-video-fps', 16);
+        payload.audioAssetId = container.querySelector('#mh-audio-asset')?.value || undefined;
+        delete payload.checkpoint;
+        delete payload.assetId;
+        endpoint = '/api/media/generate-flf-video';
+      } else if (mode === 'img2model') {
+        payload.assetId = container.querySelector('#mh-i2i-asset')?.value;
+        payload.resolution = num('#mh-model-res', 1024);
+        payload.octreeResolution = num('#mh-model-octree', 128);
+        delete payload.checkpoint;
+        delete payload.prompt;
+        delete payload.negative;
+        endpoint = '/api/media/generate-model3d';
+      } else {
+        payload.width = num('#mh-width', 512);
+        payload.height = num('#mh-height', 512);
+      }
+      if (mode !== 'img2model' && (mode === 'music' ? !payload.tags : !payload.prompt)) { setOutput('a prompt is required — generation without intent is meaningless'); return; }
+      if (mode !== 'music' && mode !== 'video' && mode !== 'img2video' && mode !== 'flfvideo' && mode !== 'img2model' && !payload.checkpoint) { setOutput('pick a model — Inventory server models lists exactly what the server has; never substituted'); return; }
+      if ((mode === 'img2img' || mode === 'img2video' || mode === 'img2model') && !payload.assetId) { setOutput(`pick a source asset — ${mode} creates from an existing image, never from nothing`); return; }
+      if (mode === 'flfvideo' && (!payload.startAssetId || !payload.endAssetId)) { setOutput('pick BOTH keyframes — first-last-frame video composes two images, never one, never none'); return; }
+      if (mode === 'inpaint' && (!payload.assetId || !payload.maskAssetId)) { setOutput('pick a source image AND a mask — inpainting repairs a region, it never guesses which one'); return; }
+      setBusy(true);
+      setOutput(`compiling canonical ${mode} workflow exactly, inventory-verifying, submitting…`);
+      try {
+        const res = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+        setOutput({ submitted: res.job?.id, promptId: res.job?.promptId, compiled: res.compiled, sourceAsset: res.sourceAssetId || undefined, note: 'warm generation is seconds; a cold model load can take minutes — refresh jobs below and collect when done' });
+        await refresh();
+      } catch (e) { setOutput(`generate failed: ${e.message}`); }
+      setBusy(false);
+    });
     container.querySelector('#mh-starter-btn')?.addEventListener('click', () => {
       container.querySelector('#mh-graph-json').value = STARTER_GRAPH;
       container.querySelector('#mh-graph-parent').value = '';

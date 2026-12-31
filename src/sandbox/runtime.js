@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { newId, truncate } from '../core/util.js';
 import { runSandboxedJs, resolveInWorkspace } from '../core/sandbox-js.js';
 import { fetchRisk, shellRisk } from '../guard/safety-floors.js';
@@ -27,12 +27,17 @@ export function isPrivateIp(ip) {
 }
 
 export class SandboxRuntime {
-  constructor({ cfg = null, policy = null, ledger = null, workspaceDir = null } = {}) {
+  constructor({ cfg = null, policy = null, ledger = null, workspaceDir = null, store = null } = {}) {
+    this.store = store;
     this.cfg = cfg || { workspaceDir: process.cwd(), security: { httpAllowlist: ['localhost', '127.0.0.1'] }, limits: { toolTimeoutMs: 30000 } };
     this.policy = policy;
     this.ledger = ledger;
     this.primaryRoot = path.resolve(workspaceDir || this.cfg.workspaceDir || process.cwd());
     this.workspaceRoots = [this.primaryRoot];
+    // folders the operator mounted stay mounted after a restart; ones that are gone are skipped
+    for (const dir of this.store?.kvGet?.('sandbox:roots', []) || []) {
+      if (!this.workspaceRoots.includes(dir) && fs.existsSync(dir) && fs.statSync(dir).isDirectory()) this.workspaceRoots.push(dir);
+    }
     this.processes = new Map(); // shellId -> { id, proc, command, cwd, stdout, stderr, exitCode, running, startedAt }
   }
 
@@ -43,6 +48,7 @@ export class SandboxRuntime {
     }
     if (!this.workspaceRoots.includes(resolved)) {
       this.workspaceRoots.push(resolved);
+      this.store?.kvSet?.('sandbox:roots', this.workspaceRoots.slice(1));
       this.ledger?.append('sandbox.add_workspace', { dir: resolved }, 'sandbox');
     }
     return { added: resolved, roots: [...this.workspaceRoots] };
@@ -190,6 +196,11 @@ export class SandboxRuntime {
       shell: true,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
+      // posix: the shell must lead its own process group or the tree kill can only
+      // signal the shell itself — the real command survives orphaned holding the
+      // pipes open (duet review: a 2s timeout returned after 25s). windows kills
+      // the whole tree through taskkill /T.
+      detached: process.platform !== 'win32',
     });
     const rec = {
       id,
@@ -211,7 +222,7 @@ export class SandboxRuntime {
     proc.stderr.on('data', (d) => { rec.stderr = appendCap(rec.stderr, d); });
     const timer = setTimeout(() => {
       rec.timedOut = true;
-      try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+      killTree(proc, 'SIGKILL');
     }, timeoutMs);
     rec.donePromise = new Promise((resolve) => {
       proc.on('close', (code) => {
@@ -276,8 +287,8 @@ export class SandboxRuntime {
     const rec = this.processes.get(shellId);
     if (!rec) return { ok: false, reason: `Unknown shellId: ${shellId}` };
     if (rec.running) {
-      try { rec.proc.kill('SIGTERM'); } catch { /* ignore */ }
-      setTimeout(() => { if (rec.running) try { rec.proc.kill('SIGKILL'); } catch { /* ignore */ } }, 200);
+      killTree(rec.proc, 'SIGTERM');
+      setTimeout(() => { if (rec.running) killTree(rec.proc, 'SIGKILL'); }, 200);
     }
     return { ok: true, shellId };
   }
@@ -288,3 +299,20 @@ export class SandboxRuntime {
     }
   }
 }
+
+// Kill the whole process tree of a shell-launched command. shell:true means the
+// direct child is an intermediate shell — killing it alone orphans the real
+// command, which then holds the pipes open and pins the host event loop. posix:
+// signal the process group (-pid, valid because the spawn is detached), then the
+// direct pid as fallback. windows: taskkill /T walks the tree, /F because a
+// timeout/cancel deadline has already passed.
+function killTree(proc, signal) {
+  if (!proc || !proc.pid) return;
+  if (process.platform === 'win32') {
+    execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], () => {});
+    return;
+  }
+  try { process.kill(-proc.pid, signal); } catch { /* ignore */ }
+  try { process.kill(proc.pid, signal); } catch { /* ignore */ }
+}
+

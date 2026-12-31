@@ -242,6 +242,8 @@ export class AgentRuntime {
       signal,
       temperature: 0.3,
       maxTokens: 600,
+      profileId: agent.meta?.modelProfileId || null,
+      ...(agent.meta?.modelBackend?.model ? { model: agent.meta.modelBackend.model } : {}),
       messages: [
         { role: 'system', content: `${agent.systemPrompt}\nAnswer this ephemeral side-question (/btw) concisely without modifying any state or calling tools.` },
         ...contextMessages,
@@ -263,6 +265,9 @@ export class AgentRuntime {
     const depth = opts.depth || 0;
     const sessionId = opts.sessionId || null;
     const span = opts.span?.child(`agent ${agent.id}`, { kind: 'agent', agentId: agent.id }) || null;
+    const boundProfileId = agent.meta?.modelProfileId || null;
+    const exactProfileId = opts.profileId || boundProfileId;
+    const exactModel = exactProfileId && exactProfileId === boundProfileId ? (agent.meta?.modelBackend?.model || null) : null;
     const traits = agent.traits;
     const maxSteps = Math.min(traits.maxSteps || 6, (this.cfg.limits?.maxAgentSteps || 8) + 4);
     const toolList = this.#toolListFor(agent, depth);
@@ -273,7 +278,8 @@ export class AgentRuntime {
 
     // Skill-first routing
     let shadow = null, seekable = false;
-    if (this.crystallizer && this.cfg.skills?.first !== false && opts.skillFirst !== false && !Number.isInteger(opts.seed)) {
+    const exactModelBound = Boolean(agent.meta?.modelProfileId);
+    if (!exactModelBound && this.crystallizer && this.cfg.skills?.first !== false && opts.skillFirst !== false && !Number.isInteger(opts.seed)) {
       const routed = await this.crystallizer.route(task, {
         signal: opts.signal,
         privacy: opts.privacy || 'normal',
@@ -346,6 +352,8 @@ export class AgentRuntime {
           maxTokens: 1400,
           privacy: opts.privacy || 'normal',
           missionId: opts.missionId,
+          profileId: exactProfileId,
+          ...(exactModel ? { model: exactModel } : {}),
           span,
           signal: opts.signal,
           ...(Number.isInteger(opts.seed) ? { seed: opts.seed * 100 + turn } : {}),

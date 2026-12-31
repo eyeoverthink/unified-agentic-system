@@ -1203,7 +1203,85 @@ export const MIGRATIONS = [
   ALTER TABLE timeline_clips ADD COLUMN title_size INTEGER NOT NULL DEFAULT 48;
   ALTER TABLE timeline_clips ADD COLUMN title_color TEXT NOT NULL DEFAULT 'white';
   `,
-  // v30: Internet exposure — public gateway with virtual host routing and ACME certificates
+  // v30: transition types beyond fade (wipe/slide/dissolve/radial — validated allowlist)
+  `
+  ALTER TABLE timeline_clips ADD COLUMN transition_type TEXT NOT NULL DEFAULT 'fade';
+  `,
+  // v31: per-clip color correction (ffmpeg eq passthrough — brightness/contrast/saturation/gamma,
+  // null = untouched). Exact per-pixel arithmetic, pixel-proven in the verification chain.
+  `
+  ALTER TABLE timeline_clips ADD COLUMN color_brightness REAL;
+  ALTER TABLE timeline_clips ADD COLUMN color_contrast REAL;
+  ALTER TABLE timeline_clips ADD COLUMN color_saturation REAL;
+  ALTER TABLE timeline_clips ADD COLUMN color_gamma REAL;
+  `,
+  // v32: TLS proxy bind host — loopback-first binding is the honest default; a wide bind
+  // is an explicit operator choice and the row must record which one truthfully
+  `
+  ALTER TABLE tls_proxies ADD COLUMN listen_host TEXT NOT NULL DEFAULT '0.0.0.0';
+  `,
+  // v33: Model Command Center — managed llama.cpp runtimes, remote endpoint registry,
+  // and exact agent-to-model-backend bindings. No secrets live here; api_key_ref points
+  // at the encrypted vault and endpoint rows never contain bearer tokens.
+  `
+  CREATE TABLE IF NOT EXISTS model_runtimes (
+    id TEXT PRIMARY KEY,
+    weight_id TEXT,
+    model_path TEXT NOT NULL,
+    runtime TEXT NOT NULL DEFAULT 'llama.cpp',
+    status TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    pid INTEGER,
+    endpoint TEXT,
+    alias TEXT NOT NULL,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    log_path TEXT,
+    last_error TEXT,
+    actor TEXT NOT NULL,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    started TEXT,
+    stopped TEXT
+  );
+  CREATE INDEX IF NOT EXISTS model_runtimes_status ON model_runtimes(status);
+  CREATE INDEX IF NOT EXISTS model_runtimes_weight ON model_runtimes(weight_id);
+
+  CREATE TABLE IF NOT EXISTS model_endpoints (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    driver TEXT NOT NULL,
+    url TEXT NOT NULL,
+    protocol TEXT NOT NULL DEFAULT 'openai-compat',
+    api_key_ref TEXT,
+    source TEXT NOT NULL DEFAULT 'manual',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'unprobed',
+    models_json TEXT NOT NULL DEFAULT '[]',
+    last_error TEXT,
+    last_probed TEXT,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    actor TEXT NOT NULL,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS model_endpoints_status ON model_endpoints(status);
+  CREATE INDEX IF NOT EXISTS model_endpoints_driver ON model_endpoints(driver);
+
+  CREATE TABLE IF NOT EXISTS model_agent_bindings (
+    agent_id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    model TEXT,
+    runtime_id TEXT,
+    endpoint_id TEXT,
+    backend_label TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS model_agent_bindings_profile ON model_agent_bindings(profile_id);
+  `,
+  // v34: Internet exposure — public gateway with virtual host routing and ACME certificates
   `
   CREATE TABLE IF NOT EXISTS gateway_vhosts (
     id TEXT PRIMARY KEY,

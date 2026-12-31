@@ -10,7 +10,10 @@ import { renderAbsorb } from './components/absorb.js';
 import { renderAgentsTeaching } from './components/agents-teaching.js';
 import { renderMediaHub } from './components/media-hub.js';
 import { renderWeightsTraining } from './components/weights-training.js';
+import { renderModelCenter } from './components/model-center.js';
 import { renderFeedsHub } from './components/feeds-hub.js';
+import { renderWebviewHub } from './components/webview-hub.js';
+import { renderRecordingHub } from './components/recording-hub.js';
 import { renderCreationsHub } from './components/creations-hub.js';
 import { renderCompanionHub } from './components/companion-hub.js';
 import { renderOuroborosHub } from './components/ouroboros-hub.js';
@@ -19,6 +22,7 @@ import { renderStudioHub } from './components/studio-hub.js';
 import { renderEditingHub } from './components/editing-hub.js';
 import { renderHostingHub } from './components/hosting-hub.js';
 import { renderFabricationHub } from './components/fabrication-hub.js';
+import { renderSimulationHub } from './components/simulation-hub.js';
 import { renderMailHub } from './components/mail-hub.js';
 import { renderTimelineHub } from './components/timeline-hub.js';
 import { renderMusicHub } from './components/music-hub.js';
@@ -98,6 +102,7 @@ function switchTab(tab) {
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
   renderActiveTab();
+  globalThis.scrollTo?.(0, 0);
 }
 
 function renderProvidersView(container) {
@@ -122,6 +127,14 @@ function renderProvidersView(container) {
           <button id="prov-refresh-btn" class="btn-secondary">Refresh</button>
         </div>
         <pre>${JSON.stringify(models.roles || {}, null, 2)}</pre>
+      </div>
+
+      <div class="card" style="grid-column: 1 / -1">
+        <h3>Service Connections — sign in once, use everywhere</h3>
+        <div style="font-size:12px;color:var(--color-muted);margin-bottom:8px">
+          OAuth2+PKCE sign-in with vault-sealed tokens (AES-256-GCM — plaintext never at rest). Real-world providers need your own registered client id — unconfigured means exactly that, honestly. Tokens never appear in this UI.
+        </div>
+        <div id="conn-rows"></div>
       </div>
 
       <div class="card">
@@ -160,6 +173,79 @@ function renderProvidersView(container) {
     state.vault = await api('/api/vault');
     renderProvidersView(container);
   });
+
+  // ---- service connections: the provider sign-in frame surface ----
+  const connRows = container.querySelector('#conn-rows');
+  const connections = (state.providerConnections?.providers) || [];
+  if (connRows) {
+    const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    connRows.innerHTML = connections.length ? connections.map((p) => {
+      const st = p.status || {};
+      const pill = st.state === 'signed-in'
+        ? `<span class="sky-pill ok">signed in${st.username ? ` as ${esc(st.username)}` : ''}${st.expiresInSeconds != null ? ` · ${Math.round(st.expiresInSeconds / 60)}min` : ''}</span>`
+        : st.state === 'expired'
+          ? '<span class="sky-pill warn">expired — sign in again</span>'
+          : '<span class="sky-pill">signed out</span>';
+      const cfg = p.configured
+        ? '<span class="sky-pill ok">configured</span>'
+        : `<span class="sky-pill warn" title="${esc(p.disclosure)}">unconfigured — client id needed</span>`;
+      return `<div class="event-item" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap" data-conn="${esc(p.id)}">
+        <strong style="min-width:150px">${esc(p.name)}</strong>
+        ${pill}${cfg}
+        <span style="flex:1"></span>
+        ${p.configured ? `<button class="btn-primary conn-signin" data-conn-signin="${esc(p.id)}">Sign in</button>` : ''}
+        ${!p.configured && !p.selfHosted ? `<input class="conn-clientid" data-conn-cid="${esc(p.id)}" placeholder="client id from provider console" style="width:200px"><button class="btn-secondary conn-configure" data-conn-configure="${esc(p.id)}">Configure</button>` : ''}
+        ${st.state === 'signed-in' ? `<button class="btn-secondary conn-signout" data-conn-signout="${esc(p.id)}">Sign out</button>` : ''}
+        <div style="width:100%;font-size:11px;color:var(--color-muted)">${esc(p.disclosure)}</div>
+        ${p.selfHosted ? `<div style="width:100%;font-size:11px;color:var(--color-muted)">first time? set up the local account: <input class="conn-user" placeholder="username" style="width:110px"> <input class="conn-pass" type="password" placeholder="passphrase" style="width:110px"> (account lives in your IDE only)</div>` : ''}
+      </div>`;
+    }).join('') : '<div class="event-item">loading provider definitions…</div>';
+
+    connRows.querySelectorAll('[data-conn-signin]').forEach((btn) => btn.addEventListener('click', async () => {
+      const id = btn.dataset.connSignin;
+      const row = connRows.querySelector(`[data-conn="${id}"]`);
+      const body = {};
+      if (id === 'uas-local') {
+        const user = row?.querySelector('.conn-user')?.value?.trim();
+        const pass = row?.querySelector('.conn-pass')?.value;
+        if (user && pass) { body.username = user; body.passphrase = pass; }
+      }
+      btn.disabled = true;
+      try {
+        const res = await api(`/api/providers/${encodeURIComponent(id)}/signin`, { method: 'POST', body: JSON.stringify(body) });
+        if (res?.authorizeUrl) {
+          window.open(res.authorizeUrl, '_blank', 'width=560,height=720');
+          alert(`sign-in opened in a new window — complete the consent there.
+
+${res.disclosure || ''}
+
+when the outcome page appears, come back and refresh.`);
+        }
+      } catch (e) {
+        alert(`sign-in could not start: ${e.message}`);
+      }
+      btn.disabled = false;
+    }));
+    connRows.querySelectorAll('[data-conn-configure]').forEach((btn) => btn.addEventListener('click', async () => {
+      const id = btn.dataset.connConfigure;
+      const input = connRows.querySelector(`[data-conn-cid="${id}"]`);
+      const clientId = input?.value?.trim();
+      if (!clientId) { alert('paste the exact client id from the provider console first'); return; }
+      try {
+        await api(`/api/providers/${encodeURIComponent(id)}/configure`, { method: 'POST', body: JSON.stringify({ clientId }) });
+        state.providerConnections = await api('/api/providers');
+        renderProvidersView(container);
+      } catch (e) { alert(`configure failed: ${e.message}`); }
+    }));
+    connRows.querySelectorAll('[data-conn-signout]').forEach((btn) => btn.addEventListener('click', async () => {
+      const id = btn.dataset.connSignout;
+      try {
+        await api(`/api/providers/${encodeURIComponent(id)}/signout`, { method: 'POST', body: '{}' });
+        state.providerConnections = await api('/api/providers');
+        renderProvidersView(container);
+      } catch (e) { alert(`sign-out failed: ${e.message}`); }
+    }));
+  }
 }
 
 function renderProofView(container) {
@@ -239,15 +325,19 @@ function renderActiveTab() {
     agents: () => renderAgentsTeaching(document.getElementById('view-agents'), { state, api, onRefresh: refreshAll }),
     media: () => renderMediaHub(document.getElementById('view-media'), { state, api, onRefresh: refreshAll }),
     weights: () => renderWeightsTraining(document.getElementById('view-weights'), { state, api, onRefresh: refreshAll }),
+    'model-center': () => renderModelCenter(document.getElementById('view-model-center'), { state, api, onRefresh: refreshAll }),
     feeds: () => renderFeedsHub(document.getElementById('view-feeds'), { state, api, onRefresh: refreshAll }),
+    webview: () => renderWebviewHub(document.getElementById('view-webview'), { state, api, onRefresh: refreshAll }),
     creations: () => renderCreationsHub(document.getElementById('view-creations'), { state, api, onRefresh: refreshAll }),
     companion: () => renderCompanionHub(document.getElementById('view-companion'), { state, api, onRefresh: refreshAll }),
     ouroboros: () => renderOuroborosHub(document.getElementById('view-ouroboros'), { state, api, onRefresh: refreshAll }),
     deploy: () => renderDeployHub(document.getElementById('view-deploy'), { state, api, onRefresh: refreshAll }),
     studio: () => renderStudioHub(document.getElementById('view-studio'), { state, api, onRefresh: refreshAll }),
     editing: () => renderEditingHub(document.getElementById('view-editing'), { state, api, onRefresh: refreshAll }),
+    recording: () => renderRecordingHub(document.getElementById('view-recording'), { state, api, onRefresh: refreshAll }),
     hosting: () => renderHostingHub(document.getElementById('view-hosting'), { state, api, onRefresh: refreshAll }),
     fabrication: () => renderFabricationHub(document.getElementById('view-fabrication'), { state, api, onRefresh: refreshAll }),
+    simulation: () => renderSimulationHub(document.getElementById('view-simulation'), { state, api, onRefresh: refreshAll }),
     mail: () => renderMailHub(document.getElementById('view-mail'), { state, api, onRefresh: refreshAll }),
     timeline: () => renderTimelineHub(document.getElementById('view-timeline'), { state, api, onRefresh: refreshAll }),
     music: () => renderMusicHub(document.getElementById('view-music'), { state, api, onRefresh: refreshAll }),
@@ -299,8 +389,10 @@ async function refreshAll() {
 async function refreshAllOnce() {
   try {
     const authStatus = await api('/api/auth/status');
-    if (!authStatus?.ok && !state.token) {
-      setStatus('Enter API Bearer token or open a kl1.* signin link to authenticate.');
+    if (!authStatus?.ok) {
+      setStatus(state.token
+        ? 'Not connected: the app refused this token. Enter the current API token, or open a new kl1.* signin link.'
+        : 'Enter API Bearer token or open a kl1.* signin link to authenticate.');
       renderChrome();
       renderActiveTab();
       return;
@@ -310,7 +402,7 @@ async function refreshAllOnce() {
       status, agents, missions, models, drivers, skills, ledger, sov, mcpApps,
       board, members, wt, workflows, routines, devWt, devTickets, devFw,
       pocketApps, madeKits, crmCust, crmProps, channels, emails, approvals,
-      wd, disputes, vault, policy, config, toolsCatalog, mcpServers, mcpGrants, sandboxRoots,
+      wd, disputes, vault, policy, config, toolsCatalog, mcpServers, mcpGrants, sandboxRoots, providerConnections,
     ] = await Promise.all([
       safe(api('/api/status'), null),
       safe(api('/api/agents'), []),
@@ -345,6 +437,7 @@ async function refreshAllOnce() {
       safe(api('/api/mcp/servers'), []),
       safe(api('/api/mcp/grants'), []),
       safe(api('/api/sandbox/roots'), []),
+      safe(api('/api/providers'), { providers: [] }),
     ]);
     const normChannels = Array.isArray(channels) ? channels : (channels?.channels || []);
     Object.assign(state, {
@@ -352,7 +445,7 @@ async function refreshAllOnce() {
       swarmBoard: board, swarmMembers: members, swarmWorktrees: wt, workflows, routines,
       devWorktrees: devWt, devTickets, devFrameworks: devFw, pocketApps, madeKits,
       crmCustomers: crmCust, crmProposals: crmProps, channels: normChannels, emails, approvals,
-      watchdogFindings: wd, factDisputes: disputes, vault, policy, config, toolsCatalog, mcpServers, mcpGrants, sandboxRoots,
+      watchdogFindings: wd, factDisputes: disputes, vault, policy, config, toolsCatalog, mcpServers, mcpGrants, sandboxRoots, providerConnections,
     });
 
     const sel = document.getElementById('intent-agent');
@@ -482,8 +575,13 @@ async function bootUi() {
     setStatus(`Asking ${agent}...`);
     try {
       const res = await api(`/api/agents/${encodeURIComponent(agent)}/ask`, { method: 'POST', body: JSON.stringify({ task, privacy }) });
-      setStatus(`Answer (${res.model || 'skill'}): ${String(res.final || '').slice(0, 140)}`);
+      const box = document.getElementById('intent-answer');
+      if (box) {
+        box.textContent = String(res.final || '');
+        box.hidden = !box.textContent;
+      }
       await refreshAll();
+      setStatus(`Answered by ${res.model || 'skill'}`);
     } catch (e) {
       setStatus(`Error: ${e.message}`);
     }

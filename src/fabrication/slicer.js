@@ -7,9 +7,10 @@
 // never tuned fudge factors. Output is byte-deterministic: same mesh + same parameters
 // = same sha256, proven in tests.
 //
-// Honest boundary: manifold meshes only (open loops are reported, not hidden); no
-// supports, no retraction tuning, no brim/raft, no adaptive layer heights, no mesh
-// repair, single material, no pressure advance. Speeds/temps are operator parameters
+// Honest boundary: manifold meshes only (open loops are reported, not hidden); supports
+// exist as exact grid-columns (pointwise semantics — no support perimeters/interface
+// layers/z-gap tuning/tree branching); no retraction tuning, no brim/raft, no adaptive
+// layer heights, no mesh repair, single material, no pressure advance. Speeds/temps are operator parameters
 // passed through verbatim — the slicer computes geometry, not print wisdom.
 
 const EPS = 1e-4;
@@ -130,12 +131,133 @@ export function scanlineInfill(loops, spacing, angleDeg) {
   return segments;
 }
 
+/** 2D point-in-loop test — even-odd ray casting, exact arithmetic in the slicer's EPS discipline. */
+export function pointInLoops(loops, x, y) {
+  let inside = false;
+  for (const loop of loops) {
+    for (let i = 0; i < loop.length; i++) {
+      const p = loop[i];
+      const q = loop[(i + 1) % loop.length];
+      const dy = q[1] - p[1];
+      if (Math.abs(dy) < 1e-12) continue;
+      const t = (y - p[1]) / dy;
+      if (t < 0 || t >= 1) continue;
+      const xi = p[0] + t * (q[0] - p[0]);
+      if (xi > x) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** 2D point-in-triangle test — exact sign-of-cross arithmetic, EPS boundary discipline. */
+function pointInTriangle2D(x, y, a, b, c) {
+  const s1 = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+  const s2 = (c[0] - b[0]) * (y - b[1]) - (c[1] - b[1]) * (x - b[0]);
+  const s3 = (a[0] - c[0]) * (y - c[1]) - (a[1] - c[1]) * (x - c[0]);
+  const pos = (s1 >= -EPS && s2 >= -EPS && s3 >= -EPS);
+  const neg = (s1 <= EPS && s2 <= EPS && s3 <= EPS);
+  return pos || neg;
+}
+
+/** Plane z of a triangle at (x, y) — exact arithmetic; overhang facets are never vertical
+ * (nz = 0 fails the overhang threshold by construction), so the evaluation is always well-defined. */
+function planeZAt(t, x, y) {
+  const ux = t.b[0] - t.a[0]; const uy = t.b[1] - t.a[1]; const uz = t.b[2] - t.a[2];
+  const vx = t.c[0] - t.a[0]; const vy = t.c[1] - t.a[1]; const vz = t.c[2] - t.a[2];
+  const nx = uy * vz - uz * vy;
+  const ny = uz * vx - ux * vz;
+  const nz = ux * vy - uy * vx;
+  // plane: n . (p - a) = 0  =>  z = a.z - (nx*(x-a.x) + ny*(y-a.y)) / nz
+  return t.a[2] - (nx * (x - t.a[0]) + ny * (y - t.a[1])) / nz;
+}
+
+/**
+ * Grid-column support computation — exact pointwise semantics, no polygon booleans.
+ * Support material exists at layer z, grid point (x, y) if and only if:
+ *   (a) some overhang triangle's xy-projection covers (x, y) with its plane strictly
+ *       overhead at that point — the overhang is physically above this layer, and
+ *   (b) the model does NOT occupy (x, y) at layer z — where the model is present no
+ *       support is needed, so columns terminate exactly on model surfaces or the plate.
+ * This is the grid/pillar pattern of real slicers, honestly scoped: no support perimeters,
+ * no interface layers, no z-gap tuning, no tree branching — documented boundary.
+ * Deterministic fixed grid: rows/cols anchored at model xy minimum, half-spacing inset,
+ * fixed iteration order — byte-exact across runs.
+ */
+export function computeSupports(triangles, layerLoops, zPlanes, { supportSpacing = 2, supportAngleDeg = 45, plateZ } = {}) {
+  if (!(supportSpacing > 0)) throw new Error('supportSpacing must be positive');
+  const thresholdNZ = -Math.cos((supportAngleDeg * Math.PI) / 180);
+  let minZ = Infinity;
+  for (const t of triangles) for (const v of [t.a, t.b, t.c]) minZ = Math.min(minZ, v[2]);
+  if (plateZ != null) minZ = plateZ;
+  // overhang source triangles — the same exact rule as analyzeOverhang, computed here so
+  // the slicer is self-contained: normal tilts past threshold AND not plate-supported
+  const overhangs = [];
+  for (const t of triangles) {
+    const ux = t.b[0] - t.a[0]; const uy = t.b[1] - t.a[1]; const uz = t.b[2] - t.a[2];
+    const vx = t.c[0] - t.a[0]; const vy = t.c[1] - t.a[1]; const vz = t.c[2] - t.a[2];
+    const cx = uy * vz - uz * vy;
+    const cy = uz * vx - ux * vz;
+    const cz = ux * vy - uy * vx;
+    const cl = Math.hypot(cx, cy, cz);
+    if (cl < 1e-12) continue;
+    const nz = cz / cl;
+    const onPlate = t.a[2] === minZ && t.b[2] === minZ && t.c[2] === minZ;
+    if (!onPlate && nz <= thresholdNZ) overhangs.push(t);
+  }
+  if (!overhangs.length) return { supportLayers: zPlanes.map(() => []), overhangCount: 0 };
+
+  // deterministic grid over the model xy bounds
+  let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+  for (const t of triangles) for (const v of [t.a, t.b, t.c]) {
+    minX = Math.min(minX, v[0]); maxX = Math.max(maxX, v[0]);
+    minY = Math.min(minY, v[1]); maxY = Math.max(maxY, v[1]);
+  }
+  const supportLayers = [];
+  for (let li = 0; li < zPlanes.length; li++) {
+    const z = zPlanes[li];
+    const loops = layerLoops[li];
+    const rows = [];
+    for (let gy = minY + supportSpacing / 2; gy < maxY; gy += supportSpacing) {
+      const rowPts = [];
+      for (let gx = minX + supportSpacing / 2; gx < maxX; gx += supportSpacing) {
+        // (a) overhang strictly overhead at this point?
+        let overhead = false;
+        for (const t of overhangs) {
+          if (!pointInTriangle2D(gx, gy, [t.a[0], t.a[1]], [t.b[0], t.b[1]], [t.c[0], t.c[1]])) continue;
+          const pz = planeZAt(t, gx, gy);
+          if (pz > z) { overhead = true; break; }
+        }
+        if (!overhead) continue;
+        // (b) model must not occupy this point at this layer
+        if (pointInLoops(loops, gx, gy)) continue;
+        rowPts.push(gx);
+      }
+      if (rowPts.length) rows.push({ y: gy, xs: rowPts });
+    }
+    // emission form: contiguous xs runs on each row become line segments — the grid
+    // pattern real slicers print, honestly minimal
+    const segments = [];
+    for (const row of rows) {
+      let runStart = null; let prev = null;
+      for (const gx of row.xs) {
+        if (runStart == null) { runStart = gx; prev = gx; continue; }
+        if (Math.abs(gx - prev - supportSpacing) < EPS) { prev = gx; continue; }
+        segments.push([[runStart, row.y], [prev, row.y]]);
+        runStart = gx; prev = gx;
+      }
+      if (runStart != null) segments.push([[runStart, row.y], [prev, row.y]]);
+    }
+    supportLayers.push(segments);
+  }
+  return { supportLayers, overhangCount: overhangs.length };
+}
+
 /**
  * Slice triangles into per-layer toolpaths.
  * Returns { layers: [{ z, loops, infill, perimeterLen, infillLen }], openLoopLayers } —
  * openLoopLayers honestly names layers whose contours did not close.
  */
-export function sliceMesh(triangles, { layerHeight = 0.2, infillSpacing = 0, zMin = null, zMax = null } = {}) {
+export function sliceMesh(triangles, { layerHeight = 0.2, infillSpacing = 0, zMin = null, zMax = null, supportSpacing = 0, supportAngleDeg = 45 } = {}) {
   if (!triangles?.length) throw new Error('no triangles to slice');
   if (!(layerHeight > 0)) throw new Error('layerHeight must be positive');
   let lo = Infinity; let hi = -Infinity;
@@ -166,7 +288,22 @@ export function sliceMesh(triangles, { layerHeight = 0.2, infillSpacing = 0, zMi
       infillLen: infill.reduce((n, s) => n + Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]), 0),
     });
   }
-  return { layers, openLoopLayers, zMin: lo, zMax: hi, layerCount: layers.length };
+  // support columns — exact pointwise semantics; zero spacing disables byte-compatibly
+  let supportOverhangCount = 0;
+  if (supportSpacing > 0) {
+    const computed = computeSupports(
+      triangles,
+      layers.map((l) => l.loops),
+      layers.map((l) => l.z),
+      { supportSpacing, supportAngleDeg },
+    );
+    supportOverhangCount = computed.overhangCount;
+    layers.forEach((l, i) => {
+      l.support = computed.supportLayers[i];
+      l.supportLen = computed.supportLayers[i].reduce((n, seg) => n + Math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]), 0);
+    });
+  }
+  return { layers, openLoopLayers, zMin: lo, zMax: hi, layerCount: layers.length, supportOverhangCount };
 }
 
 function fmt(n) {
@@ -235,6 +372,12 @@ export function emitGcode(plan, {
       const len = Math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]);
       extrudeTo(seg[1], layer.z, len, infillSpeed || layerSpeed);
     }
+    for (const seg of layer.support || []) {
+      move(seg[0], layer.z, travelSpeed);
+      const len = Math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]);
+      lines.push('; support column segment');
+      extrudeTo(seg[1], layer.z, len, infillSpeed || layerSpeed);
+    }
   }
   lines.push('M104 S0 ; nozzle off');
   lines.push('M140 S0 ; bed off');
@@ -260,6 +403,8 @@ export function sliceToGcode(triangles, opts = {}) {
     infillSpacing: opts.infillSpacing ?? 0,
     zMin: opts.zMin,
     zMax: opts.zMax,
+    supportSpacing: opts.supportSpacing ?? 0,
+    supportAngleDeg: opts.supportAngleDeg ?? 45,
   });
   const out = emitGcode(plan, opts);
   return { ...out, plan };

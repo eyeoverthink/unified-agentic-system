@@ -77,6 +77,10 @@ import { VisualOperator } from './skydive/visual-operator.js';
 import { DesktopBridge } from './skydive/desktop-bridge.js';
 import { registerSkydiveTools } from './skydive/tools.js';
 import { AbsorbEngine } from './absorb/engine.js';
+import { WebviewEngine } from './webview/engine.js';
+import { RecordingEngine } from './recording/engine.js';
+import { registerRecordingTools } from './recording/tools.js';
+import { registerWebviewTools } from './webview/tools.js';
 import { registerAbsorbTools } from './absorb/tools.js';
 import { AgentManager } from './agents/manager.js';
 import { registerAgentManagerTools } from './agents/manager-tools.js';
@@ -89,6 +93,12 @@ import { WeightInventory } from './weights/inventory.js';
 import { DownloadManager } from './weights/downloads.js';
 import { TrainingEngine } from './weights/training.js';
 import { registerWeightTools } from './weights/tools.js';
+import { TailscaleClient } from './model-center/tailscale.js';
+import { LlamaRuntimeManager } from './model-center/llama.js';
+import { ModelCenterService } from './model-center/service.js';
+import { registerModelCenterTools } from './model-center/tools.js';
+import { ProviderEngine } from './providers/engine.js';
+import { registerProviderTools } from './providers/tools.js';
 import { FeedEngine } from './feeds/engine.js';
 import { registerFeedTools } from './feeds/tools.js';
 import { CompanionPairing } from './companion/pairing.js';
@@ -114,8 +124,10 @@ import { registerGatewayTools } from './net/gateway-tools.js';
 import { HostEngine } from './hosting/engine.js';
 import { registerHostingTools } from './hosting/tools.js';
 import { FabricationEngine } from './fabrication/engine.js';
+import { SimulationEngine } from './simulation/engine.js';
 import { CircuitEngine } from './circuit/engine.js';
 import { registerFabricationTools } from './fabrication/tools.js';
+import { registerSimulationTools } from './simulation/tools.js';
 import { registerCrmTools } from './crm/tools.js';
 import { registerCircuitTools } from './circuit/tools.js';
 import { MailEngine } from './mail/engine.js';
@@ -185,6 +197,7 @@ export class Agency {
       tracer: this.tracer,
       bus: this.bus,
       store: this.store,
+      vault: this.vault,
     });
 
     // Privacy Membrane
@@ -389,7 +402,7 @@ export class Agency {
     this.kuramotoConsensus = kuramotoConsensus;
 
     // M4: Sandbox, Browser, CUA, Remote Desktop, AgentDB, Dev Mode
-    this.sandbox = new SandboxRuntime({ cfg: this.cfg, policy: this.policy, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
+    this.sandbox = new SandboxRuntime({ cfg: this.cfg, policy: this.policy, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir, store: this.store });
     const browserIdentity = new BrowserIdentity();
     this.browser = new BrowserCdp({ cfg: this.cfg, sandbox: this.sandbox, identity: browserIdentity, vault: this.vault, ledger: this.ledger, bus: this.bus, approvals: this.approvals, policy: this.policy });
     this.previewProxy = new BrowserPreviewProxy({ sandbox: this.sandbox });
@@ -399,7 +412,9 @@ export class Agency {
     this.desktopBridge = new DesktopBridge({ home: this.cfg.home, router: this.router, ledger: this.ledger, bus: this.bus });
     this.skydive.desktopBridge = this.desktopBridge;
     this.absorb = new AbsorbEngine({ home: this.cfg.home, store: this.store, sandbox: this.sandbox, router: this.router, memory: this.memory, knowledgeFacts: this.knowledgeFacts, identity: browserIdentity, ledger: this.ledger, bus: this.bus });
+    this.webview = new WebviewEngine({ home: this.cfg.home, sandbox: this.sandbox, identity: browserIdentity, store: this.store, ledger: this.ledger });
     this.mediaAssets = new MediaAssets({ store: this.store, home: this.cfg.home, ledger: this.ledger, bus: this.bus });
+    this.recording = new RecordingEngine({ home: this.cfg.home, assets: this.mediaAssets, store: this.store, ledger: this.ledger, bus: this.bus, ffmpegPath: this.cfg.studio?.ffmpeg, ffprobePath: this.cfg.studio?.ffprobe });
     this.comfyui = new ComfyUiClient({
       baseUrl: this.cfg.media?.comfyuiUrl || undefined,
       allowRemote: Boolean(this.cfg.media?.comfyuiAllowRemote),
@@ -415,7 +430,7 @@ export class Agency {
       store: this.store, ledger: this.ledger, bus: this.bus, home: weightsHome,
       ollama: {
         url: this.cfg.ollama?.url || 'http://127.0.0.1:11434',
-        modelsDir: this.cfg.weights?.ollamaModelsDir || process.env.OLLAMA_MODELS || null,
+        modelsDir: this.cfg.weights?.ollamaModelsDir || this.cfg.ollama?.modelsDir || process.env.OLLAMA_MODELS || null,
       },
     });
     this.downloads = new DownloadManager({ store: this.store, ledger: this.ledger, bus: this.bus, destDir: path.join(weightsHome, 'downloads') });
@@ -424,12 +439,41 @@ export class Agency {
       inventory: this.weightInventory,
       trainerCommand: this.cfg.weights?.trainerCommand || null,
     });
+    this.tailscaleClient = new TailscaleClient();
+    this.llamaRuntimes = new LlamaRuntimeManager({
+      store: this.store,
+      ledger: this.ledger,
+      bus: this.bus,
+      home: weightsHome,
+      inventory: this.weightInventory,
+      router: this.router,
+      vault: this.vault,
+      tailscale: this.tailscaleClient,
+      serverPath: this.cfg.modelCenter?.llamaServerPath || null,
+      serverArgPrefix: Array.isArray(this.cfg.modelCenter?.llamaServerArgPrefix) ? this.cfg.modelCenter.llamaServerArgPrefix : [],
+      startupTimeoutMs: this.cfg.modelCenter?.startupTimeoutMs || 180000,
+    });
+    this.modelCenter = new ModelCenterService({
+      store: this.store,
+      ledger: this.ledger,
+      bus: this.bus,
+      home: weightsHome,
+      inventory: this.weightInventory,
+      downloads: this.downloads,
+      router: this.router,
+      agents: this.agents,
+      workflows: this.workflows,
+      vault: this.vault,
+      runtimeManager: this.llamaRuntimes,
+      tailscale: this.tailscaleClient,
+    });
     this.feeds = new FeedEngine({
       store: this.store, ledger: this.ledger, bus: this.bus, sandbox: this.sandbox,
       allowLoopback: Boolean(this.cfg.feeds?.allowLoopback),
     });
     this.creations = new CreationRegistry({ store: this.store, ledger: this.ledger, workspaceDir: this.cfg.workspaceDir });
     this.fabrication = new FabricationEngine({ home: this.cfg.home, store: this.store, creations: this.creations, ledger: this.ledger, bus: this.bus });
+    this.simulation = new SimulationEngine({ home: this.cfg.home, store: this.store, ledger: this.ledger, bus: this.bus });
     this.circuit = new CircuitEngine({ home: this.cfg.home, store: this.store, creations: this.creations, ledger: this.ledger, bus: this.bus });
     this.localCA = new LocalCA({ home: this.cfg.home, store: this.store, ledger: this.ledger });
     this.tlsProxy = new TlsProxyEngine({ home: this.cfg.home, store: this.store, ca: this.localCA, ledger: this.ledger, bus: this.bus });
@@ -479,6 +523,7 @@ export class Agency {
     this.acp = new AcpServer({ store: this.store, runtime: this.runtime, previewProxy: this.previewProxy, ledger: this.ledger, bus: this.bus });
     const baseServerUrl = `http://${this.cfg.host}:${this.cfg.port}`;
     this.oauthRelay = new McpAuthorizationRelay({ store: this.store, ledger: this.ledger, redirectUri: `${baseServerUrl}/api/mcp/oauth/callback` });
+    this.providers = new ProviderEngine({ store: this.store, vault: this.vault, ledger: this.ledger, bus: this.bus, callbackBase: this.cfg.providers?.callbackBase || baseServerUrl });
     this.composio = new ComposioClient({ mockMode: true, ledger: this.ledger });
     this.teamSync = new TeamSyncService({ keyring: this.keyring, ledger: this.ledger });
     this.mcpStore = new McpServerStore({ store: this.store, policy: this.policy });
@@ -567,6 +612,19 @@ export class Agency {
     });
     registerSkydiveTools(this.tools, { skydive: this.skydive, desktop: this.desktopBridge });
     registerAbsorbTools(this.tools, this.absorb);
+    registerWebviewTools(this.tools, this.webview);
+    registerRecordingTools(this.tools, this.recording, {
+      startCaptureForSession: async (sessionId, opts) => {
+        const session = this.desktopBridge.get(sessionId);
+        if (!session) throw new Error('desktop session not found — start one first (consent discipline)');
+        if (session.status !== 'running') throw new Error(`desktop session is ${session.status}, not running`);
+        const producer = async () => {
+          const capture = await this.desktopBridge.capture(sessionId, { actor: opts.actor || 'agent' });
+          return Buffer.from(capture.dataBase64, 'base64');
+        };
+        return await this.recording.startCaptureLoop({ frameProducer: producer, ...opts });
+      },
+    });
     registerAgentManagerTools(this.tools, { manager: this.agentManager, teaching: this.teaching });
     registerMediaTools(this.tools, { assets: this.mediaAssets, media: this.media, comfyui: this.comfyui });
     registerEditingTools(this.tools, { editing: this.editing });
@@ -576,10 +634,13 @@ export class Agency {
     registerGatewayTools(this.tools, { gateway: this.gateway, acme: this.acme });
     registerHostingTools(this.tools, { hosting: this.hosting });
     registerFabricationTools(this.tools, { fabrication: this.fabrication });
+    registerSimulationTools(this.tools, { simulation: this.simulation });
     registerCrmTools(this.tools, { crm: this.crm });
     registerCircuitTools(this.tools, { circuit: this.circuit });
+    registerProviderTools(this.tools, { providers: this.providers });
     registerMailTools(this.tools, { mail: this.mail });
     registerWeightTools(this.tools, { inventory: this.weightInventory, downloads: this.downloads, training: this.training });
+    registerModelCenterTools(this.tools, { modelCenter: this.modelCenter, runtimes: this.llamaRuntimes });
     registerFeedTools(this.tools, { feeds: this.feeds });
     registerCreationTools(this.tools, { creations: this.creations, snapshots: this.snapshots });
     registerOuroborosTools(this.tools, { ouroboros: this.ouroboros });
@@ -896,6 +957,7 @@ export class Agency {
   async shutdown() {
     await this.gateway?.stop().catch(() => {});
     await this.tlsProxy?.shutdown().catch(() => {});
+    await this.llamaRuntimes?.shutdown().catch(() => {});
     await this.deployTransport?.stop().catch(() => {});
     for (const t of this.timers) clearInterval(t);
     this.timers.length = 0;

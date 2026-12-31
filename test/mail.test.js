@@ -112,7 +112,7 @@ test('RUB-MAIL-02: anti-relay invariant — unknown recipients get 550, never de
     ]);
     assert.match(convo, /550 5\.1\.1.*not a hosted mailbox.*does not relay/, 'foreign recipient refused — anti-relay by construction');
     assert.match(convo, /252 .*enumeration resistance is deliberate/, 'VRFY refused');
-    assert.match(convo, /502 5\.5\.1 not implemented/, 'STARTTLS honestly refused');
+    assert.match(convo, /502 5\.5\.1 STARTTLS not available — no certificate material configured/, 'STARTTLS honestly refused when no upgrade material exists');
     assert.match(convo, /503 5\.5\.1 need RCPT first/, 'DATA without valid recipient refused');
 
     // nothing was delivered anywhere

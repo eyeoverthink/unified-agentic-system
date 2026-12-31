@@ -23,6 +23,29 @@ const nowIso = () => new Date().toISOString();
 const newId = (prefix) => `${prefix}_${crypto.randomBytes(8).toString('hex')}`;
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
+// JPEG SOF ground-truth dimensions — the bytes that would actually reach the encoder,
+// never the metadata's claim. Returns null when unparseable (caller treats as unknown).
+export function jpegDimensions(buf) {
+  if (buf.length < 11 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  let off = 2;
+  while (off < buf.length - 9) {
+    if (buf[off] !== 0xff) { off += 1; continue; }
+    const marker = buf[off + 1];
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return { height: buf.readUInt16BE(off + 5), width: buf.readUInt16BE(off + 7) };
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { off += 2; continue; }
+    off += 2 + buf.readUInt16BE(off + 2);
+  }
+  return null;
+}
+
+// PNG IHDR ground truth — width/height are always bytes 16..24 of a valid PNG.
+export function pngDimensions(buf) {
+  if (buf.length < 24 || buf[0] !== 0x89 || buf[1] !== 0x50) return null;
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
 const MAX_SOURCES_PER_SCENE = 8;
 const MAX_RECORDING_MS = 10 * 60 * 1000;
 const MIN_DIMENSION = 16;
@@ -269,7 +292,7 @@ export class StudioEngine {
     const dir = path.join(rec.dir, `src${index}`);
     fs.mkdirSync(dir, { recursive: true });
     const state = {
-      index, source, kind: 'browser', dir, frames: 0, manifest: [], lastFrameAt: 0, pending: null, page: null,
+      index, source, kind: 'browser', dir, frames: 0, framesDropped: 0, manifest: [], lastFrameAt: 0, pending: null, page: null,
     };
     const { cdp, close } = await this.browserManager.openPage(source.url, { width: source.width, height: source.height });
     state.cdp = cdp;
@@ -279,6 +302,17 @@ export class StudioEngine {
       if (rec.stopRequested) return;
       try {
         const buf = Buffer.from(params.data, 'base64');
+        // dimensional honesty: x264 dies mid-stream when input dimensions change, and the concat
+        // demuxer cannot reconfigure — so frames at anything but the configured viewport are
+        // encode-poison, never content. Chrome races its first screencast frame BEFORE the
+        // device-metrics override applies (pre-resize window garbage, observed 837x540 vs 960x540);
+        // dropping it is correctness, and the count discloses the drop rather than hiding it.
+        const dim = jpegDimensions(buf);
+        if (dim && (dim.width !== source.width || dim.height !== source.height)) {
+          state.framesDropped += 1;
+          await cdp.send('Page.screencastFrameAck', { sessionId: params.sessionId }, { timeoutMs: 4000 }).catch(() => {});
+          return;
+        }
         const seq = ++state.frames;
         const file = path.join(dir, `frame-${String(seq).padStart(5, '0')}.jpg`);
         fs.writeFileSync(file, buf);
@@ -302,7 +336,7 @@ export class StudioEngine {
     if (session.status !== 'running') throw new Error(`desktop-control session is ${session.status} — screen sources need a running session`);
     const dir = path.join(rec.dir, `src${index}`);
     fs.mkdirSync(dir, { recursive: true });
-    return { index, source, kind: 'screen', dir, frames: 0, manifest: [], lastFrameAt: 0, busy: false };
+    return { index, source, kind: 'screen', dir, frames: 0, framesDropped: 0, frameWidth: 0, frameHeight: 0, manifest: [], lastFrameAt: 0, busy: false };
   }
 
   async #captureTick(rec) {
@@ -314,6 +348,19 @@ export class StudioEngine {
       try {
         const capture = await this.desktopBridge.capture(state.source.sessionId, { actor: 'studio', clip: state.source.clip });
         const buf = Buffer.from(capture.dataBase64, 'base64');
+        // dimensional honesty, same invariant as browser sources: one source's frames must share
+        // dimensions or x264 dies mid-encode. There is no configured viewport here — the window
+        // size IS whatever it is — so the first frame establishes the truth and later mismatches
+        // (window resized mid-recording) drop with disclosure rather than poisoning the encode.
+        const dim = pngDimensions(buf);
+        if (dim) {
+          if (!state.frameWidth) { state.frameWidth = dim.width; state.frameHeight = dim.height; }
+          if (dim.width !== state.frameWidth || dim.height !== state.frameHeight) {
+            state.framesDropped += 1;
+            state.busy = false;
+            continue;
+          }
+        }
         const seq = ++state.frames;
         const file = path.join(state.dir, `frame-${String(seq).padStart(5, '0')}.png`);
         fs.writeFileSync(file, buf);
@@ -334,6 +381,7 @@ export class StudioEngine {
         index: state.index,
         kind: state.kind,
         frames: state.frames || 0,
+        framesDropped: state.framesDropped || 0,
         lastFrameAt: state.lastFrameAt || 0,
         lastFile: last ? path.basename(last.file) : null,
       };

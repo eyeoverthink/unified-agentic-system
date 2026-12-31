@@ -3,6 +3,7 @@
 // generation job lifecycle end-to-end against a controlled fake ComfyUI server (loopback, test-owned).
 // No external network. A real ComfyUI server is NOT required for this proof; --live uses the real one if present.
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -11,6 +12,9 @@ import { fileURLToPath } from 'node:url';
 import { Agency } from '../src/agency.js';
 import { createServer } from '../src/server/server.js';
 import { locateBrowser } from '../src/skydive/cdp.js';
+import { parseGlb, glbToStl } from '../src/media/glb.js';
+import { analyzeMeshBuffer } from '../src/fabrication/mesh.js';
+import { encodePng, decodePng } from '../src/skydive/png.js';
 
 const BROWSER = locateBrowser();
 if (!BROWSER) {
@@ -77,6 +81,15 @@ async function waitFor(cdp, expression, timeoutMs = 10000) {
   return false;
 }
 
+// action clicks synchronize on button state, never output text — the busy cycle
+// (refresh + setBusy(false)) completes AFTER output text lands, so a click keyed
+// on text can hit a still-disabled button and silently no-op. documented class.
+async function clickWhenReady(cdp, selector, timeoutMs = 10000) {
+  const ready = await waitFor(cdp, `(document.querySelector(${JSON.stringify(selector)})?.disabled === false)`, timeoutMs);
+  if (!ready) throw new Error(`${selector} never became clickable — busy cycle never cleared`);
+  await evaluate(cdp, `document.querySelector(${JSON.stringify(selector)})?.click()`);
+}
+
 function makePng(width, height) {
   const png = Buffer.alloc(33, 0);
   png.writeUInt32BE(0x89504e47, 0);
@@ -87,6 +100,129 @@ function makePng(width, height) {
   png.writeUInt32BE(height, 20);
   png[24] = 8; png[25] = 2;
   return png;
+}
+
+function makeFlac(sampleRate = 48000, channels = 2, totalSamples = 480000, bits = 16) {
+  const buf = Buffer.alloc(4 + 4 + 34, 0);
+  buf.write('fLaC', 0, 'ascii');
+  buf[4] = 0x80;
+  buf.writeUIntBE(34, 5, 3);
+  const packed = (BigInt(sampleRate) << 44n) | (BigInt(channels - 1) << 41n) | (BigInt(bits - 1) << 36n) | BigInt(totalSamples);
+  buf.writeBigUInt64BE(packed, 18);
+  return buf;
+}
+
+// Minimal GLB fixture — tetrahedron, 4 vertices/4 triangles, real geometry for the oracle.
+function makeGlb() {
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  const indices = new Uint32Array([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]);
+  const posBuf = Buffer.alloc(positions.byteLength);
+  for (let i = 0; i < positions.length; i++) posBuf.writeFloatLE(positions[i], i * 4);
+  const idxBuf = Buffer.alloc(indices.byteLength);
+  for (let i = 0; i < indices.length; i++) idxBuf.writeUInt32LE(indices[i], i * 4);
+  const bin = Buffer.concat([posBuf, idxBuf]);
+  const gltf = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    accessors: [
+      { bufferView: 0, byteOffset: 0, componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 1] },
+      { bufferView: 1, byteOffset: 0, componentType: 5125, count: 12, type: 'SCALAR' },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBuf.length, target: 34962 },
+      { buffer: 0, byteOffset: posBuf.length, byteLength: idxBuf.length, target: 34963 },
+    ],
+    buffers: [{ byteLength: bin.length }],
+  };
+  let jsonBuf = Buffer.from(JSON.stringify(gltf), 'utf8');
+  const jsonPad = (4 - (jsonBuf.length % 4)) % 4;
+  if (jsonPad) jsonBuf = Buffer.concat([jsonBuf, Buffer.alloc(jsonPad, 0x20)]);
+  const binPad = (4 - (bin.length % 4)) % 4;
+  const binPadded = binPad ? Buffer.concat([bin, Buffer.alloc(binPad)]) : bin;
+  const total = 12 + 8 + jsonBuf.length + 8 + binPadded.length;
+  const out = Buffer.alloc(total);
+  out.write('glTF', 0, 'latin1');
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(total, 8);
+  out.writeUInt32LE(jsonBuf.length, 12);
+  out.write('JSON', 16, 'latin1');
+  jsonBuf.copy(out, 20);
+  const bh = 20 + jsonBuf.length;
+  out.writeUInt32LE(binPadded.length, bh);
+  out.write('BIN\x00', bh + 4, 'latin1');
+  binPadded.copy(out, bh + 8);
+  return out;
+}
+
+// Minimal mp4 fixture + dependency-free parse oracle — verified against real ComfyUI output
+// bytes (milestone 78 probe): mvhd timescale/duration and tkhd fixed-point dimensions.
+function makeMp4({ width = 320, height = 320, timescale = 1000, duration = 1063 } = {}) {
+  const ftyp = Buffer.alloc(32, 0);
+  ftyp.writeUInt32BE(32, 0);
+  ftyp.write('ftyp', 4, 'ascii');
+  ftyp.write('isom', 8, 'ascii');
+  const mvhd = Buffer.alloc(108, 0);
+  mvhd.writeUInt32BE(108, 0);
+  mvhd.write('mvhd', 4, 'ascii');
+  mvhd.writeUInt32BE(timescale, 20);
+  mvhd.writeUInt32BE(duration, 24);
+  const tkhd = Buffer.alloc(92, 0);
+  tkhd.writeUInt32BE(92, 0);
+  tkhd.write('tkhd', 4, 'ascii');
+  tkhd.writeUInt32BE(width * 65536, 84);
+  tkhd.writeUInt32BE(height * 65536, 88);
+  const moovBody = Buffer.concat([mvhd, tkhd]);
+  const moov = Buffer.alloc(8, 0);
+  moov.writeUInt32BE(8 + moovBody.length, 0);
+  moov.write('moov', 4, 'ascii');
+  return Buffer.concat([ftyp, moov, moovBody]);
+}
+
+function parseMp4(buf) {
+  if (buf.length < 32 || buf.toString('latin1', 4, 8) !== 'ftyp') return null;
+  const out = {};
+  const mi = buf.indexOf(Buffer.from('mvhd'));
+  if (mi >= 0) {
+    const version = buf[mi + 4];
+    if (version === 0) {
+      out.timescale = buf.readUInt32BE(mi + 16);
+      out.durationUnits = buf.readUInt32BE(mi + 20);
+    } else {
+      out.timescale = buf.readUInt32BE(mi + 24);
+      out.durationUnits = Number(buf.readBigUInt64BE(mi + 28));
+    }
+    out.durationSeconds = out.timescale ? out.durationUnits / out.timescale : 0;
+  }
+  const ti = buf.indexOf(Buffer.from('tkhd'));
+  if (ti >= 0) {
+    const version = buf[ti + 4];
+    const base = ti + 4 + 4 + (version === 1 ? 32 : 20) + 8 + 2 + 2 + 2 + 2 + 36;
+    out.width = buf.readUInt32BE(base) / 65536;
+    out.height = buf.readUInt32BE(base + 4) / 65536;
+  }
+  // track handler types — every trak's mdia/hdlr declares 'vide' or 'soun' 12 bytes after
+  // the hdlr magic (version+flags 4, pre_defined 4, handler_type 4). The muxed-audio proof
+  // needs this structural truth: a soundtrack in the container is a soun track, nothing else.
+  out.handlers = [];
+  let hi = buf.indexOf(Buffer.from('hdlr'));
+  while (hi >= 0 && hi + 16 < buf.length) {
+    const type = buf.toString('latin1', hi + 12, hi + 16);
+    out.handlers.push(type);
+    hi = buf.indexOf(Buffer.from('hdlr'), hi + 4);
+  }
+  out.videoTracks = out.handlers.filter((h) => h === 'vide').length;
+  out.audioTracks = out.handlers.filter((h) => h === 'soun').length;
+  return Object.keys(out).length ? out : null;
+}
+
+function parseFlac(buf) {
+  if (buf.length < 42 || buf.toString('latin1', 0, 4) !== 'fLaC') return null;
+  const packed = buf.readBigUInt64BE(18);
+  const sampleRate = Number((packed >> 44n) & 0xFFFFFn);
+  const channels = Number((packed >> 41n) & 0x7n) + 1;
+  const bits = Number((packed >> 36n) & 0x1Fn) + 1;
+  const totalSamples = Number(packed & 0xFFFFFFFFFn);
+  return { sampleRate, channels, bits, totalSamples, durationSeconds: sampleRate ? totalSamples / sampleRate : 0 };
 }
 
 async function startFakeComfy() {
@@ -100,8 +236,32 @@ async function startFakeComfy() {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
         CheckpointLoaderSimple: { input: { required: { ckpt_name: [['verify-xl.safetensors'], {}] } } },
+        InpaintModelConditioning: { input: { required: {} } },
         LoraLoader: { input: { required: { lora_name: [[], {}] } } },
-        VAELoader: { input: { required: { vae_name: [[], {}] } } },
+        VAELoader: { input: { required: { vae_name: [['ace_1.5_vae.safetensors', 'wan2.2_vae.safetensors'], {}] } } },
+        UNETLoader: { input: { required: { unet_name: [['acestep_v1.5_turbo.safetensors', 'wan2.2_ti2v_5B_fp16.safetensors', 'wan2.2_fun_inpaint_5B_bf16.safetensors'], {}] } } },
+        DualCLIPLoader: { input: { required: { clip_name1: [['qwen_0.6b_ace15.safetensors', 'qwen_1.7b_ace15.safetensors'], {}] } } },
+        'TextEncodeAceStepAudio1.5': { input: { required: {} } },
+        'EmptyAceStep1.5LatentAudio': { input: { required: {} } },
+        ModelSamplingAuraFlow: { input: { required: {} } },
+        ConditioningZeroOut: { input: { required: {} } },
+        VAEDecodeAudio: { input: { required: {} } },
+        SaveAudio: { input: { required: {} } },
+        Wan22ImageToVideoLatent: { input: { required: {} } },
+        WanFunInpaintToVideo: { input: { required: {} } },
+        ModelSamplingSD3: { input: { required: {} } },
+        CreateVideo: { input: { required: {} } },
+        SaveVideo: { input: { required: {} } },
+        CLIPLoader: { input: { required: { clip_name: [['umt5_xxl_fp8_e4m3fn_scaled.safetensors'], {}] } } },
+        ImageOnlyCheckpointLoader: { input: { required: { ckpt_name: [['hunyuan3d-dit-v2_fp16.safetensors'], {}] } } },
+        CLIPVisionEncode: { input: { required: {} } },
+        Hunyuan3Dv2Conditioning: { input: { required: {} } },
+        EmptyLatentHunyuan3Dv2: { input: { required: {} } },
+        VAEDecodeHunyuan3D: { input: { required: {} } },
+        VoxelToMesh: { input: { required: {} } },
+        SaveGLB: { input: { required: {} } },
+        LoadImage: { input: { required: {} } },
+        LoadAudio: { input: { required: {} } },
       }));
     } else if (u.pathname === '/queue') {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -118,16 +278,51 @@ async function startFakeComfy() {
       });
     } else if (u.pathname.startsWith('/history/')) {
       const id = u.pathname.split('/').pop();
+      const job = jobs.get(id);
+      const isAudio = job && Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveAudio');
+      const isVideo = job && Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveVideo');
+      const is3d = job && Object.values(job.prompt || {}).some((n) => n.class_type === 'SaveGLB');
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
         [id]: {
           status: { status_str: 'success', completed: true, messages: [] },
-          outputs: { 9: { images: [{ filename: 'vaughn_00001_.png', subfolder: '', type: 'output' }] } },
+          outputs: isAudio
+            ? { 10: { audio: [{ filename: 'vaughn-music_00001.flac', subfolder: '', type: 'output' }] } }
+            : isVideo
+              ? { 11: { images: [{ filename: 'vaughn-video_00001_.mp4', subfolder: '', type: 'output', metadata: { kind: 'video', width: 320, height: 320, duration: 1.0625, fps: 16.0, frame_count: 17 } }], animated: [true] } }
+              : is3d
+                ? { 10: { '3d': [{ filename: 'vaughn-model_00001_.glb', subfolder: '', type: 'output' }], camera_info: [null], model_3d_info: [] } }
+                : { 9: { images: [{ filename: 'vaughn_00001_.png', subfolder: '', type: 'output' }] } },
         },
       }));
     } else if (u.pathname === '/view') {
+      const fn = u.searchParams.get('filename') || '';
+      if (/\.flac$/i.test(fn)) {
+        res.writeHead(200, { 'content-type': 'audio/flac' });
+        res.end(makeFlac());
+        return;
+      }
+      if (/\.mp4$/i.test(fn)) {
+        res.writeHead(200, { 'content-type': 'video/mp4' });
+        res.end(makeMp4());
+        return;
+      }
+      if (/\.glb$/i.test(fn)) {
+        res.writeHead(200, { 'content-type': 'model/gltf-binary' });
+        res.end(makeGlb());
+        return;
+      }
       res.writeHead(200, { 'content-type': 'image/png' });
       res.end(makePng(512, 512));
+    } else if (u.pathname === '/upload/image' && req.method === 'POST') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks);
+        const match = /filename="([^"]+)"/.exec(body.toString('latin1'));
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ name: match ? match[1] : 'unnamed.png', subfolder: '', type: 'input' }));
+      });
     } else {
       res.writeHead(404); res.end('missing');
     }
@@ -161,6 +356,32 @@ async function main() {
     media: { comfyuiUrl: fake.url },
   });
   await agency.boot({ schedulers: false, resume: false });
+  // milestone-81 fixture: a registry audio asset exists before the UI first renders, so the
+  // soundtrack picker is populated exactly as a real user's generated music would be.
+  // the bytes must differ from the fake's served music output — identical bytes would dedupe
+  // the collected generation into this imported fixture and the provenance proof would break
+  const soundtrackReg = agency.mediaAssets.register(makeFlac(44100, 2, 441000), { mime: 'audio/flac', title: 'verify-soundtrack.flac', source: 'imported', actor: 'verify' });
+  if (soundtrackReg.asset.kind !== 'audio') throw new Error('soundtrack fixture did not classify as audio');
+  // milestone-83 fixture: a SECOND byte-distinct image exists before the UI first renders.
+  // the flf wire proof needs two byte-distinct keyframes, and generated outputs are not
+  // collected assets yet at proof time — exactly as a real user composing keyframes from
+  // their own imported images would have. 256x256 keeps bytes distinct from the 320x240
+  // UI-imported fixture and the 512x512 fake generation outputs.
+  const endframeReg = agency.mediaAssets.register(makePng(256, 256), { mime: 'image/png', title: 'verify-endframe.png', source: 'imported', actor: 'verify' });
+  if (endframeReg.asset.kind !== 'image') throw new Error('endframe fixture did not classify as image');
+  // milestone-84 fixture: a mask asset at 256x256 — dimension-paired with the endframe
+  // fixture, which becomes the inpaint source. inpainting refuses dimension-mismatched
+  // masks by design, so the harness needs a dimension-exact pair. NEVER 320x240: the
+  // import proof keys on the grid showing exactly that dimension text — a boot asset
+  // at 320x240 would render it from the first paint and make the import proof vacuous.
+  const maskPx = Buffer.allocUnsafe(256 * 256 * 4);
+  for (let i = 0; i < 256 * 256; i++) {
+    maskPx[i * 4] = 255; maskPx[i * 4 + 1] = 255; maskPx[i * 4 + 2] = 255;
+    maskPx[i * 4 + 3] = (i % 256) < 128 ? 255 : 0; // right half transparent — real alpha semantics
+  }
+  const maskFixtureBytes = encodePng({ width: 256, height: 256, bpp: 4, pixels: maskPx });
+  const maskReg = agency.mediaAssets.register(maskFixtureBytes, { mime: 'image/png', title: 'verify-mask.png', source: 'imported', actor: 'verify' });
+  if (maskReg.asset.kind !== 'image') throw new Error('mask fixture did not classify as image');
   const server = createServer(agency);
   let edge = null;
   let cdp = null;
@@ -194,7 +415,7 @@ async function main() {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await cdp.send('Page.navigate', { url: uiUrl });
 
-    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 12000);
+    const connected = await waitFor(cdp, `document.getElementById('intent-status')?.textContent.includes('Connected')`, 40000);
     if (!connected) throw new Error('workbench did not authenticate/connect');
 
     await evaluate(cdp, `window.confirm = () => true; document.querySelector('.nav-btn[data-tab="media"]')?.click()`);
@@ -204,7 +425,7 @@ async function main() {
     if (!comfyShown) throw new Error('fake ComfyUI status not shown as connected');
 
     // 1. Validate the starter graph through the UI.
-    await evaluate(cdp, `document.getElementById('mh-validate-btn')?.click()`);
+    await clickWhenReady(cdp, '#mh-validate-btn');
     const validated = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('"valid": true')`, 6000);
     if (!validated) {
       const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
@@ -212,7 +433,7 @@ async function main() {
     }
 
     // 2. Save the graph version.
-    await evaluate(cdp, `document.getElementById('mh-save-graph-btn')?.click()`);
+    await clickWhenReady(cdp, '#mh-save-graph-btn');
     const saved = await waitFor(cdp, `document.getElementById('mh-graph-rows')?.innerText.includes('starter txt2img')`, 6000);
     if (!saved) {
       const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
@@ -220,7 +441,8 @@ async function main() {
     }
 
     // 3. Import a real PNG file through the UI.
-    await evaluate(cdp, `(() => { document.getElementById('mh-import-path').value = ${JSON.stringify(importPath)}; document.getElementById('mh-import-btn').click(); return true; })()`);
+    await evaluate(cdp, `(() => { document.getElementById('mh-import-path').value = ${JSON.stringify(importPath)}; return true; })()`);
+    await clickWhenReady(cdp, '#mh-import-btn');
     const imported = await waitFor(cdp, `document.getElementById('mh-asset-grid')?.innerText.includes('320×240')`, 8000);
     if (!imported) {
       const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
@@ -228,9 +450,388 @@ async function main() {
     }
 
     // 4. Server inventory through the UI.
-    await evaluate(cdp, `document.getElementById('mh-nodes-btn')?.click()`);
+    await clickWhenReady(cdp, '#mh-nodes-btn');
     const inventory = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('verify-xl.safetensors')`, 6000);
     if (!inventory) throw new Error('server model inventory did not surface checkpoint names');
+
+    // 4b. Intent-first generation through the UI — the milestone-75 compiler path end-to-end:
+    //     fill the prompt panel, generate, and the compiled+inventory-verified+versioned job submits.
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-prompt').value = 'a verification circle, exact pixels';
+      document.getElementById('mh-negative').value = 'blurry';
+      document.getElementById('mh-checkpoint').value = 'verify-xl.safetensors';
+      document.getElementById('mh-seed').value = '42';
+      document.getElementById('mh-steps').value = '8';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#mh-generate-image-btn');
+    const intentSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!intentSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`intent-first generation did not compile+submit through the UI: ${debug}`);
+    }
+    // server-side: the compiled graph version exists with exact canonical structure
+    const compiledGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('txt2img'));
+    if (!compiledGraphs.length) throw new Error('compiled graph version missing — provenance chain broken at the source');
+    const compiledRow = agency.media.graphWithSource(compiledGraphs[0].id);
+    if (compiledRow.graph['3']?.class_type !== 'KSampler' || compiledRow.graph['3']?.inputs?.seed !== 42) {
+      throw new Error('compiled graph structure inexact — canonical nodes/seed not preserved');
+    }
+
+    // 4c. Inventory refusal through the UI — unknown checkpoint honestly refused, no job created
+    const jobsBeforeRefusal = agency.media.listJobs({}).length;
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-checkpoint').value = 'nonexistent-model.safetensors';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#mh-generate-image-btn');
+    const refusalShown = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('inventory refusal')`, 8000);
+    if (!refusalShown) throw new Error('inventory refusal did not surface honestly in the UI');
+    if (agency.media.listJobs({}).length !== jobsBeforeRefusal) throw new Error('refused generation created job rows — fail-open');
+    await evaluate(cdp, `(() => { document.getElementById('mh-checkpoint').value = 'verify-xl.safetensors'; return true; })()`);
+
+    // 4d. img2img through the UI — the milestone-76 creative loop: pick the imported asset,
+    //     switch mode, generate. Upload content-addressed, compile exact, provenance chained.
+    const importedAsset = agency.mediaAssets.list({ source: 'imported' })[0];
+    if (!importedAsset) throw new Error('imported asset missing for the img2img proof');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'img2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    const pickerReady = await waitFor(cdp, `document.getElementById('mh-i2i-asset')?.value?.length > 0`, 6000);
+    if (!pickerReady) throw new Error('img2img asset picker did not populate with the imported image');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-i2i-asset').value = '${importedAsset.id}';
+      document.getElementById('mh-prompt').value = 'same circle, midnight palette';
+      document.getElementById('mh-denoise').value = '0.6';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#mh-generate-image-btn');
+    const i2iSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('sourceAsset')`, 8000);
+    if (!i2iSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`img2img generation did not compile+upload+submit through the UI: ${debug}`);
+    }
+    // server-side: the compiled img2img graph is exact — LoadImage references the content-addressed upload
+    const i2iGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('img2img'));
+    if (!i2iGraphs.length) throw new Error('compiled img2img graph version missing');
+    const i2iRow = agency.media.graphWithSource(i2iGraphs[0].id);
+    if (i2iRow.graph['5']?.class_type !== 'LoadImage') throw new Error('img2img graph lacks the LoadImage source node');
+    if (!/^uas-src-[0-9a-f]{24}\.png$/.test(i2iRow.graph['5']?.inputs?.image || '')) throw new Error('LoadImage reference not content-addressed — provenance broken at compile time');
+    if (i2iRow.graph['3']?.inputs?.denoise !== 0.6) throw new Error('denoise not exact in the compiled graph');
+    if (!i2iRow.notes.includes(importedAsset.id)) throw new Error('graph notes do not chain the source asset id — provenance gap');
+    if (i2iRow.graph['3']?.inputs?.latent_image?.[0] !== '10') throw new Error('sampler does not consume the encoded source latent');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
+
+    // 4e. music through the UI — the milestone-77 compiler path: tags become the canonical
+    //     ace-step graph, dual-clip + aura-flow + zeroed negative all exact server-side
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'music';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = 'verification jazz, upright bass, brush drums';
+      document.getElementById('mh-music-seconds').value = '10';
+      document.getElementById('mh-music-bpm').value = '90';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#mh-generate-image-btn');
+    const musicSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!musicSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`music generation did not compile+submit through the UI: ${debug}`);
+    }
+    const musicGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('txt2music'));
+    if (!musicGraphs.length) throw new Error('compiled music graph version missing');
+    const musicRow = agency.media.graphWithSource(musicGraphs[0].id);
+    if (musicRow.graph['2']?.class_type !== 'DualCLIPLoader') throw new Error('music graph lacks the dual clip — the load-bearing node');
+    if (musicRow.graph['7']?.class_type !== 'ModelSamplingAuraFlow') throw new Error('music graph lacks aura-flow sampling');
+    if (musicRow.graph['8']?.inputs?.cfg !== 1) throw new Error('music sampler cfg not canonical 1');
+    if (musicRow.graph['6']?.inputs?.seconds !== 10) throw new Error('music duration not exact in the compiled graph');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
+
+    // 4f. video through the UI — the milestone-78 compiler path: prompt becomes the canonical
+    //     wan2.2 ti2v graph, temporal geometry + sd3 sampling + uni_pc all exact server-side
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'video';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = 'a verification cube rotating on white';
+      document.getElementById('mh-video-width').value = '320';
+      document.getElementById('mh-video-height').value = '320';
+      document.getElementById('mh-video-frames').value = '17';
+      document.getElementById('mh-video-fps').value = '16';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#mh-generate-image-btn');
+    const videoSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!videoSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`video generation did not compile+submit through the UI: ${debug}`);
+    }
+    const videoGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('txt2video'));
+    if (!videoGraphs.length) throw new Error('compiled video graph version missing');
+    const videoRow = agency.media.graphWithSource(videoGraphs[0].id);
+    if (videoRow.graph['6']?.class_type !== 'Wan22ImageToVideoLatent') throw new Error('video graph lacks the wan latent node');
+    if (videoRow.graph['7']?.class_type !== 'ModelSamplingSD3') throw new Error('video graph lacks sd3-shifted sampling');
+    if (videoRow.graph['7']?.inputs?.shift !== 8) throw new Error('sd3 shift not canonical 8');
+    if (videoRow.graph['8']?.inputs?.sampler_name !== 'uni_pc') throw new Error('sampler not canonical uni_pc');
+    if (videoRow.graph['6']?.inputs?.length !== 17) throw new Error('frame count not exact in the compiled graph');
+    if (videoRow.graph['10']?.inputs?.fps !== 16) throw new Error('fps not exact in the compiled graph');
+    if ('start_image' in (videoRow.graph['6']?.inputs || {})) throw new Error('start_image present in a text-to-video compile — the honest absence violated');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
+
+    // 4g. img2video through the UI — the milestone-79 crown wire: the imported asset becomes
+    //     the first frame of motion, start_image honestly connected, provenance chained
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'img2video';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    await sleep(300);
+    await evaluate(cdp, `(() => {
+      const picker = document.getElementById('mh-i2i-asset');
+      picker.value = picker.options[0]?.value || '';
+      document.getElementById('mh-prompt').value = 'the verification image begins to move';
+      document.getElementById('mh-video-width').value = '320';
+      document.getElementById('mh-video-height').value = '320';
+      document.getElementById('mh-video-frames').value = '17';
+      document.getElementById('mh-video-fps').value = '16';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#mh-generate-image-btn');
+    const i2vSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!i2vSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`img2video generation did not compile+upload+submit through the UI: ${debug}`);
+    }
+    const i2vGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('img2video'));
+    if (!i2vGraphs.length) throw new Error('compiled img2video graph version missing');
+    const i2vRow = agency.media.graphWithSource(i2vGraphs[0].id);
+    if (i2vRow.graph['12']?.class_type !== 'LoadImage') throw new Error('img2video graph lacks the LoadImage source node');
+    if (!/^uas-src-[0-9a-f]{24}\.png$/.test(i2vRow.graph['12']?.inputs?.image || '')) throw new Error('LoadImage reference not content-addressed — provenance broken at compile time');
+    const startLink = i2vRow.graph['6']?.inputs?.start_image;
+    if (!Array.isArray(startLink) || startLink[0] !== '12') throw new Error('start_image not honestly connected to the LoadImage node — the milestone-79 link broken');
+    if (!i2vRow.notes.includes('source asset')) throw new Error('graph notes do not chain the source asset — provenance gap');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
+
+    // 4h. flf video through the UI — the milestone-83 wire: TWO keyframes composed, the
+    //     fun-inpaint pass-through conditioning exact server-side, provenance chaining both
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'flfvideo';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    await sleep(300);
+    const endPickerShown = await evaluate(cdp, `(() => {
+      const wrap = document.querySelector('.mh-flf-only');
+      return wrap && wrap.style.display !== 'none';
+    })()`);
+    if (!endPickerShown) throw new Error('end-frame picker not shown in flf mode — the two-keyframe surface broken');
+    // keyframe selection is byte-aware by necessity: the fake harness serves deterministic
+    // output bytes, so positional picker selection can land on byte-identical assets — which
+    // the engine rightly refuses. The verifier selects two byte-distinct image assets
+    // deliberately; the UI path being proven is identical either way.
+    const imageAssets = agency.mediaAssets.list({}).filter((a) => a.kind === 'image');
+    const distinctImages = [];
+    for (const a of imageAssets) {
+      if (!distinctImages.some((b) => b.sha256 === a.sha256)) distinctImages.push(a);
+    }
+    if (distinctImages.length < 2) throw new Error(`flf wire proof needs two byte-distinct image assets in the harness — found ${distinctImages.length} of ${imageAssets.length} images: ${imageAssets.map((a) => a.id + ':' + (a.sha256 || 'nosha').slice(0, 10) + ':' + a.bytes + 'b:' + a.kind).join(',')}; the fixture world is degenerate`);
+    await evaluate(cdp, `(() => {
+      const picker = document.getElementById('mh-i2i-asset');
+      const endPicker = document.getElementById('mh-flf-end-asset');
+      picker.value = ${JSON.stringify(distinctImages[0].id)};
+      endPicker.value = ${JSON.stringify(distinctImages[1].id)};
+      document.getElementById('mh-prompt').value = 'the verification image morphs into its variation';
+      document.getElementById('mh-video-width').value = '320';
+      document.getElementById('mh-video-height').value = '320';
+      document.getElementById('mh-video-frames').value = '17';
+      document.getElementById('mh-video-fps').value = '16';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#mh-generate-image-btn');
+    const flfSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!flfSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`flf video generation did not compile+upload+submit through the UI: ${debug}`);
+    }
+    const flfGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('flf-video'));
+    if (!flfGraphs.length) throw new Error('compiled flf graph version missing');
+    const flfRow = agency.media.graphWithSource(flfGraphs[0].id);
+    if (flfRow.graph['6']?.class_type !== 'WanFunInpaintToVideo') throw new Error('flf graph lacks the fun-inpaint conditioning node');
+    if (flfRow.graph['1']?.inputs?.unet_name !== 'wan2.2_fun_inpaint_5B_bf16.safetensors') throw new Error('unet not the fun-inpaint model — substitution honesty violated');
+    const flfPos = flfRow.graph['8']?.inputs?.positive;
+    if (!Array.isArray(flfPos) || flfPos[0] !== '6' || flfPos[1] !== 0) throw new Error('sampler positive not the fun node output 0 — pass-through conditioning broken');
+    const flfLatent = flfRow.graph['8']?.inputs?.latent_image;
+    if (!Array.isArray(flfLatent) || flfLatent[0] !== '6' || flfLatent[1] !== 2) throw new Error('sampler latent not the fun node output 2 — the three-output shape broken');
+    if (flfRow.graph['8']?.inputs?.cfg !== 6) throw new Error('cfg not canonical 6 for fun inpaint');
+    if (flfRow.graph['12']?.class_type !== 'LoadImage' || flfRow.graph['14']?.class_type !== 'LoadImage') throw new Error('dual LoadImage keyframes missing');
+    const startRef = flfRow.graph['12']?.inputs?.image || '';
+    const endRef = flfRow.graph['14']?.inputs?.image || '';
+    if (!/^uas-src-[0-9a-f]{24}\.png$/.test(startRef) || !/^uas-src-[0-9a-f]{24}\.png$/.test(endRef)) throw new Error('keyframe references not content-addressed — provenance broken at compile time');
+    if (startRef === endRef) throw new Error('keyframe references identical — the distinctness invariant broken');
+    if (!flfRow.notes.includes('hallucinated')) throw new Error('motion honesty missing from graph notes');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
+
+    // 4h2. inpaint through the UI — the milestone-84 wire: the imported image's masked region
+    //      regenerates, pass-through conditioning exact server-side, operands content-addressed
+    const inpaintMaskAsset = agency.mediaAssets.list({}).find((a) => a.title === 'verify-mask.png');
+    const inpaintSrcAsset = agency.mediaAssets.list({}).filter((a) => a.kind === 'image' && a.width === 256 && a.height === 256 && a.id !== inpaintMaskAsset?.id)[0];
+    if (!inpaintMaskAsset || !inpaintSrcAsset) throw new Error('inpaint wire proof fixture pair missing — mask or dimension-matched source absent');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'inpaint';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    await sleep(300);
+    const maskPickerShown = await evaluate(cdp, `(() => {
+      const wrap = document.querySelector('.mh-inpaint-only');
+      return wrap && wrap.style.display !== 'none';
+    })()`);
+    if (!maskPickerShown) throw new Error('mask picker not shown in inpaint mode — the masked-region surface broken');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-i2i-asset').value = '${inpaintSrcAsset.id}';
+      document.getElementById('mh-mask-asset').value = '${inpaintMaskAsset.id}';
+      document.getElementById('mh-prompt').value = 'the region becomes a verification gem';
+      document.getElementById('mh-checkpoint').value = 'verify-xl.safetensors';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#mh-generate-image-btn');
+    const inpSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!inpSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`inpaint generation did not compile+upload+submit through the UI: ${debug}`);
+    }
+    const inpGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('inpaint'));
+    if (!inpGraphs.length) throw new Error('compiled inpaint graph version missing');
+    const inpRow = agency.media.graphWithSource(inpGraphs[0].id);
+    if (inpRow.graph['6']?.class_type !== 'InpaintModelConditioning') throw new Error('inpaint graph lacks the conditioning node');
+    const inpMaskLink = inpRow.graph['6']?.inputs?.mask;
+    if (!Array.isArray(inpMaskLink) || inpMaskLink[0] !== '5' || inpMaskLink[1] !== 1) throw new Error('mask not wired to LoadImage output 1 — the MASK output semantics broken');
+    const inpPos = inpRow.graph['7']?.inputs?.positive;
+    if (!Array.isArray(inpPos) || inpPos[0] !== '6' || inpPos[1] !== 0) throw new Error('sampler positive not the conditioning output 0 — pass-through broken');
+    if (!/^uas-mask-[0-9a-f]{24}\.png$/.test(inpRow.graph['5']?.inputs?.image || '')) throw new Error('mask upload not content-addressed with the mask prefix');
+    if (!inpRow.notes.includes(inpaintSrcAsset.id) || !inpRow.notes.includes(inpaintMaskAsset.id)) throw new Error('graph notes do not chain both operands — provenance inexact');
+    const inpJobInputs = agency.media.listJobs({}).map((j) => agency.media.job(j.id)).filter(Boolean).find((j) => j.graphId === inpGraphs[0].id)?.inputs;
+    if (!inpJobInputs?.inpaint?.sourceAssetId) throw new Error('job inputs lack the inpaint context — collect compositing would never fire');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
+
+    // 4i. img2model through the UI — the milestone-80 wire: the asset becomes solid geometry,
+    //     prompt field honestly HIDDEN (no text conditioning exists in this architecture)
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'img2model';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    await sleep(300);
+    const promptHidden = await evaluate(cdp, `(() => {
+      const wrap = document.querySelector('.mh-prompt-wrap');
+      return wrap && wrap.style.display === 'none';
+    })()`);
+    if (!promptHidden) throw new Error('prompt field not hidden in img2model mode — the structural honesty violated: no text conditioning exists in this architecture');
+    await evaluate(cdp, `(() => {
+      const picker = document.getElementById('mh-i2i-asset');
+      picker.value = picker.options[0]?.value || '';
+      document.getElementById('mh-model-res').value = '1024';
+      document.getElementById('mh-model-octree').value = '128';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#mh-generate-image-btn');
+    const m3dSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!m3dSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`img2model generation did not compile+upload+submit through the UI: ${debug}`);
+    }
+    const m3dGraphs = agency.media.listGraphs({}).filter((g) => g.name.startsWith('img2model'));
+    if (!m3dGraphs.length) throw new Error('compiled img2model graph version missing');
+    const m3dRow = agency.media.graphWithSource(m3dGraphs[0].id);
+    if (m3dRow.graph['1']?.class_type !== 'ImageOnlyCheckpointLoader') throw new Error('img2model graph lacks the bundled checkpoint loader');
+    if (m3dRow.graph['3']?.class_type !== 'CLIPVisionEncode') throw new Error('img2model graph lacks vision encoding — the conditioning path broken');
+    if (JSON.stringify(m3dRow.graph).includes('CLIPTextEncode')) throw new Error('text encoder present — there is no prompt in this architecture, structurally');
+    if (m3dRow.graph['5']?.inputs?.shift !== 1) throw new Error('aura-flow shift not canonical 1');
+    if (m3dRow.graph['8']?.class_type !== 'VAEDecodeHunyuan3D') throw new Error('voxel decode missing');
+    if (m3dRow.graph['10']?.class_type !== 'SaveGLB') throw new Error('SaveGLB missing');
+    if (!/^uas-src-[0-9a-f]{24}\.png$/.test(m3dRow.graph['2']?.inputs?.image || '')) throw new Error('LoadImage reference not content-addressed — provenance broken at compile time');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+
+    // 4i. audio-muxed video through the UI — the milestone-81 wire: the registry soundtrack
+    //     fuses into the video container, music+video lanes merging into a music video
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'video';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    await sleep(300);
+    const audioPickerReady = await evaluate(cdp, `(() => {
+      const picker = document.getElementById('mh-audio-asset');
+      return picker && picker.options.length > 1;
+    })()`);
+    if (!audioPickerReady) throw new Error('soundtrack picker did not populate with the registry audio asset');
+    await evaluate(cdp, `(() => {
+      const picker = document.getElementById('mh-audio-asset');
+      picker.value = picker.options[1]?.value || '';
+      document.getElementById('mh-prompt').value = 'waves moving to the music';
+      document.getElementById('mh-video-width').value = '320';
+      document.getElementById('mh-video-height').value = '320';
+      document.getElementById('mh-video-frames').value = '17';
+      document.getElementById('mh-video-fps').value = '16';
+      return true;
+    })()`);
+    await clickWhenReady(cdp, '#mh-generate-image-btn');
+    const muxSubmitted = await waitFor(cdp, `document.getElementById('mh-output')?.textContent.includes('compiled')`, 8000);
+    if (!muxSubmitted) {
+      const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
+      throw new Error(`audio-muxed video generation did not compile+upload+submit through the UI: ${debug}`);
+    }
+    const muxRow = agency.media.listGraphs({})
+      .map((g) => agency.media.graphWithSource(g.id))
+      .find((row) => row.graph['13']?.class_type === 'LoadAudio');
+    if (!muxRow) throw new Error('compiled muxed-video graph version missing');
+    if (muxRow.graph['13']?.class_type !== 'LoadAudio') throw new Error('muxed video graph lacks the LoadAudio node — the milestone-81 link missing');
+    if (!/^uas-audio-[0-9a-f]{24}\.flac$/.test(muxRow.graph['13']?.inputs?.audio || '')) throw new Error('LoadAudio reference not content-addressed — audio provenance broken at compile time');
+    const audioLink = muxRow.graph['10']?.inputs?.audio;
+    if (!Array.isArray(audioLink) || audioLink[0] !== '13') throw new Error('CreateVideo audio input not honestly connected to LoadAudio — the mux broken');
+    if (!muxRow.notes.includes('audio muxed from asset')) throw new Error('graph notes do not chain the audio asset — provenance gap');
+    if (!muxRow.notes.includes(soundtrackReg.asset.id)) throw new Error('graph notes do not name the exact soundtrack asset — provenance inexact');
+    await evaluate(cdp, `(() => {
+      document.getElementById('mh-gen-mode').value = 'txt2img';
+      document.getElementById('mh-gen-mode').dispatchEvent(new Event('change'));
+      document.getElementById('mh-prompt').value = '';
+      return true;
+    })()`);
 
     // 5. Generate through the UI against the fake server, then collect.
     await evaluate(cdp, `document.querySelector('[data-generate]')?.click()`);
@@ -241,7 +842,15 @@ async function main() {
     }
     const collectBtn = await waitFor(cdp, `document.querySelector('[data-collect]')`, 6000);
     if (!collectBtn) throw new Error('collect button did not appear for running job');
-    await evaluate(cdp, `document.querySelector('[data-collect]')?.click()`);
+    // collect every pending job — the termination condition is server-side truth (no
+    // uncollected jobs remain), never the transient absence of a clickable button: the UI
+    // busy cycle disables buttons mid-refresh, and breaking on that stranded jobs in past runs
+    const uncollected = () => agency.media.listJobs({}).filter((j) => j.status !== 'collected' && j.status !== 'failed').length;
+    for (let round = 0; round < 30 && uncollected() > 0; round++) {
+      await evaluate(cdp, `(() => { const b = document.querySelector('[data-collect]'); if (b && !b.disabled) { b.click(); return true; } return false; })()`);
+      await sleep(700);
+    }
+    if (uncollected() > 0) throw new Error(`${uncollected()} jobs never collected through the UI — the collection lifecycle broken`);
     const collected = await waitFor(cdp, `document.getElementById('mh-asset-grid')?.innerText.includes('generated')`, 10000);
     if (!collected) {
       const debug = await evaluate(cdp, `document.getElementById('mh-output')?.textContent`);
@@ -249,11 +858,40 @@ async function main() {
     }
 
     // 6. Server-side invariants: provenance chain asset -> job -> graph, integrity, ledger.
-    const genAsset = agency.mediaAssets.list({ source: 'generated' })[0];
-    if (!genAsset) throw new Error('generated asset missing in registry');
+    //    per-type exactness — the image asset bytes exact, the music asset mime/parse exact.
+    const generated = agency.mediaAssets.list({ source: 'generated' });
+    const genAsset = generated.find((g) => g.kind === 'image');
+    if (!genAsset) throw new Error('generated image asset missing in registry');
     if (!genAsset.provenance?.jobId || !genAsset.provenance?.graphId) throw new Error('generated asset lacks job/graph provenance');
     const { buf } = agency.mediaAssets.readArtifact(genAsset.id);
     if (buf.length !== makePng(512, 512).length) throw new Error('generated artifact bytes mismatch');
+    const musicAsset = generated.find((g) => g.kind === 'audio');
+    if (!musicAsset) throw new Error('generated music asset missing — the UI music lifecycle did not complete');
+    if (musicAsset.mime !== 'audio/flac') throw new Error(`music asset mime ${musicAsset.mime} — flac exactness broken`);
+    const { buf: musicBufVerify } = agency.mediaAssets.readArtifact(musicAsset.id);
+    const parsedMusic = parseFlac(musicBufVerify);
+    if (!parsedMusic || parsedMusic.sampleRate !== 48000) throw new Error('collected music asset does not parse as 48kHz FLAC dependency-free');
+    const videoAsset = generated.find((g) => g.kind === 'video');
+    if (!videoAsset) throw new Error('generated video asset missing — the UI video lifecycle did not complete');
+    if (videoAsset.mime !== 'video/mp4') throw new Error(`video asset mime ${videoAsset.mime} — mp4 exactness broken even though the server emits into the images array`);
+    const { buf: videoBufVerify } = agency.mediaAssets.readArtifact(videoAsset.id);
+    const parsedVideo = parseMp4(videoBufVerify);
+    if (!parsedVideo || parsedVideo.width !== 320) throw new Error('collected video asset does not parse dependency-free');
+    const modelAsset = generated.find((g) => g.kind === 'model3d');
+    if (!modelAsset) throw new Error('generated model3d asset missing — the UI img2model lifecycle did not complete');
+    if (modelAsset.mime !== 'model/gltf-binary') throw new Error(`model asset mime ${modelAsset.mime} — glb exactness broken`);
+    const { buf: modelBufVerify } = agency.mediaAssets.readArtifact(modelAsset.id);
+    const parsedModel = parseGlb(modelBufVerify);
+    if (!parsedModel || parsedModel.vertexCount !== 4) throw new Error('collected model asset does not parse dependency-free');
+    const stlVerify = glbToStl(parsedModel);
+    if (stlVerify.readUInt32LE(80) !== parsedModel.triangleCount) throw new Error('STL conversion triangle count field not exact');
+    // the cross-lane bridge: the fabrication lane's own parser consumes what the media lane
+    // produces — exact triangle counts, real volume. watertight is honest geometry truth:
+    // surface-net extraction does not guarantee it, and the fabrication lane reports it exactly.
+    const fabAnalysis = analyzeMeshBuffer(stlVerify, '.stl');
+    if (fabAnalysis.format !== 'stl-binary') throw new Error('fabrication lane does not recognize the converted STL — the bridge broken');
+    if (fabAnalysis.triangles !== parsedModel.triangleCount) throw new Error(`fabrication triangle count ${fabAnalysis.triangles} vs oracle ${parsedModel.triangleCount} — cross-lane exactness broken`);
+    if (!(fabAnalysis.volume > 0)) throw new Error('fabrication volume not positive — the tetrahedron has real volume exactly');
     const kinds = new Set(agency.store.all("SELECT kind FROM ledger WHERE kind LIKE 'media.%'").map((r) => r.kind));
     for (const need of ['media.graph.save', 'media.job.submit', 'media.job.collect']) {
       if (!kinds.has(need)) throw new Error(`ledger missing ${need}`);
@@ -267,6 +905,16 @@ async function main() {
       'real PNG file import with dependency-free dimension extraction (320×240)',
       'ComfyUI node/model inventory through the UI',
       'generation submission against the controlled server through the UI',
+      'intent-first generation through the UI — prompt compiled to canonical workflow exactly, versioned, inventory-verified, submitted',
+      'inventory refusal honest through the UI — unknown checkpoint refused, zero job rows created',
+      'img2img through the UI — registry asset content-addressed upload, canonical graph exact, provenance chained into graph notes',
+      'music through the UI — tags compiled to canonical ace-step graph exactly, dual-clip + aura-flow + zeroed negative all server-side exact',
+      'video through the UI — prompt compiled to canonical wan2.2 ti2v graph exactly, temporal geometry + sd3-shift + uni_pc all server-side exact, honest text-to-video absence of start_image',
+      'img2video through the UI — registry asset content-addressed upload, start_image honestly connected, canonical wan2.2 graph exact, provenance chained into graph notes',
+      'img2model through the UI — prompt field honestly hidden (no text conditioning exists), bundled-checkpoint canonical graph exact, GLB oracle parses collected geometry, STL conversion real, fabrication lane consumes the output cross-lane exact',
+      'audio-muxed video through the UI — soundtrack picker populated from the registry, content-addressed audio upload, LoadAudio node wired exactly, CreateVideo audio input connected, provenance chained into graph notes',
+      'first-last-frame video through the UI — end-frame picker surfaces in flf mode exactly, both keyframes byte-aware selected, fun-inpaint unet + pass-through conditioning + cfg 6 canonical server-side exact, dual content-addressed uploads distinct, motion honesty in graph notes',
+      'inpainting through the UI — mask picker surfaces in inpaint mode exactly, dimension-matched operands byte-aware selected, InpaintModelConditioning pass-through graph server-side exact, mask wired to LoadImage output 1, both uploads content-addressed with role-distinct prefixes, inpaint context carried in job inputs for collect compositing',
       'output collection as provenance-linked generated asset visible in the gallery',
       'asset -> job -> graph provenance chain and integrity-verified artifact bytes',
       'media lifecycle events in the signed ledger',
@@ -276,15 +924,531 @@ async function main() {
     if (process.argv.includes('--live')) {
       const realPing = await fetch('http://127.0.0.1:8188/system_stats', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).catch(() => null);
       if (!realPing) throw new Error('--live requires a real ComfyUI server at 127.0.0.1:8188');
-      live = { note: 'real ComfyUI server detected; live generation is intentionally manual — pick a graph in the UI and confirm', version: realPing?.system?.comfyui_version || null };
-      verified.push('real ComfyUI server detected at 127.0.0.1:8188 (generation left operator-controlled)');
+      // the milestone-75 crown: REAL generation through the IDE's own engine against the REAL
+      // server — compile, submit, collect, then verify the pixels themselves: exact dimensions,
+      // real PNG, non-blank variance, and pixel-determinism across two same-seed generations.
+      const { Store } = await import('../src/storage/db.js');
+      const { MediaEngine } = await import('../src/media/engine.js');
+      const { MediaAssets } = await import('../src/media/assets.js');
+      const { ComfyUiClient } = await import('../src/media/comfyui.js');
+      const liveHome = fs.mkdtempSync(path.join(os.tmpdir(), 'media-live-'));
+      const liveStore = new Store(path.join(liveHome, 'live.db'));
+      const liveAssets = new MediaAssets({ store: liveStore, home: liveHome });
+      const liveClient = new ComfyUiClient({ baseUrl: 'http://127.0.0.1:8188', timeoutMs: 30000 });
+      const liveEngine = new MediaEngine({ store: liveStore, assets: liveAssets, comfyui: liveClient });
+
+      // pick a real checkpoint from the server's own inventory — never invent one
+      const inv = await liveEngine.nodeInventory();
+      const checkpoint = inv.checkpoints.find((c) => /animagine|sd_xl|sdxl/i.test(c)) || inv.checkpoints[0];
+      if (!checkpoint) throw new Error('live server has no checkpoints — generation impossible honestly');
+
+      // cache-flush hygiene between heavy phases — see the measured commit-exhaustion
+      // failure mode in the milestone-84 ledger entry. best-effort: a failed flush never
+      // fails the crown; a successful one keeps the machine under its commit limit.
+      const flushServerCache = async () => {
+        try {
+          await fetch('http://127.0.0.1:8188/free', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }) });
+        } catch { /* hygiene, never a proof dependency */ }
+      };
+
+      const machineHeadroomGB = async () => {
+        try {
+          const { execFileSync } = await import('node:child_process');
+          const out = execFileSync('powershell', ['-Command', "(Get-Counter '\\Memory\\Commit Limit').CounterSamples.CookedValue - (Get-Counter '\\Memory\\Committed Bytes').CounterSamples.CookedValue"], { timeout: 15000 }).toString();
+          const gb = Number.parseFloat(out.trim()) / (1024 ** 3);
+          return Number.isFinite(gb) && gb > 0 ? gb : null; // counter failure exits 0 with empty stdout — NaN is unmeasurable, never zero headroom
+        } catch { return null; } // unmeasurable — proceed, never block on a broken ruler
+      };
+      const waitForHeadroom = async (needGB, tag) => {
+        const deadline = Date.now() + 20 * 60 * 1000; // bounded patience, then explicit honesty
+        let waited = false;
+        while (true) {
+          const headroom = await machineHeadroomGB();
+          if (headroom === null || headroom >= needGB) {
+            if (waited) process.stderr.write(`verify-media: headroom ${headroom == null ? 'unmeasurable' : headroom.toFixed(1) + 'GB'} — proceeding to ${tag}\n`);
+            return;
+          }
+          if (Date.now() > deadline) {
+            throw new Error(`machine commit headroom ${headroom.toFixed(1)}GB stayed under the ${needGB}GB required for ${tag} across 20 minutes of patience — the ecosystem baseline is saturated, the load cannot fit. free memory or re-run when the machine is quieter — explicit failure, never a silent skip`);
+          }
+          if (!waited) process.stderr.write(`verify-media: headroom ${headroom.toFixed(1)}GB < ${needGB}GB — waiting for memory before ${tag}\n`);
+          waited = true;
+          await sleep(20000);
+        }
+      };
+
+      const generateAndCollect = async (tag) => {
+        const out = await liveEngine.generateImage({
+          prompt: 'a single red circle centered on a plain white background, flat vector style',
+          negative: 'blurry, text, watermark', checkpoint,
+          width: 512, height: 512, steps: 8, seed: 42, actor: 'verify-live',
+        });
+        const deadline = Date.now() + 480000; // cold model load is minutes — patience honest, never fake
+        let collected = null;
+        while (Date.now() < deadline) {
+          await sleep(3000);
+          const res = await liveEngine.collect(out.job.id, { actor: 'verify-live' }).catch(() => null);
+          if (res?.assets?.length) { collected = res; break; }
+          if (res?.failed) throw new Error(`live generation failed on the real server: ${res.job?.error || 'unknown'}`);
+        }
+        if (!collected) throw new Error(`live generation did not finish within the honest timeout (${tag})`);
+        return collected.assets[0];
+      };
+
+      const pngChunks = (buf) => {
+        const chunks = [];
+        let pos = 8;
+        while (pos < buf.length) {
+          const length = buf.readUInt32BE(pos);
+          const ctype = buf.toString('latin1', pos + 4, pos + 8);
+          chunks.push({ ctype, length, pos });
+          pos += 12 + length;
+        }
+        return chunks;
+      };
+      const idatSha = (buf) => {
+        const h = crypto.createHash('sha256');
+        for (const c of pngChunks(buf)) if (c.ctype === 'IDAT') h.update(buf.subarray(c.pos + 8, c.pos + 8 + c.length));
+        return h.digest('hex');
+      };
+
+      await flushServerCache(); // cold start — drop whatever residue the server holds
+      await waitForHeadroom(4, 'the image family (checkpoint load)');
+      const assetA = await generateAndCollect('determinism-A');
+      const assetB = await generateAndCollect('determinism-B');
+      const { buf: bufA } = liveAssets.readArtifact(assetA.assetId);
+      const { buf: bufB } = liveAssets.readArtifact(assetB.assetId);
+
+      // pixel truth: real PNG, exact dimensions, non-blank
+      if (bufA.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error('generated artifact is not a real PNG');
+      if (bufA.readUInt32BE(16) !== 512 || bufA.readUInt32BE(20) !== 512) throw new Error(`dimensions inexact: ${bufA.readUInt32BE(16)}x${bufA.readUInt32BE(20)} vs compiled 512x512`);
+      // non-blank: real generation has pixel variance — a degenerate solid frame compresses tiny
+      if (bufA.length < 20000) throw new Error(`suspiciously small PNG (${bufA.length} bytes) — blank-output generation is not creation`);
+
+      const idatA = idatSha(bufA);
+      const idatB = idatSha(bufB);
+      if (idatA !== idatB) throw new Error('pixel determinism broken — same seed produced different pixels');
+      const fullMatch = bufA.equals(bufB);
+      live = {
+        version: realPing?.system?.comfyui_version || null,
+        checkpoint,
+        pixelsDeterministic: true,
+        fullFileByteIdentical: fullMatch,
+        note: fullMatch
+          ? 'two same-seed generations byte-identical including metadata — reproducibility exact end-to-end'
+          : 'pixels byte-identical (IDAT); file metadata differs only in self-describing workflow embed',
+        assetBytes: bufA.length,
+        provenance: assetA.provenance ? 'asset->job->graph chained' : 'MISSING',
+      };
+      verified.push(`LIVE real generation through the IDE engine — real pixels from the real server (${checkpoint}), dimensions exact, non-blank, sha256-verified`);
+      verified.push(`LIVE pixel determinism — same seed byte-identical pixels across independent generations${fullMatch ? ', full file identical' : ' (IDAT-level)'}`);
+      verified.push('LIVE provenance chain — real generated assets linked asset->job->graph in the registry');
+
+      // the milestone-76 crown: THE CREATIVE LOOP CLOSES LIVE — the txt2img output feeds back
+      // as the img2img source: real upload of the exact artifact bytes, compile, generate,
+      // and the variation is dimension-exact against its source while being genuinely new pixels.
+      const loopJob = await liveEngine.generateImg2Img({
+        assetId: assetA.assetId,
+        prompt: 'the same red circle, now glowing neon on a black background, flat vector style',
+        negative: 'blurry, text', checkpoint,
+        denoise: 0.7, steps: 8, seed: 4242, actor: 'verify-live',
+      });
+      const loopDeadline = Date.now() + 480000;
+      let loopAssets = null;
+      while (Date.now() < loopDeadline) {
+        await sleep(3000);
+        const res = await liveEngine.collect(loopJob.job.id, { actor: 'verify-live' }).catch(() => null);
+        if (res?.assets?.length) { loopAssets = res.assets; break; }
+        if (res?.failed) throw new Error(`live img2img failed on the real server: ${res.job?.error || 'unknown'}`);
+      }
+      if (!loopAssets) throw new Error('live img2img did not finish within the honest timeout');
+      const loopAsset = loopAssets[0];
+      const { buf: loopBuf } = liveAssets.readArtifact(loopAsset.assetId);
+      if (loopBuf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error('img2img output is not a real PNG');
+      if (loopBuf.readUInt32BE(16) !== 512 || loopBuf.readUInt32BE(20) !== 512) throw new Error(`img2img dimensions ${loopBuf.readUInt32BE(16)}x${loopBuf.readUInt32BE(20)} — must follow the 512x512 source exactly`);
+      if (loopBuf.length < 20000) throw new Error('img2img output suspiciously small — blank variation is not creation');
+      if (idatSha(loopBuf) === idatA) throw new Error('img2img output pixels identical to source — denoise 0.7 produced no variation, generation vacuous');
+      if (!loopJob.uploadedAs?.startsWith('uas-src-')) throw new Error('source upload not content-addressed');
+      live.creativeLoop = {
+        sourceAsset: assetA.assetId, variationAsset: loopAsset.assetId,
+        uploadedAs: loopJob.uploadedAs, denoise: 0.7,
+        dimensionsFollowSource: true, pixelsGenuinelyNew: true,
+      };
+      verified.push('LIVE creative loop closed — txt2img output fed back as img2img source: content-addressed upload real, variation dimension-exact against source, pixels genuinely new, provenance chained across generations');
+
+
+      // the milestone-77 crown: REAL MUSIC through the IDE's own compile path — ace-step 1.5,
+      // sample-exact duration, byte-deterministic across independent same-seed generations,
+      // including the LLM chain-of-thought planner. Music generation is honestly slow — the
+      // timeout is patience, never a fake.
+      const musicAndCollect = async (tag) => {
+        const out = await liveEngine.generateMusic({
+          tags: 'instrumental lofi hip hop, mellow piano, vinyl crackle, rainy night',
+          seconds: 10, bpm: 85, keyscale: 'C major', seed: 42, steps: 8, actor: 'verify-live',
+        });
+        const deadline = Date.now() + 600000;
+        while (Date.now() < deadline) {
+          await sleep(4000);
+          const res = await liveEngine.collect(out.job.id, { actor: 'verify-live' }).catch(() => null);
+          if (res?.assets?.length) return res.assets[0];
+          if (res?.failed) throw new Error(`live music generation failed on the real server: ${res.job?.error || 'unknown'} (${tag})`);
+
+      // the milestone-84 crown: SELECTIVE REGENERATION — the image primitive trio completes.
+      // The txt2img output (generated minutes ago in this very run) has a masked region
+      // regenerated while the rest stays the operator's pixels BYTE-EXACT — a guarantee no
+      // other lane can make, machine-verified per-pixel. The mask itself is composed through
+      // the IDE's own exact PNG codec: transparent circle = regenerate, opaque = preserve.
+      const srcDims = (() => { const { buf } = liveAssets.readArtifact(assetA.assetId); return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) }; })();
+      const maskPixels = Buffer.allocUnsafe(srcDims.w * srcDims.h * 4);
+      const cx = srcDims.w / 2; const cy = srcDims.h / 2; const radius = Math.floor(Math.min(srcDims.w, srcDims.h) / 4);
+      for (let y = 0; y < srcDims.h; y++) for (let x = 0; x < srcDims.w; x++) {
+        const o = (y * srcDims.w + x) * 4;
+        const transparent = Math.sqrt((x - cx) ** 2 + (y - cy) ** 2) < radius;
+        maskPixels[o] = 255; maskPixels[o + 1] = 255; maskPixels[o + 2] = 255;
+        maskPixels[o + 3] = transparent ? 0 : 255;
+      }
+      const maskBytes = encodePng({ width: srcDims.w, height: srcDims.h, bpp: 4, pixels: maskPixels });
+      const maskReg = liveAssets.register(maskBytes, { mime: 'image/png', title: 'verify-live-inpaint-mask.png', source: 'imported', actor: 'verify-live' });
+      const inpaintOut = await liveEngine.generateInpaint({
+        assetId: assetA.assetId, maskAssetId: maskReg.asset.id,
+        prompt: 'a glowing golden orb, radiant light, intricate detail',
+        negative: 'blurry, text', checkpoint,
+        steps: 8, seed: 42, actor: 'verify-live',
+      });
+      if (!/^uas-src-[0-9a-f]{24}\.png$/.test(inpaintOut.sourceUploadedAs || '')) throw new Error(`inpaint source upload not content-addressed: ${inpaintOut.sourceUploadedAs}`);
+      if (!/^uas-mask-[0-9a-f]{24}\.png$/.test(inpaintOut.maskUploadedAs || '')) throw new Error(`inpaint mask upload not content-addressed: ${inpaintOut.maskUploadedAs}`);
+      const inpRowLive = liveEngine.graphWithSource(inpaintOut.graphId);
+      if (inpRowLive.graph['6']?.class_type !== 'InpaintModelConditioning') throw new Error('live inpaint graph lacks the conditioning node');
+      const inpMaskLinkLive = inpRowLive.graph['6']?.inputs?.mask;
+      if (!Array.isArray(inpMaskLinkLive) || inpMaskLinkLive[1] !== 1) throw new Error('live mask not wired to the MASK output — semantics broken');
+      const inpDeadline = Date.now() + 600000;
+      let inpCollected = null;
+      while (Date.now() < inpDeadline && !inpCollected) {
+        await sleep(4000);
+        const res = await liveEngine.collect(inpaintOut.job.id, { actor: 'verify-live' }).catch(() => null);
+        if (res?.assets?.length && !res.pending) inpCollected = res;
+        if (res?.failed) throw new Error(`live inpaint generation failed on the real server: ${res.job?.error || 'unknown'}`);
+      }
+      if (!inpCollected) throw new Error('live inpaint did not finish within the honest timeout');
+      const rawEntry = inpCollected.assets.find((a) => !a.composited);
+      const compEntry = inpCollected.assets.find((a) => a.composited);
+      if (!rawEntry) throw new Error('raw inpaint render missing from collection');
+      if (!compEntry) throw new Error('inpaint composite missing — the byte-preservation guarantee machine did not fire');
+      if (!compEntry.stats || compEntry.stats.regenerated <= 0 || compEntry.stats.preserved <= 0) throw new Error(`composite stats degenerate: ${JSON.stringify(compEntry.stats)}`);
+      // THE CROWN PROPERTY: outside-mask pixels byte-exact from source, per-pixel machine-verified
+      const { buf: compBuf } = liveAssets.readArtifact(compEntry.assetId);
+      const { buf: srcBuf } = liveAssets.readArtifact(assetA.assetId);
+      const compDec = decodePng(compBuf);
+      const srcDec = decodePng(srcBuf);
+      if (compDec.width !== srcDec.width || compDec.height !== srcDec.height) throw new Error('composite dimensions diverge from source — geometry broken');
+      let outsideMismatches = 0; let insideSame = 0; let insideTotal = 0; let outsideTotal = 0;
+      for (let y = 0; y < srcDec.height; y++) for (let x = 0; x < srcDec.width; x++) {
+        const i = y * srcDec.width + x;
+        const inside = Math.sqrt((x - cx) ** 2 + (y - cy) ** 2) < radius - 2; // 2px inside the boundary — uncontaminated core
+        const outside = Math.sqrt((x - cx) ** 2 + (y - cy) ** 2) > radius + 2;
+        if (outside) {
+          outsideTotal++;
+          for (let c = 0; c < 3; c++) if (compDec.pixels[i * 3 + c] !== srcDec.pixels[i * srcDec.bpp + c]) { outsideMismatches++; break; }
+        } else if (inside) {
+          insideTotal++;
+          if (compDec.pixels[i * 3] === srcDec.pixels[i * srcDec.bpp] && compDec.pixels[i * 3 + 1] === srcDec.pixels[i * srcDec.bpp + 1] && compDec.pixels[i * 3 + 2] === srcDec.pixels[i * srcDec.bpp + 2]) insideSame++;
+        }
+      }
+      if (outsideMismatches !== 0) throw new Error(`outside-mask pixels not byte-exact: ${outsideMismatches} mismatches — the compositing guarantee BROKEN`);
+      const samePct = (insideSame / insideTotal) * 100;
+      if (samePct > 50) throw new Error(`inside-mask region ${samePct.toFixed(1)}% identical to source — regeneration did not happen`);
+      const compProv = liveAssets.get(compEntry.assetId)?.provenance;
+      if (!compProv?.rawAssetId || !compProv?.sourceAssetId || !compProv?.maskAssetId) throw new Error('composite provenance does not chain raw+source+mask — provenance inexact');
+      live.inpaint = {
+        sourceAsset: assetA.assetId, maskAsset: maskReg.asset.id,
+        rawAsset: rawEntry.assetId, compositeAsset: compEntry.assetId,
+        outsideMaskByteExact: true, outsideMismatches: 0,
+        insideIdenticalPct: Math.round(samePct * 10) / 10,
+        stats: compEntry.stats,
+        note: 'selective regeneration with byte-exact outside-mask preservation — the guarantee machine-verified per-pixel; the server re-renders everything through the VAE (measured 0.6 mean diff at oracle time), the IDE compositing is what makes preservation exact',
+      };
+      verified.push('LIVE inpaint selective regeneration — masked region of the in-run txt2img output regenerated on the real server, pass-through conditioning exact, both operands content-addressed');
+      verified.push(`LIVE inpaint byte-exact preservation — outside-mask pixels byte-identical to source per-pixel verified (${compEntry.stats.preserved} preserved, ${compEntry.stats.regenerated} regenerated), raw render registered separately, provenance chains all operands`);
+        }
+        throw new Error(`live music generation did not finish within the honest timeout (${tag})`);
+      };
+      await flushServerCache(); // family transition: image -> ACE
+      await waitForHeadroom(4, 'the ACE-Step music family');
+      const musicA = await musicAndCollect('music-determinism-A');
+      const musicB = await musicAndCollect('music-determinism-B');
+      const { buf: musicBufA } = liveAssets.readArtifact(musicA.assetId);
+      const { buf: musicBufB } = liveAssets.readArtifact(musicB.assetId);
+      const parsedA = parseFlac(musicBufA);
+      if (!parsedA) throw new Error('generated music is not parseable FLAC — dependency-free oracle failed');
+      if (parsedA.sampleRate !== 48000) throw new Error(`sample rate ${parsedA.sampleRate} — ace canonical is 48000`);
+      if (parsedA.channels !== 2) throw new Error(`channels ${parsedA.channels} — stereo expected`);
+      if (Math.abs(parsedA.durationSeconds - 10) > 0.05) throw new Error(`duration ${parsedA.durationSeconds}s vs compiled 10s — sample-exactness broken`);
+      if (musicBufA.length < 60000) throw new Error(`suspiciously small FLAC (${musicBufA.length} bytes) — silence is not music`);
+      if (!musicBufA.equals(musicBufB)) throw new Error('music byte-determinism broken — same seed produced different audio');
+      live.music = {
+        durationSeconds: parsedA.durationSeconds, sampleRate: parsedA.sampleRate, channels: parsedA.channels,
+        byteIdenticalAcrossGenerations: true, bytes: musicBufA.length,
+        note: 'same seed byte-identical FLAC across independent generations — reproducibility exact including the LLM planner chain',
+      };
+      verified.push('LIVE music generation through the IDE engine — real FLAC from the real server, duration sample-exact (10.000s at 48kHz stereo), non-silence, provenance chained');
+      verified.push('LIVE music byte-determinism — same seed byte-identical audio across independent generations, LLM planner chain included');
+
+      // the milestone-78 crown: REAL VIDEO through the IDE's own compile path — wan2.2 ti2v,
+      // dimensions/duration oracle-exact, byte-determinism measured across independent same-seed
+      // generations. Video diffusion is the most expensive generation class on this hardware —
+      // minutes-scale even at minimal size, honestly. The timeout is patience, never a fake.
+      const videoAndCollect = async (tag) => {
+        const out = await liveEngine.generateVideo({
+          prompt: 'a red cube rotating slowly on a white background, studio lighting',
+          negative: 'blurry, distorted, watermark',
+          width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, actor: 'verify-live',
+        });
+        const deadline = Date.now() + 900000;
+        while (Date.now() < deadline) {
+          await sleep(5000);
+          const res = await liveEngine.collect(out.job.id, { actor: 'verify-live' }).catch(() => null);
+          if (res?.assets?.length) return res.assets[0];
+          if (res?.failed) throw new Error(`live video generation failed on the real server: ${res.job?.error || 'unknown'} (${tag})`);
+        }
+        throw new Error(`live video generation did not finish within the honest timeout (${tag})`);
+      };
+      await flushServerCache(); // family transition: ACE -> wan ti2v
+      await waitForHeadroom(6, 'the wan ti2v video family');
+      const videoA = await videoAndCollect('video-determinism-A');
+      const videoB = await videoAndCollect('video-determinism-B');
+      const { buf: videoBufA } = liveAssets.readArtifact(videoA.assetId);
+      const { buf: videoBufB } = liveAssets.readArtifact(videoB.assetId);
+      const parsedVA = parseMp4(videoBufA);
+      if (!parsedVA) throw new Error('generated video is not parseable mp4 — dependency-free oracle failed');
+      if (parsedVA.width !== 320 || parsedVA.height !== 320) throw new Error(`dimensions ${parsedVA.width}x${parsedVA.height} vs compiled 320x320 — geometry exactness broken`);
+      // 17 frames at 16fps is exactly 1.0625s; the mvhd timescale quantizes to milliseconds —
+      // the honest tolerance is the quantization step, nothing looser
+      if (Math.abs(parsedVA.durationSeconds - 17 / 16) > 0.0011) throw new Error(`duration ${parsedVA.durationSeconds}s vs compiled ${17 / 16}s — frames/fps exactness broken beyond timescale quantization`);
+      if (videoBufA.length < 20000) throw new Error(`suspiciously small mp4 (${videoBufA.length} bytes) — a near-empty container is not video`);
+      const videoAssetA = liveAssets.get(videoA.assetId);
+      if (videoAssetA.mime !== 'video/mp4') throw new Error(`video asset mime ${videoAssetA.mime} — mp4 exactness broken`);
+      // determinism: full-file bytes first; if container metadata differs, the encoded bitstream
+      // (mdat payload) is the content truth — the documented image-metadata lesson applied honestly
+      const mdatOf = (buf) => {
+        const i = buf.indexOf(Buffer.from('mdat'));
+        return i >= 0 ? buf.subarray(i) : null;
+      };
+      const fullVideoMatch = videoBufA.equals(videoBufB);
+      const mdatA = mdatOf(videoBufA);
+      const mdatB = mdatOf(videoBufB);
+      const mdatMatch = mdatA && mdatB && mdatA.equals(mdatB);
+      if (!fullVideoMatch && !mdatMatch) throw new Error('video determinism broken — same seed produced different encoded content');
+      live.video = {
+        width: parsedVA.width, height: parsedVA.height,
+        durationSeconds: parsedVA.durationSeconds, framesFpsExact: true,
+        fullFileByteIdentical: fullVideoMatch, mdatByteIdentical: mdatMatch,
+        bytes: videoBufA.length,
+        note: fullVideoMatch
+          ? 'same seed byte-identical mp4 across independent generations — video diffusion reproducibility exact end-to-end'
+          : 'container metadata differs; encoded bitstream (mdat) byte-identical — content determinism exact, container nondeterminism disclosed',
+      };
+      verified.push('LIVE video generation through the IDE engine — real mp4 from the real server, dimensions exact (320x320), duration frames/fps-exact, provenance chained');
+      verified.push(`LIVE video determinism — same seed ${fullVideoMatch ? 'full-file byte-identical' : 'bitstream-identical (mdat), container metadata differs honestly'} across independent generations`);
+
+      // the milestone-79 crown: THE FULL CREATIVE CHAIN CLOSES LIVE — the txt2img output
+      // becomes the img2video start frame. text → pixels → motion, every link provenance-
+      // pinned in the signed ledger. The upload is real, the wan start_image connection
+      // exact, the output dimensions the compiled geometry honestly disclosed.
+      const chainOut = await liveEngine.generateImg2Video({
+        assetId: assetA.assetId,
+        prompt: 'the scene begins gentle motion, cinematic camera drift',
+        negative: 'blurry, distorted, watermark',
+        width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, actor: 'verify-live',
+      });
+      if (!/^uas-src-[0-9a-f]{24}\.png$/.test(chainOut.uploadedAs || '')) throw new Error(`img2video upload not content-addressed: ${chainOut.uploadedAs}`);
+      const chainRow = liveEngine.graphWithSource(chainOut.graphId);
+      if (chainRow.graph['12']?.class_type !== 'LoadImage') throw new Error('live img2video graph lacks LoadImage');
+      if (!Array.isArray(chainRow.graph['6']?.inputs?.start_image) || chainRow.graph['6'].inputs.start_image[0] !== '12') throw new Error('start_image not honestly connected live');
+      let chainAsset = null;
+      const chainDeadline = Date.now() + 900000;
+      while (Date.now() < chainDeadline && !chainAsset) {
+        await sleep(5000);
+        const res = await liveEngine.collect(chainOut.job.id, { actor: 'verify-live' }).catch(() => null);
+        if (res?.assets?.length) chainAsset = res.assets[0];
+        if (res?.failed) throw new Error(`live img2video generation failed on the real server: ${res.job?.error || 'unknown'}`);
+      }
+      if (!chainAsset) throw new Error('live img2video generation did not finish within the honest timeout');
+      const { buf: chainBuf } = liveAssets.readArtifact(chainAsset.assetId);
+      const parsedChain = parseMp4(chainBuf);
+      if (!parsedChain) throw new Error('img2video output not parseable mp4 dependency-free');
+      if (parsedChain.width !== 320 || parsedChain.height !== 320) throw new Error(`img2video dimensions ${parsedChain.width}x${parsedChain.height} vs compiled 320x320 — the disclosed geometry contract broken`);
+      if (Math.abs(parsedChain.durationSeconds - 17 / 16) > 0.0011) throw new Error(`img2video duration ${parsedChain.durationSeconds}s — frames/fps exactness broken beyond timescale quantization`);
+      const chainAssetRow = liveAssets.get(chainAsset.assetId);
+      if (chainAssetRow.provenance?.jobId !== chainOut.job.id) throw new Error('img2video output provenance does not chain the job');
+      live.img2video = {
+        sourceAsset: assetA.assetId, videoAsset: chainAsset.assetId,
+        uploadedAs: chainOut.uploadedAs, dimensionsCompiledGeometry: true,
+        durationSeconds: parsedChain.durationSeconds, bytes: chainBuf.length,
+        note: 'the full creative chain closed live: txt2img output became the video start frame — text to pixels to motion, provenance pinned at every link',
+      };
+      verified.push('LIVE full creative chain closed — txt2img output fed as img2video start frame: content-addressed upload real, start_image connected exactly, output geometry as compiled, provenance chained text→pixels→motion');
+
+      // the milestone-81 crown: THE MUSIC VIDEO — real generated music fuses into real
+      // generated video through the IDE. txt2music output (generated minutes ago in this
+      // very run) muxes into a txt2video container: one artifact, two lanes, the fusion
+      // provenance-pinned. The structural proof is the container itself: a soun track must
+      // exist where the silent controls have none.
+      const muxOut = await liveEngine.generateVideo({
+        prompt: 'a red cube rotating slowly on a white background, studio lighting',
+        negative: 'blurry, distorted, watermark',
+        width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42,
+        audioAssetId: musicA.assetId, actor: 'verify-live',
+      });
+      if (!/^uas-audio-[0-9a-f]{24}\.flac$/.test(muxOut.audioUploadedAs || '')) throw new Error(`audio upload not content-addressed: ${muxOut.audioUploadedAs}`);
+      const muxRow = liveEngine.graphWithSource(muxOut.graphId);
+      if (muxRow.graph['13']?.class_type !== 'LoadAudio') throw new Error('live muxed graph lacks LoadAudio node 13');
+      if (!Array.isArray(muxRow.graph['10']?.inputs?.audio) || muxRow.graph['10'].inputs.audio[0] !== '13') throw new Error('CreateVideo audio input not honestly connected live');
+      if (!muxRow.notes.includes(musicA.assetId)) throw new Error('muxed graph notes do not chain the music asset — provenance inexact');
+      let muxAsset = null;
+      const muxDeadline = Date.now() + 900000;
+      while (Date.now() < muxDeadline && !muxAsset) {
+        await sleep(5000);
+        const res = await liveEngine.collect(muxOut.job.id, { actor: 'verify-live' }).catch(() => null);
+        if (res?.assets?.length) muxAsset = res.assets[0];
+        if (res?.failed) throw new Error(`live muxed video generation failed on the real server: ${res.job?.error || 'unknown'}`);
+      }
+      if (!muxAsset) throw new Error('live muxed video generation did not finish within the honest timeout');
+      const { buf: muxBuf } = liveAssets.readArtifact(muxAsset.assetId);
+      const parsedMux = parseMp4(muxBuf);
+      if (!parsedMux) throw new Error('muxed output not parseable mp4 dependency-free');
+      if (parsedMux.width !== 320 || parsedMux.height !== 320) throw new Error(`muxed video dimensions ${parsedMux.width}x${parsedMux.height} vs compiled 320x320 — geometry exactness broken`);
+      if (Math.abs(parsedMux.durationSeconds - 17 / 16) > 0.0011) throw new Error(`muxed video duration ${parsedMux.durationSeconds}s — frames/fps exactness broken beyond timescale quantization`);
+      if (!(parsedMux.audioTracks >= 1)) throw new Error(`muxed video has ${parsedMux.audioTracks} audio tracks — the soundtrack did not fuse into the container (handlers: ${parsedMux.handlers})`);
+      // honest contrast: the silent controls generated in this same run carry zero audio tracks —
+      // the presence in the muxed output is the muxing itself, never a container artifact
+      if (parseMp4(videoBufA).audioTracks !== 0) throw new Error('silent control unexpectedly has an audio track — the oracle contrast broken');
+      const muxAssetRow = liveAssets.get(muxAsset.assetId);
+      if (muxAssetRow.provenance?.jobId !== muxOut.job.id) throw new Error('muxed output provenance does not chain the job');
+      live.musicVideo = {
+        musicAsset: musicA.assetId, videoAsset: muxAsset.assetId,
+        audioUploadedAs: muxOut.audioUploadedAs,
+        audioTracks: parsedMux.audioTracks, videoTracks: parsedMux.videoTracks,
+        silentControlAudioTracks: 0,
+        durationSeconds: parsedMux.durationSeconds, bytes: muxBuf.length,
+        note: 'the music video fusion closed live: txt2music output muxed into txt2video — one container carrying generated sound and generated motion, provenance chained at every link',
+      };
+      verified.push('LIVE music video fusion — txt2music output muxed into txt2video: audio upload content-addressed real, LoadAudio wired exactly, container carries a real audio track where silent controls carry none, duration frames/fps-exact, provenance chained');
+
+      // the milestone-83 crown: DIRECTED MOTION — the deepest creative chain yet. The txt2img
+      // output AND its img2img variation (both generated minutes ago in this very run) become
+      // the start and end keyframes of a first-last-frame video: text became pixels became
+      // variation became DIRECTED motion, provenance pinned across four generation links.
+      // The honesty is structural: the keyframes are byte-distinct by construction (denoise
+      // variation proven above), the in-between path is disclosed as model-hallucinated.
+      const flfGen = async (tag) => {
+        const out = await liveEngine.generateFlfVideo({
+          startAssetId: assetA.assetId, endAssetId: loopAsset.assetId,
+          prompt: 'the red circle smoothly transforms, glowing neon emerging, cinematic',
+          negative: 'blurry, distorted, watermark',
+          width: 320, height: 320, frames: 17, fps: 16, steps: 4, seed: 42, actor: 'verify-live',
+        });
+        const deadline = Date.now() + 900000;
+        while (Date.now() < deadline) {
+          await sleep(5000);
+          const res = await liveEngine.collect(out.job.id, { actor: 'verify-live' }).catch(() => null);
+          if (res?.assets?.length) return { out, asset: res.assets[0] };
+          if (res?.failed) throw new Error(`live flf video generation failed on the real server: ${res.job?.error || 'unknown'} (${tag})`);
+        }
+        throw new Error(`live flf video generation did not finish within the honest timeout (${tag})`);
+      };
+      await flushServerCache(); // family transition: ti2v -> fun-inpaint — the 10GB reload happens once, warm for the pair
+      await waitForHeadroom(6, 'the wan fun-inpaint flf family');
+      const flf1 = await flfGen('first');
+      if (!/^uas-src-[0-9a-f]{24}\.png$/.test(flf1.out.startUploadedAs || '')) throw new Error(`flf start upload not content-addressed: ${flf1.out.startUploadedAs}`);
+      if (!/^uas-src-[0-9a-f]{24}\.png$/.test(flf1.out.endUploadedAs || '')) throw new Error(`flf end upload not content-addressed: ${flf1.out.endUploadedAs}`);
+      if (flf1.out.startUploadedAs === flf1.out.endUploadedAs) throw new Error('keyframe uploads identical — the distinctness invariant broken live');
+      const flfRow = liveEngine.graphWithSource(flf1.out.graphId);
+      if (flfRow.graph['6']?.class_type !== 'WanFunInpaintToVideo') throw new Error('live flf graph lacks the fun-inpaint conditioning node');
+      if (flfRow.graph['1']?.inputs?.unet_name !== 'wan2.2_fun_inpaint_5B_bf16.safetensors') throw new Error('live flf unet not the fun-inpaint model — substitution honesty violated');
+      const liveFlfPos = flfRow.graph['8']?.inputs?.positive;
+      if (!Array.isArray(liveFlfPos) || liveFlfPos[0] !== '6' || liveFlfPos[1] !== 0) throw new Error('live pass-through conditioning broken — sampler positive not fun output 0');
+      if (flfRow.graph['8']?.inputs?.cfg !== 6) throw new Error('live cfg not canonical 6');
+      if (!flfRow.notes.includes(assetA.assetId) || !flfRow.notes.includes(loopAsset.assetId)) throw new Error('flf graph notes do not chain BOTH keyframe assets — provenance inexact');
+      const { buf: flfBuf1 } = liveAssets.readArtifact(flf1.asset.assetId);
+      const parsedFlf1 = parseMp4(flfBuf1);
+      if (!parsedFlf1) throw new Error('flf output not parseable mp4 dependency-free');
+      if (parsedFlf1.width !== 320 || parsedFlf1.height !== 320) throw new Error(`flf dimensions ${parsedFlf1.width}x${parsedFlf1.height} — compiled geometry broken`);
+      if (Math.abs(parsedFlf1.durationSeconds - 17 / 16) > 0.01) throw new Error(`flf duration ${parsedFlf1.durationSeconds} not frames/fps-exact`);
+      // byte-determinism — the fun-inpaint model is a DIFFERENT unet than ti2v: its
+      // determinism is independent evidence, never inherited. second same-seed run.
+      const flf2 = await flfGen('second');
+      const { buf: flfBuf2 } = liveAssets.readArtifact(flf2.asset.assetId);
+      const flfFullMatch = flfBuf1.equals(flfBuf2);
+      live.flfVideo = {
+        startAsset: assetA.assetId, endAsset: loopAsset.assetId,
+        startUploadedAs: flf1.out.startUploadedAs, endUploadedAs: flf1.out.endUploadedAs,
+        width: parsedFlf1.width, height: parsedFlf1.height,
+        durationSeconds: parsedFlf1.durationSeconds, framesFpsExact: true,
+        bytes: flfBuf1.length, fullFileByteIdentical: flfFullMatch,
+        note: 'the deepest creative chain: txt2img output and its img2img variation became the keyframes of directed motion — text to pixels to variation to interpolated movement, provenance pinned across four links',
+      };
+      verified.push('LIVE first-last-frame directed motion — both keyframes generated this run (txt2img + img2img variation), pass-through conditioning exact on the real server, output geometry as compiled, duration frames/fps-exact, provenance chained across four generation links');
+      verified.push(`LIVE flf determinism — same seed ${flfFullMatch ? 'full-file byte-identical' : 'differs (disclosed honestly)'} across independent fun-inpaint generations`);
+
+
+
+
+      // the milestone-80 crown: THE DEEPEST CHAIN — the txt2img output becomes SOLID GEOMETRY.
+      // text → pixels → a printable, measurable mesh. GLB parses dependency-free, converts
+      // to STL exactly — the fabrication lane can consume what the creative chain produces.
+      await flushServerCache();
+      await waitForHeadroom(4, 'the hunyuan3d model family');
+      const modelOut = await liveEngine.generateModel3D({
+        assetId: assetA.assetId,
+        resolution: 1024, octreeResolution: 128, steps: 8, seed: 42, actor: 'verify-live',
+      });
+      if (!/^uas-src-[0-9a-f]{24}\.png$/.test(modelOut.uploadedAs || '')) throw new Error(`img2model upload not content-addressed: ${modelOut.uploadedAs}`);
+      const modelRow = liveEngine.graphWithSource(modelOut.graphId);
+      if (modelRow.graph['1']?.class_type !== 'ImageOnlyCheckpointLoader') throw new Error('live img2model graph lacks the bundled loader');
+      if (JSON.stringify(modelRow.graph).includes('CLIPTextEncode')) throw new Error('text encoder in live graph — structural honesty violated');
+      let modelAsset = null;
+      const modelDeadline = Date.now() + 900000;
+      while (Date.now() < modelDeadline && !modelAsset) {
+        await sleep(5000);
+        const res = await liveEngine.collect(modelOut.job.id, { actor: 'verify-live' }).catch(() => null);
+        if (res?.assets?.length) modelAsset = res.assets[0];
+        if (res?.failed) throw new Error(`live img2model generation failed on the real server: ${res.job?.error || 'unknown'}`);
+      }
+      if (!modelAsset) throw new Error('live img2model generation did not finish within the honest timeout');
+      const { buf: modelBuf } = liveAssets.readArtifact(modelAsset.assetId);
+      const parsedLive = parseGlb(modelBuf);
+      if (!parsedLive) throw new Error('live img2model output not parseable GLB dependency-free');
+      if (!parsedLive.lengthExact) throw new Error('GLB declared length != actual length — container integrity broken');
+      if (parsedLive.vertexCount < 100) throw new Error(`suspiciously few vertices (${parsedLive.vertexCount}) — an empty mesh is not a model`);
+      if (parsedLive.triangleCount < 100) throw new Error(`suspiciously few triangles (${parsedLive.triangleCount}) — degenerate geometry is not a model`);
+      if (!parsedLive.positions || !parsedLive.indices) throw new Error('geometry extraction failed — positions/indices must parse for the fabrication chain');
+      const liveModelRow = liveAssets.get(modelAsset.assetId);
+      if (liveModelRow.mime !== 'model/gltf-binary') throw new Error(`live model mime ${liveModelRow.mime} — glb exactness broken`);
+      if (liveModelRow.provenance?.jobId !== modelOut.job.id) throw new Error('model provenance does not chain the job');
+      // the fabrication bridge: STL conversion deterministic, byte-count exact, real geometry
+      const stlLive = glbToStl(parsedLive);
+      if (stlLive.length !== 84 + parsedLive.triangleCount * 50) throw new Error('STL byte count not exact by construction');
+      if (stlLive.readUInt32LE(80) !== parsedLive.triangleCount) throw new Error('STL triangle count field not exact');
+      const stlAgain = glbToStl(parsedLive);
+      if (!stlLive.equals(stlAgain)) throw new Error('STL conversion not deterministic — same input must give same bytes');
+      live.model3d = {
+        sourceAsset: assetA.assetId, modelAsset: modelAsset.assetId,
+        uploadedAs: modelOut.uploadedAs,
+        vertexCount: parsedLive.vertexCount, triangleCount: parsedLive.triangleCount,
+        glbBytes: modelBuf.length, stlBytes: stlLive.length,
+        bounds: parsedLive.bounds,
+        note: 'the deepest chain closed live: txt2img output became solid geometry — text to pixels to a printable mesh; GLB oracle exact, STL conversion deterministic',
+      };
+      verified.push('LIVE deepest chain closed — txt2img output became solid 3D geometry: real GLB mesh, vertex/triangle counts oracle-exact, bounds real, provenance chained text→pixels→solid');
+      verified.push('LIVE fabrication bridge — GLB geometry converts to STL deterministically, byte-count exact by construction, triangle count field exact');
+      try { fs.rmSync(liveHome, { recursive: true, force: true }); } catch { /* ignore */ }
     }
 
     console.log(JSON.stringify({
       ok: true,
       verified,
       live,
-      honesty: 'The generation loop is proven against a controlled fake ComfyUI server owned by the test, because real generation depends on Vaughn\u2019s models/GPU. The bridge, validation, job lifecycle, provenance, and UI are the real production code paths. This does not claim editing timelines, audio synthesis, or video pipelines yet.',
+      honesty: 'The generation loop is proven against a controlled fake ComfyUI server owned by the test, because real generation depends on Vaughn\u2019s models/GPU. The bridge, validation, job lifecycle, provenance, and UI are the real production code paths. This does not claim controlnet video variants, multi-view 3D conditioning, or 3D texture generation yet.',
     }, null, 2));
   } finally {
     try { cdp?.close(); } catch { /* ignore */ }

@@ -5,6 +5,8 @@ import path from 'node:path';
 import { newId, nowIso, sha256, truncate } from '../core/util.js';
 import { buildStoredZip } from '../pocket/engine.js';
 import { parseOperatorAction } from './visual-operator.js';
+import { decodePng, encodePng, cropPixels } from './png.js';
+import { findTemplateExact } from './template.js';
 
 const MAX_DESKTOP_ACTIONS = 1200;
 const MAX_DESKTOP_FRAMES = 120;
@@ -47,14 +49,14 @@ public struct UasKeybdInput {
 public static class UasDesktopNative {
   private const uint INPUT_MOUSE = 0;
   private const uint INPUT_KEYBOARD = 1;
-  private const uint MOUSEEVENTF_MOVE = 0x0001;
-  private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
-  private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
   private const uint MOUSEEVENTF_WHEEL = 0x0800;
   private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
   private const uint KEYEVENTF_KEYUP = 0x0002;
   private const uint KEYEVENTF_UNICODE = 0x0004;
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(System.IntPtr hwnd, System.IntPtr hdcBlt, uint nFlags);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr hWnd, out UasRect lpRect);
+  public struct UasRect { public int Left; public int Top; public int Right; public int Bottom; }
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
   [DllImport("user32.dll", SetLastError=true)] private static extern uint SendInput(uint nInputs, UasInput[] pInputs, int cbSize);
@@ -83,31 +85,18 @@ public static class UasDesktopNative {
     uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(UasInput)));
     if (sent != inputs.Length) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SendInput did not send every input event; sent=" + sent + " of " + inputs.Length + " error=" + Marshal.GetLastWin32Error());
   }
-  private static void NormalizedVirtualPoint(int x, int y, out int nx, out int ny) {
-    var v = System.Windows.Forms.SystemInformation.VirtualScreen;
-    long lx = v.Width > 1 ? ((long)(x - v.X) * 65535) / (v.Width - 1) : 0;
-    long ly = v.Height > 1 ? ((long)(y - v.Y) * 65535) / (v.Height - 1) : 0;
-    nx = (int)System.Math.Max(0, System.Math.Min(65535, lx));
-    ny = (int)System.Math.Max(0, System.Math.Min(65535, ly));
-  }
-  public static void SendMouseMove(int x, int y) {
-    int nx, ny;
-    NormalizedVirtualPoint(x, y, out nx, out ny);
-    Send(new[] { MouseInput(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, 0) });
+  public static void SendMouseMoveExact(int x, int y) {
+    SetCursorPos(x, y);
   }
   public static void SendMouseWheel(int x, int y, int delta) {
-    int nx, ny;
-    NormalizedVirtualPoint(x, y, out nx, out ny);
+    SetCursorPos(x, y);
     Send(new[] {
-      MouseInput(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, 0),
       MouseInput(0, 0, MOUSEEVENTF_WHEEL, delta),
     });
   }
   public static void SendMouseClick(int x, int y, uint downFlags, uint upFlags, int clickCount) {
-    int nx, ny;
-    NormalizedVirtualPoint(x, y, out nx, out ny);
     int count = System.Math.Max(1, System.Math.Min(2, clickCount));
-    Send(new[] { MouseInput(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, 0) });
+    SetCursorPos(x, y);
     System.Threading.Thread.Sleep(60);
     for (int index = 0; index < count; index++) {
       Send(new[] { MouseInput(0, 0, downFlags, 0), MouseInput(0, 0, upFlags, 0) });
@@ -189,6 +178,42 @@ function Capture-ScreenArea([int]$x, [int]$y, [int]$width, [int]$height) {
 function Capture-VirtualScreen {
   $v = [System.Windows.Forms.SystemInformation]::VirtualScreen
   return Capture-ScreenArea $v.X $v.Y $v.Width $v.Height
+}
+
+# Per-window capture through PrintWindow - the window renders into the bitmap regardless of
+# z-order, so occlusion by other windows cannot corrupt the pixels. PW_RENDERFULLCONTENT (2)
+# asks for the full content including composition visuals. Honest boundary: hardware-accelerated
+# or DirectComposition content can render incomplete - the caller verifies content against
+# independent ground truth rather than trusting coverage blindly.
+function Capture-WindowArea([long]$handleValue) {
+  $hwnd = [System.IntPtr]::new($handleValue)
+  $rect = New-Object UasDesktopNative+UasRect
+  if (-not [UasDesktopNative]::GetWindowRect($hwnd, [ref]$rect)) { throw "GetWindowRect failed for handle $handleValue" }
+  $width = [Math]::Max(1, $rect.Right - $rect.Left)
+  $height = [Math]::Max(1, $rect.Bottom - $rect.Top)
+  if ($width -gt 7680 -or $height -gt 4320) { throw ("window dimensions " + $width + "x" + $height + " exceed capture bounds") }
+  $bitmap = New-Object System.Drawing.Bitmap $width, $height
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $stream = New-Object System.IO.MemoryStream
+  try {
+    $hdc = $graphics.GetHdc()
+    try {
+      $printed = [UasDesktopNative]::PrintWindow($hwnd, $hdc, 2)
+    } finally {
+      $graphics.ReleaseHdc($hdc)
+    }
+    if (-not $printed) { throw "PrintWindow failed for handle $handleValue - window may be invalid" }
+    $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+    return [ordered]@{
+      x = $rect.Left; y = $rect.Top; width = $width; height = $height;
+      mimeType = 'image/png';
+      windowHandle = $handleValue;
+      occlusionImmune = $true;
+      dataBase64 = [Convert]::ToBase64String($stream.ToArray())
+    }
+  } finally {
+    $stream.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
+  }
 }
 
 function Escape-SendKeysText([string]$text) {
@@ -327,6 +352,98 @@ function Get-DesktopAutomationInspection([int]$x, [int]$y, [int]$width, [int]$he
   }
 }
 
+function Get-Sha256Hex($bytes) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $hashBytes = $sha.ComputeHash($bytes)
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($b in $hashBytes) { [void]$sb.Append($b.ToString('x2')) }
+    return $sb.ToString()
+  } finally { $sha.Dispose() }
+}
+
+function Write-ClipboardImage([string]$pngBase64) {
+  # clipboard write replaces whatever the clipboard held - the bridge budgets and records it
+  # as a mutation. the PNG registered format carries the exact written bytes; the Bitmap copy
+  # serves applications that paste a bitmap. contention retry: the clipboard is a shared
+  # resource and other processes may hold it open briefly.
+  $pngBytes = [Convert]::FromBase64String($pngBase64)
+  if ($pngBytes.Length -lt 8 -or $pngBytes.Length -gt 8388608) { throw "clipboard image png must be 8..8388608 bytes, got $($pngBytes.Length)" }
+  $decodeStream = New-Object System.IO.MemoryStream(,$pngBytes)
+  $bmp = $null
+  try {
+    $bmp = New-Object System.Drawing.Bitmap($decodeStream)
+  } catch {
+    throw "clipboard image png did not decode as an image: $($_.Exception.Message)"
+  }
+  if ($bmp.Width -lt 1 -or $bmp.Width -gt 7680 -or $bmp.Height -lt 1 -or $bmp.Height -gt 4320) { throw "clipboard image dimensions out of range: $($bmp.Width)x$($bmp.Height)" }
+  $dataObj = New-Object System.Windows.Forms.DataObject
+  $dataObj.SetData('PNG', $false, (New-Object System.IO.MemoryStream(,$pngBytes)))
+  $dataObj.SetImage($bmp)
+  $written = $false
+  $lastError = ''
+  for ($i = 0; $i -lt 12 -and -not $written; $i++) {
+    try { [System.Windows.Forms.Clipboard]::SetDataObject($dataObj, $true); $written = $true } catch { $lastError = $_.Exception.Message; Start-Sleep -Milliseconds 70 }
+  }
+  if (-not $written) { throw "clipboard busy after retries: $lastError" }
+  $result = [ordered]@{
+    written = $true
+    bytes = $pngBytes.Length
+    width = $bmp.Width
+    height = $bmp.Height
+    sha256 = (Get-Sha256Hex $pngBytes)
+  }
+  $bmp.Dispose()
+  $decodeStream.Dispose()
+  return $result
+}
+
+function Read-ClipboardImage {
+  # pngExact=true means the bytes ARE the exact PNG clipboard-format bytes as written.
+  # when only a bitmap is present the pixels are converted through System.Drawing, which
+  # is honest non-exactness and flagged converted=true.
+  $result = [ordered]@{ hasImage = $false; pngExact = $false; converted = $false; formats = @() }
+  $dataObj = $null
+  for ($i = 0; $i -lt 8 -and $dataObj -eq $null; $i++) {
+    try { $dataObj = [System.Windows.Forms.Clipboard]::GetDataObject() } catch { Start-Sleep -Milliseconds 60 }
+  }
+  if ($dataObj -ne $null) { $result.formats = @($dataObj.GetFormats()) }
+  $pngData = $null
+  for ($i = 0; $i -lt 8 -and $pngData -eq $null; $i++) {
+    try { $pngData = [System.Windows.Forms.Clipboard]::GetData('PNG') } catch { Start-Sleep -Milliseconds 60 }
+  }
+  if ($pngData -ne $null) {
+    $bytes = $pngData.ToArray()
+    $result.hasImage = $true
+    $result.pngExact = $true
+    $result.pngBase64 = [Convert]::ToBase64String($bytes)
+    $result.sha256 = (Get-Sha256Hex $bytes)
+    $result.bytes = $bytes.Length
+    return $result
+  }
+  $img = $null
+  for ($i = 0; $i -lt 8 -and $img -eq $null; $i++) {
+    try { $img = [System.Windows.Forms.Clipboard]::GetImage() } catch { Start-Sleep -Milliseconds 60 }
+  }
+  if ($img -ne $null) {
+    $stream = New-Object System.IO.MemoryStream
+    try {
+      $img.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+      $bytes = $stream.ToArray()
+      $result.hasImage = $true
+      $result.pngExact = $false
+      $result.converted = $true
+      $result.width = $img.Width
+      $result.height = $img.Height
+      $result.pngBase64 = [Convert]::ToBase64String($bytes)
+      $result.sha256 = (Get-Sha256Hex $bytes)
+      $result.bytes = $bytes.Length
+    } finally { $stream.Dispose(); $img.Dispose() }
+    return $result
+  }
+  return $result
+}
+
 function Invoke-DesktopRequest($req) {
   switch ($req.type) {
     'ready' { return [ordered]@{ ready = $true; screen = (Get-ScreenGeometry) } }
@@ -335,8 +452,11 @@ function Invoke-DesktopRequest($req) {
       if ($req.width -and $req.height) { return Capture-ScreenArea ([int]$req.x) ([int]$req.y) ([int]$req.width) ([int]$req.height) }
       return Capture-VirtualScreen
     }
+    'capture-window' {
+      return Capture-WindowArea ([long]$req.handle)
+    }
     'move' {
-      [UasDesktopNative]::SendMouseMove([int]$req.x, [int]$req.y)
+      [UasDesktopNative]::SendMouseMoveExact([int]$req.x, [int]$req.y)
       return [ordered]@{ x = [int]$req.x; y = [int]$req.y }
     }
     'click' {
@@ -363,6 +483,12 @@ function Invoke-DesktopRequest($req) {
     }
     'inspect' {
       return Get-DesktopAutomationInspection ([int]$req.x) ([int]$req.y) ([int]$req.width) ([int]$req.height)
+    }
+    'clipboard-write-image' {
+      return Write-ClipboardImage ([string]$req.pngBase64)
+    }
+    'clipboard-read-image' {
+      return Read-ClipboardImage
     }
     default { throw "unknown desktop bridge request $($req.type)" }
   }
@@ -673,7 +799,7 @@ export class DesktopBridge {
     return this.publicSession(session);
   }
 
-  async capture(sessionId, { actor = 'operator', clip = null } = {}) {
+  async capture(sessionId, { actor = 'operator', clip = null, windowHandle = null } = {}) {
     const session = this.#live(sessionId);
     const effectiveClip = clip || session.inputBounds || null;
     const normalizedClip = effectiveClip ? normalizeInputBounds(effectiveClip) : null;
@@ -684,7 +810,13 @@ export class DesktopBridge {
       captureParams.width = normalizedClip.width;
       captureParams.height = normalizedClip.height;
     }
-    const capture = await session.driver.request('capture', captureParams, 12000);
+    let capture;
+    if (windowHandle) {
+      // occlusion-immune per-window capture — pixels render regardless of z-order
+      capture = await session.driver.request('capture-window', { handle: windowHandle }, 12000);
+    } else {
+      capture = await session.driver.request('capture', captureParams, 12000);
+    }
     const buffer = Buffer.from(capture.dataBase64, 'base64');
     const seq = session.nextFrameSeq++;
     const fileName = `desktop-${String(seq).padStart(4, '0')}.png`;
@@ -710,6 +842,277 @@ export class DesktopBridge {
     }
     this.#record(session, 'capture', { sha256: frame.sha256, bytes: frame.bytes, width: frame.width, height: frame.height }, { actor });
     return { sessionId, ...capture, sha256: frame.sha256, bytes: frame.bytes, frame };
+  }
+
+  /**
+   * Pixel-exact template recognition — the goal's "to the pixel" brick. Observation only:
+   * a fresh capture is decoded exactly and scanned for byte-equal occurrences of the
+   * template. Positions come back in ABSOLUTE screen coordinates (capture origin added by
+   * exact integer arithmetic) in deterministic row-major scan order. No scoring, no
+   * tolerance — rendering variation is honestly not recognition.
+   */
+  async findTemplate(sessionId, { templateBase64, actor = 'operator', clip = null, maxMatches = 64, windowHandle = null } = {}) {
+    const session = this.#live(sessionId);
+    if (typeof templateBase64 !== 'string' || !templateBase64) throw new Error('findTemplate requires templateBase64 — a PNG encoded exact template');
+    const template = decodePng(Buffer.from(templateBase64, 'base64'));
+    const capture = await this.capture(sessionId, { actor, clip, windowHandle });
+    const frame = decodePng(Buffer.from(capture.dataBase64, 'base64'));
+    const matches = findTemplateExact(frame, template);
+    const originX = capture.x || 0;
+    const originY = capture.y || 0;
+    const absolute = matches.slice(0, maxMatches).map((m) => ({ x: m.x + originX, y: m.y + originY }));
+    this.#record(session, 'find-template', {
+      templateSha256: sha256(Buffer.from(templateBase64, 'base64')), templateWidth: template.width, templateHeight: template.height,
+      matches: absolute.length, totalMatches: matches.length, captureSha256: capture.sha256,
+    }, { actor });
+    return {
+      sessionId,
+      matches: absolute,
+      totalMatches: matches.length,
+      truncated: matches.length > absolute.length,
+      template: { width: template.width, height: template.height },
+      capture: { sha256: capture.sha256, x: originX, y: originY, width: frame.width, height: frame.height },
+      exactness: 'pixel byte-equality — no scoring, no tolerance; rendering variation is honestly not recognition',
+    };
+  }
+
+  /**
+   * Exact template preparation — crop a screen region into a reusable exact PNG template.
+   * Integer-index copy, no interpolation anywhere; the output round-trips byte-exactly
+   * through the codec (verification-enforced).
+   */
+  async cropCapture(sessionId, { x, y, width, height, actor = 'operator', clip = null, windowHandle = null } = {}) {
+    const session = this.#live(sessionId);
+    for (const [k, v] of Object.entries({ x, y, width, height })) {
+      if (!Number.isInteger(v)) throw new Error(`cropCapture ${k} must be an exact integer, got ${v}`);
+    }
+    const capture = await this.capture(sessionId, { actor, clip, windowHandle });
+    const frame = decodePng(Buffer.from(capture.dataBase64, 'base64'));
+    // absolute screen coordinates -> frame-local exact integer arithmetic
+    const originX = capture.x || 0;
+    const originY = capture.y || 0;
+    const cropped = cropPixels(frame, { x: x - originX, y: y - originY, width, height });
+    const png = encodePng(cropped);
+    const roundtrip = decodePng(png);
+    if (!roundtrip.pixels.equals(cropped.pixels)) throw new Error('codec roundtrip broken — refusing to emit an inexact template');
+    this.#record(session, 'crop-capture', { x, y, width, height, templateSha256: sha256(png), captureSha256: capture.sha256 }, { actor });
+    return {
+      sessionId,
+      templateBase64: png.toString('base64'),
+      templateSha256: sha256(png),
+      width, height,
+      capture: { sha256: capture.sha256, x: originX, y: originY },
+    };
+  }
+
+  /**
+   * Template-grounded interaction — the closed visual loop: recognize exactly, then manipulate
+   * at the recognized pixel. The refusal contract is structural, never advisory:
+   *   - zero matches refuse — acting blind is the catastrophic failure class of visual automation
+   *   - multiple matches refuse unless matchIndex is explicit — ambiguity is disclosed, never
+   *     silently resolved by picking the first hit
+   *   - refusals happen BEFORE input, so a refused act never consumes interaction budget
+   * Click point exactness: the match center, x + floor(width/2), y + floor(height/2) — integer
+   * arithmetic, no rounding ambiguity. The input itself flows through the same consent/budget
+   * path as every other injection. Honest domain boundary: between capture and click the
+   * composited screen can change — recognition is a point-in-time fact, and with screen-composition
+   * capture an occluding window at that pixel receives the click instead. windowHandle capture
+   * proves content regardless of z-order but does not move the input target: clicks are global
+   * screen coordinates by OS construction.
+   */
+  async actOnTemplate(sessionId, { templateBase64, actor = 'operator', clip = null, windowHandle = null, matchIndex = null, button = 'left', double = false, maxMatches = 64 } = {}) {
+    const session = this.#live(sessionId);
+    if (!['left', 'right', 'middle'].includes(button)) throw new Error('button must be left, right, or middle');
+    const found = await this.findTemplate(sessionId, { templateBase64, actor, clip, windowHandle, maxMatches });
+    if (found.totalMatches === 0) {
+      this.#record(session, 'act-on-template-refused', { reason: 'zero-matches', templateSha256: sha256(Buffer.from(templateBase64, 'base64')) }, { actor, ok: false });
+      throw new Error('act-on-template refuses: zero exact matches — never acting blind');
+    }
+    let match;
+    if (matchIndex === null || matchIndex === undefined) {
+      if (found.totalMatches !== 1) {
+        this.#record(session, 'act-on-template-refused', { reason: 'ambiguous-matches', totalMatches: found.totalMatches, templateSha256: sha256(Buffer.from(templateBase64, 'base64')) }, { actor, ok: false });
+        throw new Error(`act-on-template refuses: ${found.totalMatches} exact matches — ambiguity disclosed; pass matchIndex explicitly or make the template more specific`);
+      }
+      match = found.matches[0];
+    } else {
+      if (!Number.isInteger(matchIndex) || matchIndex < 0 || matchIndex >= found.matches.length) {
+        throw new Error(`matchIndex ${matchIndex} out of range — ${found.matches.length} matches returned in scan order`);
+      }
+      match = found.matches[matchIndex];
+    }
+    // exact integer center arithmetic — documented convention, no rounding ambiguity
+    const cx = match.x + Math.floor(found.template.width / 2);
+    const cy = match.y + Math.floor(found.template.height / 2);
+    const result = await this.click(sessionId, { x: cx, y: cy, button, double, actor });
+    this.#record(session, 'act-on-template', {
+      match, click: { x: cx, y: cy }, templateWidth: found.template.width, templateHeight: found.template.height,
+      totalMatches: found.totalMatches, matchIndex: matchIndex ?? 0,
+    }, { actor });
+    return {
+      ...result,
+      match,
+      click: { x: cx, y: cy },
+      template: found.template,
+      totalMatches: found.totalMatches,
+      exactness: 'recognition byte-exact; click point exact integer match-center; input through the standard consent/budget path',
+    };
+  }
+
+  async clipboardWriteImage(sessionId, { pngBase64, actor = 'operator' } = {}) {
+    const value = String(pngBase64 || '');
+    if (!value) throw new Error('clipboard write requires pngBase64 — the exact PNG bytes to place on the clipboard');
+    const decoded = decodePng(Buffer.from(value, 'base64'));
+    if (decoded.width < 1 || decoded.width > 7680 || decoded.height < 1 || decoded.height > 4320) {
+      throw new Error(`clipboard image dimensions out of range: ${decoded.width}x${decoded.height}`);
+    }
+    // clipboard write is a user-visible mutation — it replaces whatever the clipboard held —
+    // so it consumes interaction budget through the standard consent path, exactly like input.
+    const writtenHash = sha256(Buffer.from(value, 'base64'));
+    const result = await this.#input(sessionId, 'clipboard-write-image', { pngBase64: value }, {
+      width: decoded.width,
+      height: decoded.height,
+      sha256: writtenHash,
+    }, { actor, captureAfter: false });
+    // paste provenance: the structural consent foundation of pasteOwnClipboardImage. recorded
+    // only after the write resolves — a provenance without a completed write would be a lie.
+    const session = this.#live(sessionId);
+    session.clipboardProvenance = { sha256: writtenHash, ts: Date.now(), width: decoded.width, height: decoded.height };
+    return result;
+  }
+
+  async clipboardReadImage(sessionId, { actor = 'operator' } = {}) {
+    const session = this.#live(sessionId);
+    const result = await session.driver.request('clipboard-read-image', {}, 8000);
+    // observation, never budgeted — but recorded metadata-only (hashes, never content) so the
+    // audit trail shows every clipboard read, since clipboard content can be sensitive.
+    this.#record(session, 'clipboard-read', {
+      hasImage: Boolean(result.hasImage),
+      pngExact: Boolean(result.pngExact),
+      converted: Boolean(result.converted),
+      sha256: result.sha256 || null,
+      bytes: result.bytes || 0,
+    }, { actor });
+    let width = null;
+    let height = null;
+    let decodeError = null;
+    if (result.pngExact && result.pngBase64) {
+      try {
+        const decoded = decodePng(Buffer.from(result.pngBase64, 'base64'));
+        width = decoded.width;
+        height = decoded.height;
+      } catch (error) {
+        // the PNG clipboard format is a public format any process can write — foreign content
+        // is not guaranteed valid PNG. honest disclosure, never a raw throw through the API.
+        decodeError = error.message;
+      }
+    } else if (result.converted) {
+      width = result.width ?? null;
+      height = result.height ?? null;
+    }
+    return {
+      ok: true,
+      sessionId,
+      hasImage: Boolean(result.hasImage),
+      pngExact: Boolean(result.pngExact),
+      converted: Boolean(result.converted),
+      width,
+      height,
+      bytes: result.bytes || 0,
+      sha256: result.sha256 || null,
+      pngBase64: result.pngBase64 || null,
+      decodeError,
+      exactness: result.pngExact
+        ? 'bytes are the exact PNG clipboard-format bytes as written — no conversion'
+        : result.converted
+          ? 'pixels converted through System.Drawing — honest non-exactness; encoding is not the original'
+          : 'no image on the clipboard',
+    };
+  }
+
+  async copyTemplateToClipboard(sessionId, { templateBase64, actor = 'operator', clip = null, windowHandle = null, matchIndex = null, maxMatches = 64 } = {}) {
+    const session = this.#live(sessionId);
+    const found = await this.findTemplate(sessionId, { templateBase64, actor, clip, windowHandle, maxMatches });
+    const templateHash = sha256(Buffer.from(templateBase64, 'base64'));
+    if (found.totalMatches === 0) {
+      this.#record(session, 'copy-template-refused', { reason: 'zero-matches', templateSha256: templateHash }, { actor, ok: false });
+      throw new Error('copy-template refuses: zero exact matches — never copying blind');
+    }
+    let match;
+    if (matchIndex === null || matchIndex === undefined) {
+      if (found.totalMatches !== 1) {
+        this.#record(session, 'copy-template-refused', { reason: 'ambiguous-matches', totalMatches: found.totalMatches, templateSha256: templateHash }, { actor, ok: false });
+        throw new Error(`copy-template refuses: ${found.totalMatches} exact matches — ambiguity disclosed; pass matchIndex explicitly or make the template more specific`);
+      }
+      match = found.matches[0];
+    } else {
+      if (!Number.isInteger(matchIndex) || matchIndex < 0 || matchIndex >= found.matches.length) {
+        throw new Error(`matchIndex ${matchIndex} out of range — ${found.matches.length} matches returned in scan order`);
+      }
+      match = found.matches[matchIndex];
+    }
+    // the recognized region is byte-equal to the template by the definition of exact matching —
+    // copying the template bytes copies exactly the pixels that are on screen at the match.
+    const written = await this.clipboardWriteImage(sessionId, { pngBase64: templateBase64, actor });
+    this.#record(session, 'copy-template', {
+      match, templateSha256: templateHash, totalMatches: found.totalMatches, matchIndex: matchIndex ?? 0,
+    }, { actor });
+    return {
+      ...written,
+      match,
+      template: found.template,
+      totalMatches: found.totalMatches,
+      exactness: 'recognition byte-exact — the copied bytes equal the on-screen match region exactly',
+    };
+  }
+
+  /**
+   * Provenance-gated paste — the structural consent completion of the copy-paste loop.
+   * The catastrophic failure class of autonomous paste is exfiltration: a blind Ctrl+V carries
+   * whatever the clipboard holds, which may be user content copied anywhere. The gate is
+   * structural, never advisory:
+   *   1. the session must itself have written the clipboard within the freshness window;
+   *   2. the CURRENT clipboard content is re-read and its hash must equal the provenance hash —
+   *      any foreign replacement since the write refuses the paste;
+   *   3. only then is the chord injected, budgeted like any input.
+   * The result: an agent can paste exactly what it copied and nothing else, ever.
+   * Operators wanting free paste use key('ctrl+v') directly, as before — this method is the
+   * provenance path for every actor, uniform by design.
+   */
+  async pasteOwnClipboardImage(sessionId, { actor = 'operator', freshnessMs = 120000 } = {}) {
+    const session = this.#live(sessionId);
+    const provenance = session.clipboardProvenance;
+    if (!provenance) {
+      this.#record(session, 'paste-refused', { reason: 'no-provenance' }, { actor, ok: false });
+      throw new Error('paste refuses: this session has not written the clipboard — provenance-gated paste can only carry what the session itself wrote');
+    }
+    const age = Date.now() - provenance.ts;
+    if (age > freshnessMs) {
+      this.#record(session, 'paste-refused', { reason: 'stale-provenance', ageMs: age }, { actor, ok: false });
+      throw new Error(`paste refuses: clipboard write provenance is ${Math.round(age / 1000)}s old — beyond the ${Math.round(freshnessMs / 1000)}s freshness window; copy again before pasting`);
+    }
+    const current = await this.clipboardReadImage(sessionId, { actor });
+    if (!current.hasImage || !current.pngExact || current.sha256 !== provenance.sha256) {
+      this.#record(session, 'paste-refused', {
+        reason: 'content-replaced',
+        provenanceSha256: provenance.sha256,
+        currentSha256: current.sha256 || null,
+      }, { actor, ok: false });
+      throw new Error('paste refuses: clipboard content changed since this session wrote it — never pasting foreign content');
+    }
+    const result = await this.#input(sessionId, 'key', { key: 'ctrl+v' }, {
+      chord: 'ctrl+v',
+      provenanceSha256: provenance.sha256,
+      provenanceAgeMs: age,
+    }, { actor });
+    this.#record(session, 'paste-own-clipboard-image', {
+      provenanceSha256: provenance.sha256, width: provenance.width, height: provenance.height, provenanceAgeMs: age,
+    }, { actor });
+    return {
+      ...result,
+      provenance: { sha256: provenance.sha256, width: provenance.width, height: provenance.height, ageMs: age },
+      exactness: 'content verified byte-exact against session provenance immediately before injection',
+    };
   }
 
   async inspect(sessionId, { actor = 'operator', clip = null } = {}) {

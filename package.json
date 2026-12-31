@@ -5,7 +5,7 @@
   "type": "module",
   "license": "Apache-2.0",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=24.10"
   },
   "bin": {
     "uas": "bin/uas.js",
@@ -43,8 +43,10 @@
     "verify:crm": "node scripts/verify-crm.mjs",
     "verify:circuit": "node scripts/verify-circuit.mjs",
     "verify:gateway": "node scripts/verify-gateway.mjs",
+    "verify:providers": "node scripts/verify-providers.mjs",
     "verify:all": "node scripts/verify-all.mjs",
-    "verify:desktop-input": "node scripts/verify-desktop-input.mjs"
+    "verify:desktop-input": "node scripts/verify-desktop-input.mjs",
+    "verify:model-center": "node scripts/verify-model-center.mjs"
   },
   "keywords": [
     "agents",

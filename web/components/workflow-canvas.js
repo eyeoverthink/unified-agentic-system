@@ -20,7 +20,7 @@ export function renderWorkflowCanvas(container, { state, api, onRefresh }) {
             <div class="event-item" style="display:flex;justify-content:space-between;align-items:center">
               <div>
                 <strong>${w.name}</strong> (${w.id})
-                <div style="color:var(--color-muted)">${(w.def?.nodes || []).length} nodes · ${w.description || ''}</div>
+                <div style="color:var(--color-muted)">${w.node_count ?? (w.def?.nodes || []).length} nodes · ${w.description || ''}</div>
               </div>
               <button class="btn-primary wf-run-btn" data-id="${w.id}">Run</button>
             </div>

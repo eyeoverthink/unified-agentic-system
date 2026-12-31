@@ -232,6 +232,11 @@ export class TrainingEngine {
       cwd: job.job_dir,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      // posix: the child must lead its own process group or killTree's group SIGTERM (-pid)
+      // silently fails with ESRCH — the shell dies but the real trainer survives holding the
+      // pipes open, which hung the linux test runner ~15min (fleet director review). windows
+      // already kills the whole tree through taskkill /T.
+      detached: process.platform !== 'win32',
     });
     child.stdout.pipe(logStream, { end: false });
     child.stderr.pipe(logStream, { end: false });
@@ -338,12 +343,15 @@ export class TrainingEngine {
     this.store.run("UPDATE training_jobs SET status = 'cancelling', updated = ? WHERE id = ?", nowIso(), id);
     this.#event('cancel.request', { id, actor });
     killTree(child.pid, () => {});
-    // safety net: if the exit event never fires, force the terminal state
+    // safety net: if the exit event never fires, escalate to SIGKILL/the tree kill again —
+    // a trainer that survives with the pipes held open would otherwise outlive the runtime
+    // and hold the host process's event loop — then force the terminal state
     const timer = setTimeout(() => {
       this.cancelTimers.delete(id);
       try {
         const j = this.getJob(id);
         if (j && j.status === 'cancelling') {
+          killTree(child.pid, () => {}, true);
           this.processes.delete(id);
           this.store.run("UPDATE training_jobs SET status = 'cancelled', updated = ?, completed = ?, pid = NULL WHERE id = ?", nowIso(), nowIso(), id);
           this.#event('cancel', { id, actor, forced: true });
@@ -397,13 +405,14 @@ export class TrainingEngine {
   }
 }
 
-function killTree(pid, done) {
+function killTree(pid, done, force = false) {
   if (!pid) { done?.(); return; }
   if (process.platform === 'win32') {
     execFile('taskkill', ['/pid', String(pid), '/T', '/F'], () => done?.());
   } else {
-    try { process.kill(-pid, 'SIGTERM'); } catch { /* ignore */ }
-    try { process.kill(pid, 'SIGTERM'); } catch { /* ignore */ }
+    const signal = force ? 'SIGKILL' : 'SIGTERM';
+    try { process.kill(-pid, signal); } catch { /* ignore */ }
+    try { process.kill(pid, signal); } catch { /* ignore */ }
     done?.();
   }
 }

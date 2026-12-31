@@ -10,11 +10,18 @@ const LANES = [
   { id: 'vaughn-ide', script: 'scripts/verify-vaughn-ide.mjs', lane: 'IDE core: multi-root editor, terminal, MCP, sidecars' },
   { id: 'skydive', script: 'scripts/verify-skydive.mjs', lane: 'Skydive visible browser operator + consent grants' },
   { id: 'desktop-input', script: 'scripts/verify-desktop-input.mjs', lane: 'Windows desktop capture/input + UI Automation', args: ['--i-understand'], note: 'injects real OS input inside owned test windows — invoking verify:all is the operator acknowledgment; do not touch mouse/keyboard while this lane runs (~15s)' },
+  { id: 'template', script: 'scripts/verify-template.mjs', lane: 'Pixel-exact template recognition: real capture decode + byte-equality matching (observation-only)' },
+  { id: 'template-interaction', script: 'scripts/verify-template-interaction.mjs', lane: 'Template-grounded interaction: recognize-then-click closed loop, refusal contracts (input-active)', args: ['--i-understand'] },
+  { id: 'clipboard-image', script: 'scripts/verify-clipboard-image.mjs', lane: 'Pixel-exact clipboard images: byte-exact roundtrip, cross-process proof, recognition-grounded copy, paste loop (clipboard-active)', args: ['--i-understand'], note: 'writes exact test images to the real Windows clipboard — invoking verify:all is the operator acknowledgment' },
+  { id: 'paste-provenance', script: 'scripts/verify-paste-provenance.mjs', lane: 'Provenance-gated paste: copy-paste loop closed with structural consent, refusal contracts (input+clipboard-active)', args: ['--i-understand'] },
   { id: 'absorb', script: 'scripts/verify-absorb.mjs', lane: 'Absorb web capture/knowledge lane' },
   { id: 'agents-teaching', script: 'scripts/verify-agents-teaching.mjs', lane: 'Agent spawning + user-centric teaching' },
-  { id: 'media', script: 'scripts/verify-media.mjs', lane: 'Media hub + ComfyUI bridge (fake server harness)' },
+  { id: 'media', script: 'scripts/verify-media.mjs', lane: 'Media hub + ComfyUI bridge + intent-first txt2img/img2img/music/video/3d-model compilation exact, creative chain text→pixels→motion→solid live-verified, music-video fusion container-proven, first-last-frame directed motion' },
   { id: 'weights', script: 'scripts/verify-weights.mjs', lane: 'Weights inventory + training dataset lifecycle' },
+  { id: 'model-center', script: 'scripts/verify-model-center.mjs', lane: 'Model Command Center: GGUF runtime lifecycle, exact agent binding, HF/Tailscale control plane' },
   { id: 'feeds', script: 'scripts/verify-feeds.mjs', lane: 'Feeds RSS/Atom/YouTube parsing + polling' },
+  { id: 'webview', script: 'scripts/verify-webview.mjs', lane: 'Webview reading browser: deterministic extraction + exact history + scrape/download' },
+  { id: 'recording', script: 'scripts/verify-recording.mjs', lane: 'Recording: capture loop through real UI on real desktop session (observation-only, no input)' },
   { id: 'creations', script: 'scripts/verify-creations.mjs', lane: 'Creations registry + snapshots + verified export' },
   { id: 'companion', script: 'scripts/verify-companion.mjs', lane: 'Phone/tablet companion pairing + scoped surface' },
   { id: 'ouroboros', script: 'scripts/verify-ouroboros.mjs', lane: 'Ouroboros measured-change loop' },
@@ -24,12 +31,14 @@ const LANES = [
   { id: 'editing', script: 'scripts/verify-editing.mjs', lane: 'Media editing: real ffmpeg clip operations + probe honesty' },
   { id: 'hosting', script: 'scripts/verify-hosting.mjs', lane: 'Service hosting: supervised child processes + health probes' },
   { id: 'fabrication', script: 'scripts/verify-fabrication.mjs', lane: 'Fabrication: parametric STL + exact mesh analysis + wireframe bitmap proof' },
+  { id: 'simulation', script: 'scripts/verify-simulation.mjs', lane: 'Simulation: rigid-body dynamics + exact contact across all shape pairs + exact impulse-domain Coulomb friction, crown-verified, contact-to-pixel chain pixel-proofed' },
   { id: 'mail', script: 'scripts/verify-mail.mjs', lane: 'Mail hosting: byte-level SMTP/IMAP socket conversations + anti-relay invariant' },
   { id: 'timeline', script: 'scripts/verify-timeline.mjs', lane: 'Timeline editing: filter_complex compilation + byte-verified frame compositing' },
   { id: 'music', script: 'scripts/verify-music.mjs', lane: 'Music production: exact PCM synthesis + byte-verified frequency proof' },
   { id: 'tls', script: 'scripts/verify-tls.mjs', lane: 'TLS termination: real x509 CA + byte-verified TLS proxy proofs' },
   { id: 'crm', script: 'scripts/verify-crm.mjs', lane: 'CRM pipeline: deterministic scoring + byte-exact CSV roundtrip + privacy masking' },
   { id: 'circuit', script: 'scripts/verify-circuit.mjs', lane: 'Circuit design: MNA DC solver exact vs analytic truth + KiCad export' },
+  { id: 'providers', script: 'scripts/verify-providers.mjs', lane: 'Provider sign-in frame: spec-exact OAuth2+PKCE through a real browser, vault-sealed tokens, honesty refusals' },
 ];
 
 // the kill-cap catches hangs, not slowness — patience scales with measured event-loop
@@ -104,7 +113,7 @@ async function main() {
     passed: rows.length - failed.length,
     total: rows.length,
     failedLanes: failed.map((f) => f.id),
-    honesty: 'Every row is a real subprocess executed in this run. Media-hub generation runs against a harness ComfyUI server (a real ComfyUI 0.44.0 inventory was separately confirmed live). Feeds run offline fixtures here; the live YouTube proof is one-time evidence in the fleet ledger. Desktop-input proofs run inside owned test windows only.',
+    honesty: 'Every row is a real subprocess executed in this run. Media-hub generation runs against a harness ComfyUI server (a real ComfyUI 0.44.0 inventory was separately confirmed live). Model Center uses a test-owned OpenAI-compatible subprocess here; real llama.cpp/HF proofs are explicit opt-in live evidence. Feeds run offline fixtures here; the live YouTube proof is one-time evidence in the fleet ledger. Desktop-input proofs run inside owned test windows only.',
   }, null, 2));
   process.exit(failed.length === 0 ? 0 : 1);
 }

@@ -6,12 +6,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
+import { fetchFollowingRedirects } from '../net/manual-redirects.js';
 
 const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024 * 1024; // 50 GiB hard cap per file.
 const MAX_CONCURRENT = 2;
 
 function newId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function urlForEvidence(raw) {
+  const url = new URL(String(raw || ''));
+  url.username = '';
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  return url.toString();
 }
 
 /** Resolve a Hugging Face repo/file/revision triple into the canonical CDN resolve URL. */
@@ -23,12 +33,37 @@ export function huggingFaceUrl(repo, file, revision = 'main') {
 }
 
 export class DownloadManager {
-  constructor({ store, ledger = null, bus = null, destDir } = {}) {
+  constructor({ store, ledger = null, bus = null, destDir, fetchImpl = null } = {}) {
     this.store = store;
     this.ledger = ledger;
     this.bus = bus;
     this.destDir = destDir;
+    this.fetchImpl = fetchImpl || ((...args) => fetch(...args));
     this.active = new Map(); // id -> { controller, promise }
+    this.queue = []; // pending job descriptors, oldest first
+    // A process restart cannot resume an in-flight fetch. Rows left queued/running by a dead
+    // process are therefore interrupted work, not live progress; fail them honestly so the
+    // operator can start them again instead of leaving permanent ghosts and duplicate blocks.
+    const interruptedAt = new Date().toISOString();
+    this.store.run(
+      "UPDATE download_jobs SET status = 'failed', error = 'interrupted by process restart; restart the download deliberately', completed = ?, updated = ? WHERE status IN ('queued','running')",
+      interruptedAt, interruptedAt,
+    );
+  }
+
+  #pump() {
+    while (this.active.size < MAX_CONCURRENT && this.queue.length) {
+      const item = this.queue.shift();
+      const row = this.#row(item.id);
+      if (!row || row.status !== 'queued') continue;
+      const controller = new AbortController();
+      const promise = this.#run(item.id, item.url, item.dest, controller.signal, item.headers).catch((e) => e); // errors recorded in-row
+      this.active.set(item.id, { controller, promise });
+      promise.finally(() => {
+        this.active.delete(item.id);
+        this.#pump();
+      });
+    }
   }
 
   #row(id) {
@@ -52,7 +87,7 @@ export class DownloadManager {
    * Start a download. The caller is responsible for operator confirmation upstream —
    * this layer enforces protocol, size, and integrity, and writes signed evidence.
    */
-  async start({ url, destPath = null, sha256 = null, actor = 'operator', weightHint = null } = {}) {
+  async start({ url, destPath = null, sha256 = null, actor = 'operator', weightHint = null, headers = null } = {}) {
     let parsed;
     try { parsed = new URL(url); } catch { throw new Error('url is not valid'); }
     if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('only http/https downloads are allowed');
@@ -66,8 +101,9 @@ export class DownloadManager {
     }
     fs.mkdirSync(path.dirname(resolvedDest), { recursive: true });
 
+    const evidenceUrl = urlForEvidence(parsed.toString());
     const duplicate = this.store.get(
-      "SELECT id FROM download_jobs WHERE url = ? AND dest_path = ? AND status IN ('queued','running')", url, resolvedDest);
+      "SELECT id FROM download_jobs WHERE url = ? AND dest_path = ? AND status IN ('queued','running')", evidenceUrl, resolvedDest);
     if (duplicate) throw new Error(`already downloading to that destination: ${duplicate.id}`);
 
     const id = newId('dl');
@@ -75,17 +111,15 @@ export class DownloadManager {
     this.store.run(
       `INSERT INTO download_jobs (id, url, dest_path, status, bytes_total, bytes_done, sha256_expected, actor, created, updated)
        VALUES (?, ?, ?, 'queued', NULL, 0, ?, ?, ?, ?)`,
-      id, url, resolvedDest, sha256 ? sha256.toLowerCase() : null, actor, now, now);
-    this.ledger?.append('weights.download.start', { id, url: url.slice(0, 200), dest: resolvedDest }, actor);
+      id, evidenceUrl, resolvedDest, sha256 ? sha256.toLowerCase() : null, actor, now, now);
+    this.ledger?.append('weights.download.start', { id, url: evidenceUrl.slice(0, 200), dest: resolvedDest }, actor);
 
-    const controller = new AbortController();
-    const promise = this.#run(id, url, resolvedDest, controller.signal).catch((e) => e); // errors recorded in-row
-    this.active.set(id, { controller, promise });
-    promise.finally(() => this.active.delete(id));
+    this.queue.push({ id, url, dest: resolvedDest, headers });
+    this.#pump();
     return this.get(id);
   }
 
-  async #run(id, url, dest, signal) {
+  async #run(id, url, dest, signal, headers = null) {
     const touch = () => new Date().toISOString();
     const setStatus = (status, extra = {}) => {
       const cols = Object.entries(extra).map(([k]) => `${k} = ?`).join(', ');
@@ -98,7 +132,11 @@ export class DownloadManager {
     const tmpPath = `${dest}.part`;
     let bytesDone = 0;
     try {
-      const res = await fetch(url, { signal, redirect: 'follow' });
+      const { response: res } = await fetchFollowingRedirects(url, {
+        fetchImpl: this.fetchImpl,
+        signal,
+        headers: headers && typeof headers === 'object' ? headers : {},
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`.trim());
       const total = Number(res.headers.get('content-length')) || null;
       if (total && total > MAX_DOWNLOAD_BYTES) throw new Error(`file too large: ${(total / 1e9).toFixed(1)} GB exceeds the 50 GB cap`);
@@ -152,7 +190,13 @@ export class DownloadManager {
       const row = this.#row(id);
       if (!row) throw new Error(`download ${id} not found`);
       if (['completed', 'failed', 'cancelled'].includes(row.status)) throw new Error(`download already ${row.status}`);
-      throw new Error('download is not active in this process');
+      const queuedIndex = this.queue.findIndex((item) => item.id === id);
+      if (queuedIndex < 0) throw new Error('download is not active in this process');
+      this.queue.splice(queuedIndex, 1);
+      const now = new Date().toISOString();
+      this.store.run("UPDATE download_jobs SET status = 'cancelled', error = 'cancelled while queued', completed = ?, updated = ? WHERE id = ?", now, now, id);
+      this.ledger?.append('weights.download.cancel', { id, reason: 'cancelled while queued' }, actor);
+      return { id, cancelling: true, queued: true };
     }
     entry.controller.abort();
     return { id, cancelling: true };

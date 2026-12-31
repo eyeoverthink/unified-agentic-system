@@ -278,6 +278,112 @@ export function registerSkydiveTools(registry, { skydive, desktop }) {
   });
 
   registry.register({
+    name: 'desktop_find_template',
+    category: 'desktop',
+    description: 'Pixel-exact template recognition inside the consented desktop session: find every byte-equal occurrence of a PNG template in a fresh capture. Exactness: byte equality per pixel, positions in absolute screen coordinates, deterministic scan order — no scoring, no tolerance; rendering variation is honestly not recognition. Observation only, never input.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        templateBase64: { type: 'string', description: 'PNG-encoded exact template (from desktop_crop_capture or any 8-bit RGB/RGBA PNG)' },
+        clip: { type: 'object', description: 'optional capture region {x,y,width,height}' },
+      },
+      required: ['sessionId', 'templateBase64'],
+    },
+    run: ({ sessionId, templateBase64, clip }) => desktop.findTemplate(sessionId, { templateBase64, clip: clip || null, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_crop_capture',
+    category: 'desktop',
+    description: 'Prepare an exact reusable template by cropping a screen region: integer-index copy, codec round-trip byte-exact verification-enforced. Observation only.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' },
+      },
+      required: ['sessionId', 'x', 'y', 'width', 'height'],
+    },
+    run: ({ sessionId, x, y, width, height }) => desktop.cropCapture(sessionId, { x, y, width, height, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_act_on_template',
+    category: 'desktop',
+    description: 'Recognize-then-manipulate in one bounded action: find the exact template and click its match center (integer-exact x+floor(w/2)). Structural refusals: zero matches refuse (never acting blind), multiple matches refuse unless matchIndex is passed — ambiguity is disclosed, never silently resolved. A refusal never consumes the interaction budget. Input flows through the same consent/budget path as desktop_click. Honest boundary: recognition is point-in-time — the composited screen can change between capture and click, and an occluding window at that pixel receives the click instead.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        templateBase64: { type: 'string', description: 'PNG-encoded exact template' },
+        clip: { type: 'object' },
+        matchIndex: { type: 'number', description: 'explicit match selection when multiple matches are expected' },
+        button: { type: 'string', enum: ['left', 'right', 'middle'] },
+        double: { type: 'boolean' },
+      },
+      required: ['sessionId', 'templateBase64'],
+    },
+    run: ({ sessionId, templateBase64, clip, matchIndex, button, double }) => desktop.actOnTemplate(sessionId, { templateBase64, clip: clip || null, matchIndex: matchIndex ?? null, button: button || 'left', double: Boolean(double), actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_clipboard_write_image',
+    category: 'desktop',
+    description: 'Write exact PNG pixels to the real Windows clipboard as an image. The PNG clipboard format carries the exact bytes you pass; a bitmap copy is placed alongside for applications that paste bitmaps. This is a user-visible mutation: it REPLACES whatever the clipboard currently holds, so it consumes interaction budget through the same consent path as input. Byte-exact roundtrip is verifiable with desktop_clipboard_read_image.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        pngBase64: { type: 'string', description: 'exact PNG bytes to place on the clipboard' },
+      },
+      required: ['sessionId', 'pngBase64'],
+    },
+    run: ({ sessionId, pngBase64 }) => desktop.clipboardWriteImage(sessionId, { pngBase64, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_clipboard_read_image',
+    category: 'desktop',
+    risk: 'read',
+    description: 'Read image content from the real Windows clipboard. pngExact=true means the bytes are exactly what was written to the PNG clipboard format; converted=true means only a bitmap was present and pixels were re-encoded honestly (not the original bytes). Observation only — but every read is audit-recorded with hashes because clipboard content can be sensitive.',
+    params: { type: 'object', required: ['sessionId'], properties: { sessionId: { type: 'string' } } },
+    run: ({ sessionId }) => desktop.clipboardReadImage(sessionId, { actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_copy_template_to_clipboard',
+    category: 'desktop',
+    description: 'Recognize-then-copy in one bounded action: find the exact template on screen and copy its pixels to the clipboard. Because matching is byte-exact equality, the copied bytes equal the on-screen match region exactly. Same structural refusals as desktop_act_on_template: zero matches refuse, ambiguity refuses without explicit matchIndex, refusals never consume budget. The clipboard write does consume budget — it replaces clipboard content.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        templateBase64: { type: 'string', description: 'PNG-encoded exact template' },
+        clip: { type: 'object' },
+        matchIndex: { type: 'number' },
+      },
+      required: ['sessionId', 'templateBase64'],
+    },
+    run: ({ sessionId, templateBase64, clip, matchIndex }) => desktop.copyTemplateToClipboard(sessionId, { templateBase64, clip: clip || null, matchIndex: matchIndex ?? null, actor: 'agent' }),
+  });
+
+  registry.register({
+    name: 'desktop_paste_own_clipboard_image',
+    category: 'desktop',
+    description: 'Paste with structural provenance consent: injects Ctrl+V only when THIS session wrote the clipboard within the freshness window AND the current clipboard content still matches the write hash byte-exactly. Foreign replacement refuses, missing provenance refuses, stale provenance refuses — the agent can paste exactly what it copied and nothing else, ever. Refusals never consume the interaction budget. The chord goes to the focused window — click the target first (desktop_act_on_template) so paste lands where intended.',
+    params: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string' },
+        freshnessMs: { type: 'number', description: 'override the 120s provenance freshness window' },
+      },
+      required: ['sessionId'],
+    },
+    run: ({ sessionId, freshnessMs }) => desktop.pasteOwnClipboardImage(sessionId, { freshnessMs: freshnessMs || undefined, actor: 'agent' }),
+  });
+
+  registry.register({
     name: 'desktop_inspect',
     category: 'desktop',
     risk: 'read',

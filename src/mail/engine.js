@@ -16,25 +16,30 @@ export class MailEngine {
     this.imap = null;
   }
 
-  async start({ smtpPort = null, imapPort = null, host = '127.0.0.1', tlsCertName = null } = {}) {
+  async start({ smtpPort = null, imapPort = null, host = '127.0.0.1', tlsCertName = null, tlsMode = 'implicit' } = {}) {
     if (this.smtp || this.imap) throw new Error('mail servers already running');
-    // TLS is opt-in and honest: implicit TLS (SMTPS/IMAPS pattern) with a local-CA cert.
+    if (!['implicit', 'starttls'].includes(tlsMode)) throw new Error(`unknown tlsMode "${tlsMode}" — implicit or starttls`);
+    // TLS is opt-in and honest, in two real modes: implicit TLS (SMTPS/IMAPS pattern) or
+    // STARTTLS negotiation (RFC 3207/2595 — plaintext listener, mid-session upgrade).
     // Missing CA or cert is a refusal with the reason, never silent plaintext fallback.
     let tlsOptions = null;
+    let starttlsOptions = null;
     if (tlsCertName) {
       if (!this.ca) throw new Error('TLS requested but no local CA is wired into the mail lane');
       if (!this.ca.exists()) throw new Error('TLS requested but no local CA exists — create one in the TLS lane first');
       if (!this.ca.list().some((c) => c.name === tlsCertName)) throw new Error(`TLS requested but no certificate named "${tlsCertName}" — issue one first`);
       const bundle = this.ca.pemBundle(tlsCertName);
-      tlsOptions = { key: bundle.key, cert: bundle.cert, minVersion: 'TLSv1.2' };
+      const material = { key: bundle.key, cert: bundle.cert, minVersion: 'TLSv1.2' };
+      if (tlsMode === 'starttls') starttlsOptions = material;
+      else tlsOptions = material;
     }
-    const smtp = new SmtpServer({ mailStore: this.mailStore, host, port: smtpPort || 0, ledger: this.ledger, bus: this.bus, tlsOptions });
-    const imap = new ImapServer({ mailStore: this.mailStore, host, port: imapPort || 0, ledger: this.ledger, tlsOptions });
+    const smtp = new SmtpServer({ mailStore: this.mailStore, host, port: smtpPort || 0, ledger: this.ledger, bus: this.bus, tlsOptions, starttlsOptions });
+    const imap = new ImapServer({ mailStore: this.mailStore, host, port: imapPort || 0, ledger: this.ledger, tlsOptions, starttlsOptions });
     const smtpAddr = await smtp.start();
     const imapAddr = await imap.start();
     this.smtp = smtp;
     this.imap = imap;
-    this.ledger?.append('mail.servers.start', { smtp: smtpAddr, imap: imapAddr, tls: Boolean(tlsOptions), tlsCertName: tlsCertName || null }, 'operator');
+    this.ledger?.append('mail.servers.start', { smtp: smtpAddr, imap: imapAddr, tls: Boolean(tlsOptions), starttls: Boolean(starttlsOptions), tlsCertName: tlsCertName || null }, 'operator');
     return { smtp: smtpAddr, imap: imapAddr };
   }
 
@@ -50,8 +55,8 @@ export class MailEngine {
 
   running() {
     return {
-      smtp: this.smtp ? { host: this.smtp.host, port: this.smtp.port, tls: Boolean(this.smtp.tlsEnabled) } : null,
-      imap: this.imap ? { host: this.imap.host, port: this.imap.port, tls: Boolean(this.imap.tlsEnabled) } : null,
+      smtp: this.smtp ? { host: this.smtp.host, port: this.smtp.port, tls: Boolean(this.smtp.tlsEnabled), starttls: Boolean(this.smtp.starttlsEnabled) } : null,
+      imap: this.imap ? { host: this.imap.host, port: this.imap.port, tls: Boolean(this.imap.tlsEnabled), starttls: Boolean(this.imap.starttlsEnabled) } : null,
     };
   }
 
@@ -62,7 +67,7 @@ export class MailEngine {
       capabilities: {
         smtp: new SmtpServer({ mailStore: this.mailStore }).capabilities(),
         imap: new ImapServer({ mailStore: this.mailStore }).capabilities(),
-        lane: 'local mail hosting for hosted mailboxes only — loopback/LAN, no internet MX reception; implicit TLS (SMTPS/IMAPS pattern) is available with local-CA certs, STARTTLS negotiation is not implemented; the servers stop when the agency stops',
+        lane: 'local mail hosting for hosted mailboxes only — loopback/LAN, no internet MX reception; implicit TLS (SMTPS/IMAPS pattern) and STARTTLS negotiation (RFC 3207/2595, real mid-session upgrade) are available with local-CA certs; the servers stop when the agency stops',
       },
     };
   }

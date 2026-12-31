@@ -302,11 +302,16 @@ export function registerBuiltinTools(registry, deps = {}) {
   });
 
   // ---------- Devin File & Workspace Toolbox ----------
-  const readImpl = ({ path: rel, offset = 1, limit = null }) => {
+  const readImpl = ({ path: rel, offset = 1, limit = null, withMeta = false }) => {
     const p = resolve(rel);
     const st = fs.statSync(p);
     if (st.size > 2_000_000) throw new Error('file larger than 2 MB');
     const raw = fs.readFileSync(p, 'utf8');
+    if (withMeta) {
+      // the write-conflict base: the editor pins what it read, and write refuses
+      // to silently overwrite anything newer (duet review: save wiped newer work)
+      return { text: raw, sha256: sha256(raw), mtimeMs: st.mtimeMs, size: st.size };
+    }
     if (offset === 1 && limit == null) return raw;
     const lines = raw.split(/\r?\n/);
     const start = Math.max(0, (offset | 0) - 1);
@@ -318,11 +323,11 @@ export function registerBuiltinTools(registry, deps = {}) {
     name: 'read',
     category: 'files',
     untrusted: true,
-    description: 'Read a text file from the workspace sandbox (optional 1-based line offset & limit).',
+    description: 'Read a text file from the workspace sandbox (optional 1-based line offset & limit; withMeta returns {text,sha256,mtimeMs,size} for write-conflict pinning).',
     params: {
       type: 'object',
       required: ['path'],
-      properties: { path: { type: 'string', maxLength: 500 }, offset: { type: 'integer', minimum: 1 }, limit: { type: 'integer', minimum: 1 } },
+      properties: { path: { type: 'string', maxLength: 500 }, offset: { type: 'integer', minimum: 1 }, limit: { type: 'integer', minimum: 1 }, withMeta: { type: 'boolean' } },
     },
     run: readImpl,
   });
@@ -331,26 +336,38 @@ export function registerBuiltinTools(registry, deps = {}) {
     name: 'fs_read',
     category: 'files',
     untrusted: true,
-    description: 'Read a text file from the workspace sandbox.',
+    description: 'Read a text file from the workspace sandbox (withMeta returns {text,sha256,mtimeMs,size} for write-conflict pinning).',
     params: { type: 'object', required: ['path'], properties: { path: { type: 'string', maxLength: 500 } } },
     run: readImpl,
   });
 
-  const writeImpl = ({ path: rel, content }, ctx) => {
+  // The operator-surface reserved identities are the human's own instruments —
+  // writes through them are human authorship, not agent work (duet review: the
+  // editor's saves were miscredited to an agent because vaughn-ide is truthy).
+  const OPERATOR_SURFACE_IDS = new Set(['operator', 'vaughn-ide']);
+  const authorOf = (ctx) => (ctx && ctx.agentId && !OPERATOR_SURFACE_IDS.has(ctx.agentId)) ? 'agent' : 'human';
+
+  const writeImpl = ({ path: rel, content, baseSha256 = null }, ctx) => {
     const p = resolve(rel);
     const beforeText = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
+    if (baseSha256 != null && fs.existsSync(p) && sha256(beforeText) !== String(baseSha256)) {
+      // optimistic concurrency: the caller pinned what they read — anything newer
+      // on disk is someone else's work and silently overwriting it is data loss.
+      // the refusal carries the current hash so the caller can rebase deliberately.
+      throw new Error(`CONFLICT: file changed on disk since it was read — current sha256 ${sha256(beforeText)} vs base ${baseSha256}; re-read and merge, or retry without baseSha256 to overwrite deliberately`);
+    }
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, content, 'utf8');
-    attribution?.recordEdit?.({ filePath: path.relative(sandbox.primaryRoot, p), author: ctx.agentId ? 'agent' : 'human', beforeText, afterText: content });
-    return { written: path.relative(sandbox.primaryRoot, p), bytes: Buffer.byteLength(content, 'utf8') };
+    attribution?.recordEdit?.({ filePath: path.relative(sandbox.primaryRoot, p), author: authorOf(ctx), beforeText, afterText: content });
+    return { written: path.relative(sandbox.primaryRoot, p), bytes: Buffer.byteLength(content, 'utf8'), sha256: sha256(content) };
   };
 
   registry.register({
     name: 'write',
     category: 'files',
     risk: 'approval',
-    description: 'Write a text file in the workspace sandbox (creates parent folders).',
-    params: { type: 'object', required: ['path', 'content'], properties: { path: { type: 'string', maxLength: 500 }, content: { type: 'string', maxLength: 500000 } } },
+    description: 'Write a text file in the workspace sandbox (creates parent folders). Optional baseSha256: refuses with CONFLICT if the file changed on disk since that hash was read — never silently overwrites newer work.',
+    params: { type: 'object', required: ['path', 'content'], properties: { path: { type: 'string', maxLength: 500 }, content: { type: 'string', maxLength: 500000 }, baseSha256: { type: 'string', maxLength: 64 } } },
     run: writeImpl,
   });
 
@@ -358,8 +375,8 @@ export function registerBuiltinTools(registry, deps = {}) {
     name: 'fs_write',
     category: 'files',
     risk: 'approval',
-    description: 'Write a text file in the workspace sandbox.',
-    params: { type: 'object', required: ['path', 'content'], properties: { path: { type: 'string', maxLength: 500 }, content: { type: 'string', maxLength: 500000 } } },
+    description: 'Write a text file in the workspace sandbox. Optional baseSha256: refuses with CONFLICT if the file changed on disk since that hash was read.',
+    params: { type: 'object', required: ['path', 'content'], properties: { path: { type: 'string', maxLength: 500 }, content: { type: 'string', maxLength: 500000 }, baseSha256: { type: 'string', maxLength: 64 } } },
     run: writeImpl,
   });
 
@@ -382,9 +399,9 @@ export function registerBuiltinTools(registry, deps = {}) {
       const p = resolve(rel);
       const beforeText = fs.readFileSync(p, 'utf8');
       if (!beforeText.includes(old_str)) throw new Error('old_str not found in file');
-      const afterText = replace_all ? beforeText.split(old_str).join(new_str) : beforeText.replace(old_str, new_str);
+      const afterText = replace_all ? beforeText.split(old_str).join(new_str) : beforeText.replace(old_str, () => new_str);
       fs.writeFileSync(p, afterText, 'utf8');
-      attribution?.recordEdit?.({ filePath: path.relative(sandbox.primaryRoot, p), author: ctx.agentId ? 'agent' : 'human', beforeText, afterText });
+      attribution?.recordEdit?.({ filePath: path.relative(sandbox.primaryRoot, p), author: authorOf(ctx), beforeText, afterText });
       return { edited: path.relative(sandbox.primaryRoot, p), bytes: Buffer.byteLength(afterText, 'utf8') };
     },
   });
@@ -411,7 +428,7 @@ export function registerBuiltinTools(registry, deps = {}) {
         const afterText = applyUnifiedPatchToFile(beforeText, f.hunks);
         fs.mkdirSync(path.dirname(p), { recursive: true });
         fs.writeFileSync(p, afterText, 'utf8');
-        attribution?.recordEdit?.({ filePath: path.relative(sandbox.primaryRoot, p), author: ctx.agentId ? 'agent' : 'human', beforeText, afterText });
+        attribution?.recordEdit?.({ filePath: path.relative(sandbox.primaryRoot, p), author: authorOf(ctx), beforeText, afterText });
         applied.push({ path: rel, hunks: f.hunks.length });
       }
       return { ok: true, files: applied };
@@ -472,6 +489,13 @@ export function registerBuiltinTools(registry, deps = {}) {
     },
   });
 
+  // a hit in a mounted folder is named by its full path, because a path that climbs
+  // out of the built-in workspace cannot be opened again
+  const hitPath = (f) => {
+    const rel = path.relative(sandbox.primaryRoot, f);
+    return (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ? f : rel).replace(/\\/g, '/');
+  };
+
   const rgImpl = ({ pattern, path: rel = '.', maxResults = 100 }) => {
     const base = resolve(rel);
     const re = new RegExp(pattern, 'i');
@@ -486,7 +510,7 @@ export function registerBuiltinTools(registry, deps = {}) {
       const lines = text.split(/\r?\n/);
       for (let i = 0; i < lines.length; i++) {
         if (re.test(lines[i])) {
-          hits.push({ file: path.relative(sandbox.primaryRoot, f).replace(/\\/g, '/'), line: i + 1, text: lines[i].slice(0, 240) });
+          hits.push({ file: hitPath(f), line: i + 1, text: lines[i].slice(0, 240) });
           if (hits.length >= maxResults) return hits;
         }
       }

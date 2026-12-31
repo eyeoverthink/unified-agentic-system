@@ -2,10 +2,12 @@
 //
 // Implemented: EHLO/HELO, MAIL FROM, RCPT TO (hosted-recipient validation — unknown
 // recipients get a real 550), DATA with dot-unstuffing and size caps, RSET, NOOP,
-// VRFY (refused — address enumeration is a feature not to have), QUIT.
-// Honestly NOT implemented: STARTTLS (plaintext loopback/LAN only — the banner says so),
-// PIPELINING, AUTH (local trust model), relaying (this server ONLY accepts mail for
-// hosted mailboxes — it is never an open relay, by construction not configuration).
+// VRFY (refused — address enumeration is a feature not to have), QUIT,
+// STARTTLS (RFC 3207 — real mid-session upgrade through node:tls TLSSocket wrapping,
+// session state discarded on upgrade exactly as the RFC demands).
+// Honestly NOT implemented: PIPELINING, AUTH (local trust model), relaying (this server
+// ONLY accepts mail for hosted mailboxes — it is never an open relay, by construction
+// not configuration).
 import net from 'node:net';
 import tls from 'node:tls';
 
@@ -23,7 +25,7 @@ function extractAddress(spec) {
 }
 
 export class SmtpServer {
-  constructor({ mailStore, hostname = 'uas-mail.local', host = '127.0.0.1', port = 0, ledger = null, bus = null, tlsOptions = null } = {}) {
+  constructor({ mailStore, hostname = 'uas-mail.local', host = '127.0.0.1', port = 0, ledger = null, bus = null, tlsOptions = null, starttlsOptions = null } = {}) {
     if (!mailStore) throw new Error('SmtpServer requires a mailStore');
     this.mailStore = mailStore;
     this.hostname = hostname;
@@ -32,15 +34,27 @@ export class SmtpServer {
     this.ledger = ledger;
     this.bus = bus;
     this.tlsOptions = tlsOptions;
+    this.starttlsOptions = starttlsOptions;
     this.server = null;
     this.sessions = new Set();
+    this.#starttlsContext = null;
   }
+
+  #starttlsContext;
 
   async start() {
     if (this.server) throw new Error('SMTP server already running');
     // when tlsOptions exist the listener is implicit-TLS (the SMTPS pattern): the handshake
-    // completes before any protocol bytes move. STARTTLS negotiation is honestly NOT implemented.
+    // completes before any protocol bytes move. when starttlsOptions exist instead, the
+    // listener is plaintext but EHLO advertises STARTTLS and the upgrade is real.
     this.tlsEnabled = Boolean(this.tlsOptions);
+    this.starttlsEnabled = Boolean(this.starttlsOptions) && !this.tlsEnabled;
+    if (this.starttlsEnabled) {
+      this.#starttlsContext = tls.createSecureContext({
+        key: this.starttlsOptions.key, cert: this.starttlsOptions.cert,
+        minVersion: this.starttlsOptions.minVersion || 'TLSv1.2',
+      });
+    }
     this.server = this.tlsOptions
       ? tls.createServer(this.tlsOptions, (socket) => this.#onConnection(socket))
       : net.createServer((socket) => this.#onConnection(socket));
@@ -64,8 +78,6 @@ export class SmtpServer {
   }
 
   #onConnection(socket) {
-    socket.setEncoding('utf8');
-    socket.setTimeout(SESSION_TIMEOUT_MS, () => socket.destroy());
     const session = {
       buffer: '',
       state: 'connected', // connected -> greeted -> mail -> rcpt -> data
@@ -75,13 +87,33 @@ export class SmtpServer {
       dataLines: [],
       dataBytes: 0,
       helo: null,
+      encrypted: Boolean(this.tlsEnabled), // implicit-TLS sockets arrive encrypted
+      upgraded: false,
+    };
+
+    // io is the mutable write/read endpoint: the plaintext socket until a STARTTLS
+    // upgrade wraps it in a TLSSocket, the encrypted socket after.
+    let io = socket;
+    const wireSocket = (sock) => {
+      sock.setEncoding('utf8');
+      sock.setTimeout(SESSION_TIMEOUT_MS, () => sock.destroy());
+      sock.on('data', onData);
+      sock.on('error', () => this.sessions.delete(sock));
+      sock.on('close', () => this.sessions.delete(sock));
     };
 
     const send = (line) => {
-      try { socket.write(`${line}\r\n`); } catch { /* ignore */ }
+      try { io.write(`${line}\r\n`); } catch { /* ignore */ }
     };
 
-    send(`220 ${this.hostname} uas-mail SMTP ready — plaintext loopback/LAN only, no STARTTLS in v1`);
+    wireSocket(socket);
+
+    const modeNote = this.tlsEnabled
+      ? 'implicit TLS (SMTPS pattern)'
+      : this.starttlsEnabled
+        ? 'plaintext with STARTTLS upgrade available (RFC 3207)'
+        : 'plaintext loopback/LAN only, no TLS configured';
+    send(`220 ${this.hostname} uas-mail SMTP ready — ${modeNote}`);
 
     const reset = () => {
       session.state = 'greeted';
@@ -161,8 +193,11 @@ export class SmtpServer {
         reset();
         session.state = 'greeted';
         if (verb === 'EHLO') {
-          // single-line EHLO: no extensions exist, so there is nothing to list — honest minimalism
           send(`250-${this.hostname} greets ${rest || 'client'}`);
+          // STARTTLS is advertised ONLY while it is usable: plaintext session, upgrade
+          // material configured. After the upgrade (or on implicit TLS) it is not
+          // re-advertised — consistent with RFC 3207 server practice.
+          if (!session.encrypted && this.starttlsEnabled) send('250-STARTTLS');
           send('250 8BITMIME');
         } else {
           send(`250 ${this.hostname} greets ${rest || 'client'}`);
@@ -173,15 +208,27 @@ export class SmtpServer {
       if (verb === 'RSET') { reset(); send('250 2.0.0 Ok'); return; }
       if (verb === 'QUIT') {
         send(`221 2.0.0 ${this.hostname} closing connection`);
-        socket.end();
+        io.end();
         return;
       }
       if (verb === 'VRFY') {
         send('252 2.1.5 address verification is disabled — enumeration resistance is deliberate');
         return;
       }
-      if (verb === 'STARTTLS' || verb === 'AUTH') {
-        send('502 5.5.1 not implemented — plaintext loopback/LAN only in v1, stated honestly rather than faked');
+      if (verb === 'STARTTLS') {
+        if (session.encrypted) {
+          send('454 4.7.0 TLS already active on this connection — a second upgrade is meaningless');
+          return;
+        }
+        if (!this.starttlsEnabled) {
+          send('502 5.5.1 STARTTLS not available — no certificate material configured for upgrade on this listener');
+          return;
+        }
+        upgradeToTls();
+        return;
+      }
+      if (verb === 'AUTH') {
+        send('502 5.5.1 AUTH not implemented — local trust model, stated honestly rather than faked');
         return;
       }
 
@@ -229,7 +276,44 @@ export class SmtpServer {
       send(`502 5.5.2 command not implemented: ${verb} — this is a documented subset, not a full MTA`);
     };
 
-    socket.on('data', (chunk) => {
+    // RFC 3207 upgrade: 220 in plaintext, then the SAME tcp socket is wrapped in a
+    // server-side TLSSocket. State is discarded exactly as the RFC demands — the client
+    // must re-EHLO inside the tunnel; anything pipelined after STARTTLS is dropped with
+    // the buffer, which is the correct behavior for illegal pipelining.
+    const upgradeToTls = () => {
+      send('220 2.0.0 Ready to start TLS');
+      socket.removeAllListeners('data');
+      socket.setTimeout(0);
+      const secure = new tls.TLSSocket(socket, {
+        isServer: true,
+        secureContext: this.#starttlsContext,
+      });
+      session.buffer = '';
+      session.state = 'connected';
+      session.mailFrom = null;
+      session.rcptTo = [];
+      session.inData = false;
+      session.dataLines = [];
+      session.dataBytes = 0;
+      session.helo = null;
+      session.encrypted = true;
+      session.upgraded = true;
+      io = secure;
+      this.sessions.add(secure);
+      secure.on('secure', () => {
+        this.ledger?.append('mail.smtp.starttls', {
+          protocol: secure.getProtocol?.() || null,
+          cipher: secure.getCipher?.()?.name || null,
+        }, 'smtp');
+      });
+      secure.on('error', () => {
+        this.sessions.delete(secure);
+        try { socket.destroy(); } catch { /* ignore */ }
+      });
+      wireSocket(secure);
+    };
+
+    function onData(chunk) {
       session.buffer += chunk;
       let idx;
       while ((idx = session.buffer.indexOf('\n')) >= 0) {
@@ -241,17 +325,15 @@ export class SmtpServer {
           send(`451 4.3.0 internal error — delivery aborted honestly: ${e.message.slice(0, 100)}`);
         }
       }
-    });
-    socket.on('error', () => this.sessions.delete(socket));
-    socket.on('close', () => this.sessions.delete(socket));
+    }
   }
 
   capabilities() {
     return {
-      implemented: ['EHLO', 'HELO', 'MAIL FROM', 'RCPT TO (hosted-only)', 'DATA', 'RSET', 'NOOP', 'QUIT'],
-      refused: ['VRFY (enumeration resistance)', 'STARTTLS', 'AUTH', 'relaying of any kind'],
+      implemented: ['EHLO', 'HELO', 'MAIL FROM', 'RCPT TO (hosted-only)', 'DATA', 'RSET', 'NOOP', 'QUIT', 'STARTTLS (RFC 3207 — real mid-session upgrade, state discarded per spec)'],
+      refused: ['VRFY (enumeration resistance)', 'AUTH', 'relaying of any kind'],
       maxMessageBytes: MAX_MESSAGE_BYTES,
-      boundary: 'plaintext loopback/LAN SMTP subset — accepts mail ONLY for hosted mailboxes, making open relaying impossible by construction; implicit TLS available (SMTPS pattern) with local-CA certs; no STARTTLS negotiation, no internet MX reception (requires DNS/port 25/static IP — owner infrastructure)',
+      boundary: 'loopback/LAN SMTP subset — accepts mail ONLY for hosted mailboxes, making open relaying impossible by construction; implicit TLS (SMTPS pattern) or STARTTLS upgrade with local-CA certs; no internet MX reception (requires DNS/port 25/static IP — owner infrastructure)',
     };
   }
 }

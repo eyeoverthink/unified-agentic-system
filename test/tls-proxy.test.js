@@ -137,3 +137,38 @@ test('RUB-TLS-03: honest refusals — no CA, no cert, non-loopback backend, bad 
     await cleanup();
   }
 });
+
+test('RUB-TLS-04: bind honesty — loopback by default, wide bind only by explicit choice, garbage refused', { skip: !OPENSSL }, async () => {
+  const { ca, proxy, cleanup } = fixture();
+  try {
+    ca.create({});
+    ca.issue({ name: 'web', sans: ['localhost', '127.0.0.1'] });
+    const backend = http.createServer((req, res) => res.end('x'));
+    await new Promise((r) => backend.listen(0, '127.0.0.1', r));
+    const backendPort = backend.address().port;
+
+    // default: loopback — the row records it and the socket is verifiably loopback-bound
+    const row = await proxy.start({ certName: 'web', listenPort: 0, backendPort });
+    assert.equal(row.listen_host, '127.0.0.1', 'default bind is loopback exactly');
+    const server = proxy.servers.get(row.id);
+    assert.equal(server.address().address, '127.0.0.1', 'the live socket is bound to loopback, not all-interfaces');
+
+    // explicit wide bind works when the operator deliberately chooses it — and says so in the row
+    const wide = await proxy.start({ certName: 'web', listenPort: 0, backendPort, listenHost: '0.0.0.0' });
+    assert.equal(wide.listen_host, '0.0.0.0', 'explicit wide bind is honored and recorded');
+    const wideServer = proxy.servers.get(wide.id);
+    assert.equal(wideServer.address().address, '0.0.0.0', 'the wide socket really binds all interfaces');
+    await proxy.stop(wide.id);
+
+    // interface-specific or garbage binds refuse honestly — the only choices are loopback or wide
+    await assert.rejects(proxy.start({ certName: 'web', listenPort: 0, backendPort, listenHost: '192.168.1.50' }), /listenHost must be loopback/);
+    await assert.rejects(proxy.start({ certName: 'web', listenPort: 0, backendPort, listenHost: 'garbage' }), /listenHost must be loopback/);
+
+    // the capabilities text states the exact contract
+    assert.match(proxy.capabilities().honesty, /loopback-only by default/);
+    assert.match(proxy.capabilities().honesty, /wide bind/);
+    backend.close();
+  } finally {
+    await cleanup();
+  }
+});

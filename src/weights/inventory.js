@@ -70,11 +70,13 @@ export function parseGgufHeader(buf, { maxKv = 512 } = {}) {
     const kvCount = Number(buf.readBigUInt64LE(16));
     let off = 24;
     const meta = {};
+    const outOfBounds = (message) => Object.assign(new Error(message), { ggufOutOfBounds: true });
     const readString = () => {
       const len = Number(buf.readBigUInt64LE(off)); off += 8;
-      if (len > 4096 || off + len > buf.length) throw new Error('gguf string out of bounds');
+      if (len > 1024 * 1024) throw new Error('gguf string out of bounds');
+      if (off + len > buf.length) throw outOfBounds('gguf string extends beyond the bounded header slice');
       const s = buf.subarray(off, off + len).toString('utf8'); off += len;
-      return s;
+      return s.length > 4096 ? `${s.slice(0, 4096)}…[truncated]` : s;
     };
     const readScalar = (type) => {
       switch (type) {
@@ -92,42 +94,57 @@ export function parseGgufHeader(buf, { maxKv = 512 } = {}) {
       }
     };
     const count = Math.min(kvCount, maxKv);
+    let truncated = false;
     for (let i = 0; i < count; i++) {
-      const key = readString();
-      const type = buf.readUInt32LE(off); off += 4;
-      let value;
-      if (type === 8) {
-        value = readString();
-      } else if (type === 9) { // array
-        const elemType = buf.readUInt32LE(off); off += 4;
-        const len = Number(buf.readBigUInt64LE(off)); off += 8;
-        if (len > 100000) throw new Error('gguf array absurd length');
-        if (elemType === 8) {
-          const arr = [];
-          for (let j = 0; j < Math.min(len, 64); j++) arr.push(readString());
-          for (let j = 64; j < len; j++) readString(); // skip remainder bounded by buffer end
-          value = arr;
-        } else {
-          const size = GGUF_VALUE_SIZES[elemType];
-          if (!size) throw new Error(`gguf array elem type ${elemType} unsupported`);
-          const arr = [];
-          for (let j = 0; j < len; j++) {
-            const v = readScalar(elemType);
-            if (arr.length < 64) arr.push(v);
+      const kvStart = off;
+      try {
+        const key = readString();
+        const type = buf.readUInt32LE(off); off += 4;
+        let value;
+        if (type === 8) {
+          value = readString();
+        } else if (type === 9) { // array
+          const elemType = buf.readUInt32LE(off); off += 4;
+          const len = Number(buf.readBigUInt64LE(off)); off += 8;
+          if (len > 500000) throw new Error('gguf array absurd length');
+          if (elemType === 8) {
+            const arr = [];
+            for (let j = 0; j < Math.min(len, 64); j++) arr.push(readString());
+            for (let j = 64; j < len; j++) readString(); // skip remainder bounded by buffer end
+            value = arr;
+          } else {
+            const size = GGUF_VALUE_SIZES[elemType];
+            if (!size) throw new Error(`gguf array elem type ${elemType} unsupported`);
+            const arr = [];
+            for (let j = 0; j < len; j++) {
+              const v = readScalar(elemType);
+              if (arr.length < 64) arr.push(v);
+            }
+            value = arr.length <= 8 ? arr : `[${len} values]`;
           }
-          value = arr.length <= 8 ? arr : `[${len} values]`;
+        } else {
+          value = readScalar(type);
         }
-      } else {
-        value = readScalar(type);
+        meta[key] = value;
+      } catch (err) {
+        if (!(err?.ggufOutOfBounds || err instanceof RangeError)) throw err;
+        // HEADER_READ_BYTES is deliberately bounded. A very large tokenizer/chat-template
+        // metadata block may extend past that slice; retain the metadata already proven instead
+        // of declaring the whole GGUF unparseable. Corrupt files with no complete kv pairs still
+        // fall through to null below, and llama.cpp remains the final execution authority.
+        truncated = true;
+        off = kvStart;
+        break;
       }
-      meta[key] = value;
       if (off >= buf.length) break;
     }
+    if (!Object.keys(meta).length) return null;
     return {
       format: 'gguf',
       version,
       tensors: tensorCount,
       kvPairs: kvCount,
+      truncated,
       architecture: meta['general.architecture'] || null,
       name: meta['general.name'] || null,
       params: meta['general.parameter_count'] ? Number(meta['general.parameter_count']) : null,
@@ -308,14 +325,16 @@ export class WeightInventory {
   }
 
   /**
-   * Inventory the Ollama server: served tags via HTTP plus manifest-to-blob resolution on disk.
-   * Ollama blobs are content-addressed (the digest IS the sha256), so hashes are free.
+   * Inventory the Ollama server. The API is the canonical registration census; manifests are
+   * resolved first through content-addressed API digest blobs (important for custom creates)
+   * and then through the on-disk manifest trees as fallback/supplement. Ollama model blobs are
+   * content-addressed (the digest IS the sha256), so hashes are free.
    */
   async scanOllama({ actor = 'operator' } = {}) {
     const url = this.ollama?.url || 'http://127.0.0.1:11434';
     const modelsDir = this.ollama?.modelsDir || process.env.OLLAMA_MODELS || null;
     const now = new Date().toISOString();
-    const out = { reachable: false, served: 0, onDisk: 0, errors: [] };
+    const out = { reachable: false, served: 0, onDisk: 0, apiResolved: 0, treeResolved: 0, missingBlobs: 0, errors: [] };
 
     let tags = [];
     try {
@@ -336,17 +355,96 @@ export class WeightInventory {
       out.errors.push(`ollama server: ${e.message}`);
     }
 
+    if (!modelsDir) {
+      out.tags = tags.map((t) => t.name);
+      out.missingTags = out.tags.slice();
+      this.ledger?.append('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk, missingTags: out.missingTags.length }, actor);
+      this.bus?.emit('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk, missingTags: out.missingTags.length });
+      return out;
+    }
+
+    const blobsDir = path.join(modelsDir, 'blobs');
+    const seenPaths = new Set();
+    const missingBlobPaths = new Set();
+    const apiResolvedTags = new Set();
+    let count = 0;
+
+    const recordManifest = ({ tag, manifest, served, resolution }) => {
+      const modelLayer = manifest?.layers?.find((l) => l.mediaType === 'application/vnd.ollama.image.model');
+      if (!modelLayer) return false;
+      const hex = String(modelLayer.digest || '').replace(/^sha256:/, '');
+      if (!/^[0-9a-f]{64}$/.test(hex)) return false;
+      const blobPath = path.join(blobsDir, `sha256-${hex}`);
+      if (!fs.existsSync(blobPath)) {
+        if (!missingBlobPaths.has(blobPath)) {
+          missingBlobPaths.add(blobPath);
+          out.missingBlobs++;
+        }
+        return true; // the manifest was resolved; there is simply no present model blob to inventory
+      }
+      if (!seenPaths.has(blobPath)) {
+        seenPaths.add(blobPath);
+        let arch = {};
+        try {
+          // ollama model blobs are extension-less GGUF files — parse as GGUF directly
+          const parsed = parseGgufHeader(readHeaderChunk(blobPath));
+          arch = parsed || {};
+        } catch { /* header unreadable — digest still valid */ }
+        if (!arch.format) arch = { format: 'gguf' }; // ollama model blobs are GGUF
+        if (served) {
+          arch.servedFamily = served.family;
+          arch.servedParams = served.params;
+          arch.servedQuant = served.quant;
+        }
+        this.#record({
+          id: this.store.get('SELECT id FROM weight_files WHERE path = ?', blobPath)?.id || newId('wgt'),
+          path: blobPath, filename: path.basename(blobPath), format: 'gguf', bytes: Number(modelLayer.size) || fs.statSync(blobPath).size,
+          sha256: hex, hashState: 'content-addressed',
+          source: 'ollama', arch, meta: { manifestTag: tag, resolution, resolutions: [resolution] }, ollamaTag: tag, now,
+        });
+        count++;
+      } else {
+        // same blob behind another tag — record the alias
+        const row = this.store.get('SELECT meta_json, ollama_tag FROM weight_files WHERE path = ?', blobPath);
+        if (row) {
+          const meta = safeJson(row.meta_json);
+          const aliases = new Set([row.ollama_tag, ...(meta.aliases || [])].filter(Boolean));
+          aliases.add(tag);
+          const resolutions = new Set([...(meta.resolutions || []), meta.resolution, resolution].filter(Boolean));
+          this.store.run('UPDATE weight_files SET meta_json = ?, last_seen = ?, present = 1 WHERE path = ?',
+            JSON.stringify({ ...meta, aliases: [...aliases], resolutions: [...resolutions] }), now, blobPath);
+        }
+      }
+      return true;
+    };
+
+    // API tags are the canonical registration census. For custom-created registrations the
+    // API digest can point at a content-addressed manifest blob even when no manifest-tree
+    // entry exists; resolve that shape first, then use the trees only as fallback/supplement.
+    if (fs.existsSync(blobsDir)) {
+      for (const served of tags) {
+        const digest = String(served.digest || '').replace(/^sha256:/, '');
+        if (!/^[0-9a-f]{64}$/.test(digest)) continue;
+        const manifestPath = path.join(blobsDir, `sha256-${digest}`);
+        if (!fs.existsSync(manifestPath)) continue;
+        let manifest = null;
+        try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')); } catch { /* corrupt or not a manifest */ }
+        if (recordManifest({ tag: served.name, manifest, served, resolution: 'api-digest-blob' })) {
+          apiResolvedTags.add(served.name);
+          out.apiResolved++;
+        }
+      }
+    }
+
     const manifestRoots = [];
     for (const layout of [
-      { root: path.join(modelsDir || '', 'manifests', 'registry.ollama.ai', 'library'), prefix: [] },
-      { root: path.join(modelsDir || '', 'manifests-v2', 'ollama.com'), prefix: [] },
+      { root: path.join(modelsDir, 'manifests', 'registry.ollama.ai', 'library') },
+      { root: path.join(modelsDir, 'manifests-v2', 'ollama.com') },
     ]) {
-      if (modelsDir && fs.existsSync(layout.root)) manifestRoots.push(layout.root);
+      if (fs.existsSync(layout.root)) manifestRoots.push(layout.root);
     }
+    const treeResolvedTags = new Set();
     if (manifestRoots.length) {
-      const blobsDir = path.join(modelsDir, 'blobs');
-      const seenPaths = new Set();
-      let count = 0;
       const scanTree = (root, parts) => {
         let entries;
         try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
@@ -361,58 +459,26 @@ export class WeightInventory {
           const modelParts = segs.slice(0, -1);
           const servedName = (modelParts[0] === 'library' ? modelParts.slice(1) : modelParts).join('/');
           const tag = `${servedName}:${tagFile}`;
+          if (apiResolvedTags.has(tag) || treeResolvedTags.has(tag)) continue;
           let manifest = null;
           try { manifest = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { /* corrupt */ }
-          const modelLayer = manifest?.layers?.find((l) => l.mediaType === 'application/vnd.ollama.image.model');
-          if (!modelLayer) continue;
-          const hex = String(modelLayer.digest || '').replace(/^sha256:/, '');
-          if (!/^[0-9a-f]{64}$/.test(hex)) continue;
-          const blobPath = path.join(blobsDir, `sha256-${hex}`);
-          if (!fs.existsSync(blobPath)) continue;
           const served = tags.find((x) => x.name === tag);
-          if (!seenPaths.has(blobPath)) {
-            seenPaths.add(blobPath);
-            let arch = {};
-            try {
-              // ollama model blobs are extension-less GGUF files — parse as GGUF directly
-              const parsed = parseGgufHeader(readHeaderChunk(blobPath));
-              arch = parsed || {};
-            } catch { /* header unreadable — digest still valid */ }
-            if (!arch.format) arch = { format: 'gguf' }; // ollama model blobs are GGUF
-            if (served) {
-              arch.servedFamily = served.family;
-              arch.servedParams = served.params;
-              arch.servedQuant = served.quant;
-            }
-            this.#record({
-              id: this.store.get('SELECT id FROM weight_files WHERE path = ?', blobPath)?.id || newId('wgt'),
-              path: blobPath, filename: path.basename(blobPath), format: 'gguf', bytes: Number(modelLayer.size) || fs.statSync(blobPath).size,
-              sha256: hex, hashState: 'content-addressed',
-              source: 'ollama', arch, meta: { manifestTag: tag }, ollamaTag: tag, now,
-            });
-            count++;
-          } else {
-            // same blob behind another tag — record the alias
-            const row = this.store.get('SELECT meta_json, ollama_tag FROM weight_files WHERE path = ?', blobPath);
-            if (row) {
-              const meta = safeJson(row.meta_json);
-              const aliases = new Set([row.ollama_tag, ...(meta.aliases || [])].filter(Boolean));
-              aliases.add(tag);
-              this.store.run('UPDATE weight_files SET meta_json = ?, last_seen = ?, present = 1 WHERE path = ?',
-                JSON.stringify({ ...meta, aliases: [...aliases] }), now, blobPath);
-            }
+          if (recordManifest({ tag, manifest, served, resolution: 'manifest-tree' })) {
+            treeResolvedTags.add(tag);
+            out.treeResolved++;
           }
         }
       };
       for (const root of manifestRoots) scanTree(root, []);
-      out.onDisk = count;
-    } else if (modelsDir) {
-      out.errors.push(`models dir not found: ${modelsDir}`);
+    } else if (!out.apiResolved) {
+      out.errors.push(`models manifest trees not found under: ${modelsDir}`);
     }
+    out.onDisk = count;
 
     out.tags = tags.map((t) => t.name);
-    this.ledger?.append('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk }, actor);
-    this.bus?.emit('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk });
+    out.missingTags = out.tags.filter((tag) => !apiResolvedTags.has(tag) && !treeResolvedTags.has(tag));
+    this.ledger?.append('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk, apiResolved: out.apiResolved, treeResolved: out.treeResolved, missingTags: out.missingTags.length }, actor);
+    this.bus?.emit('weights.ollama_scan', { reachable: out.reachable, served: out.served, onDisk: out.onDisk, apiResolved: out.apiResolved, treeResolved: out.treeResolved, missingTags: out.missingTags.length });
     return out;
   }
 
